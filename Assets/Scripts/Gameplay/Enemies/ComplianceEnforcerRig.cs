@@ -115,6 +115,36 @@ namespace Overtime
             return new Ray(pivot + direction * (PortPivotDepth + MuzzleProtrusion - ShotgunRecoil * state.Recoil), direction);
         }
 
+        internal bool CanFireFrom(Pose pose, Vector3 target, Vector3 attackOrigin, bool shieldDropped, int geometry)
+        {
+            var tangent = Vector3.ProjectOnPlane(target - pose.position, pose.up);
+            if (tangent.sqrMagnitude < .01f) return false;
+            var rotation = Quaternion.LookRotation(tangent, pose.up);
+            var forward = rotation * Vector3.forward;
+            var scale = transform.lossyScale;
+            Vector3 pivot;
+            float reach;
+            if (shieldDropped)
+            {
+                pivot = pose.position + rotation * Vector3.Scale(new Vector3(.19f, .48f, .32f), scale);
+                reach = .56f;
+            }
+            else
+            {
+                var shieldPosition = pose.position + rotation * Vector3.Scale(_shieldRest, scale);
+                pivot = shieldPosition + rotation * _portOffset - forward * PortPivotDepth + pose.up * MuzzleHeight;
+                reach = PortPivotDepth + MuzzleProtrusion;
+            }
+
+            var ray = target - pivot;
+            if (ray.sqrMagnitude <= reach * reach) return false;
+            var direction = ray.normalized;
+            if (!shieldDropped && Mathf.Abs(Vector3.Dot(direction, pose.up)) > Mathf.Sin(21f * Mathf.Deg2Rad)) return false;
+            var muzzle = pivot + direction * reach;
+            return !Physics.Linecast(attackOrigin, muzzle, geometry, QueryTriggerInteraction.Ignore) &&
+                !Physics.Linecast(muzzle, target, geometry, QueryTriggerInteraction.Ignore);
+        }
+
         internal void PlaceShield(in SecurityEnemy.AiState state)
         {
             if (state.EnforcerShieldDropped)

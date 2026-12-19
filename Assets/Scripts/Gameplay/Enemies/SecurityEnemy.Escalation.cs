@@ -243,6 +243,8 @@ namespace Overtime
             state.RailRun = run;
             if (state.RailRetreat ? run <= .001f : run >= rail.Length - .001f)
             {
+                if (UsesGoap && !state.RailRetreat && rail.Banked && IsMagneticallyMounted)
+                    _state.Goap.SurfaceTraversals++;
                 state.MagneticRail = null;
                 state.MountedSearch = 0f;
                 state.Replan = IsMagneticallyMounted ? 1.65f : 5.3f;
@@ -327,7 +329,7 @@ namespace Overtime
 
                     var from = knot.Pose.position + knot.Pose.rotation * _attackOrigin;
                     bool ordinaryGuard = Kind == SecurityEnemyKind.Guard;
-                    bool clearFire = ordinaryGuard ? GuardCanFireAtRailPose(knot.Pose, target) :
+                    bool clearFire = ordinaryGuard ? GuardCanFireAtRailPose(knot.Pose, target, validateMuzzle: tactical) :
                         tactical ? EnforcerCanFireFromPose(knot.Pose, target) :
                         !Physics.Linecast(from, target, _geometry, QueryTriggerInteraction.Ignore);
                     if ((tactical || holdCurrentFace) && !clearFire)
@@ -356,7 +358,7 @@ namespace Overtime
             return best;
         }
 
-        private bool GuardCanFireAtRailPose(Pose pose, Vector3 target)
+        private bool GuardCanFireAtRailPose(Pose pose, Vector3 target, Vector3 offset = default, bool validateMuzzle = false)
         {
             var up = pose.up;
             var horizontal = Vector3.ProjectOnPlane(target - pose.position, up);
@@ -367,8 +369,16 @@ namespace Overtime
             float correction = Mathf.Asin(Mathf.Clamp01(SecurityGuardRig.BarrelSideOffset / horizontal.magnitude)) *
                 Mathf.Rad2Deg;
             basis = Quaternion.AngleAxis(-correction, up) * basis;
-            var origin = pose.position + basis * Vector3.Scale(_attackOrigin, transform.lossyScale);
+            var origin = pose.position + basis * Vector3.Scale(_attackOrigin, transform.lossyScale) + offset;
             var barrel = origin + basis * Vector3.right * SecurityGuardRig.BarrelSideOffset;
+            if (validateMuzzle && _presentation?.GuardRig is { } guard)
+            {
+                var ray = (target - barrel).normalized;
+                var muzzle = barrel + ray * guard.ShotReach(_state.Loadout, ray);
+                if (Vector3.Dot(target - muzzle, ray) <= 0f ||
+                    Physics.Linecast(barrel, muzzle, _geometry, QueryTriggerInteraction.Ignore) ||
+                    Physics.Linecast(muzzle, target, _geometry, QueryTriggerInteraction.Ignore)) return false;
+            }
             float range = _stagedEncounter ? _detectionRange * 1.35f : _detectionRange;
             return (target - origin).sqrMagnitude <= range * range &&
                 !Physics.Linecast(origin, target, _geometry, QueryTriggerInteraction.Ignore) &&

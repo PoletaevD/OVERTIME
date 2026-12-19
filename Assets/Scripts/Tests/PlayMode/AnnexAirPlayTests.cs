@@ -193,8 +193,8 @@ namespace Overtime.Tests
                     return face;
                 }
 
-                Surface("Floor", new Vector3(0f, -.3f, 3f), new Vector3(8f, .6f, 12f));
-                Surface("Back wall", new Vector3(0f, 3.5f, 6.3f), new Vector3(8f, 7f, .6f));
+                Surface("Floor", new Vector3(0f, -.3f, 3f), new Vector3(10f, .6f, 12f));
+                Surface("Back wall", new Vector3(0f, 3.5f, 6.3f), new Vector3(10f, 7f, .6f));
                 var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Security/Security Unit.prefab");
                 var start = fixture.transform.TransformPoint(0f, .90f, 0f);
                 var guard = Object.Instantiate(prefab, start, Quaternion.identity, fixture.transform).GetComponent<SecurityEnemy>();
@@ -233,6 +233,7 @@ namespace Overtime.Tests
                 Assert.That(guard.SeesPlayer, Is.True);
                 Assert.That(guard.Attacks, Is.GreaterThan(0));
                 Assert.That(openMount, Is.LessThan(3f), "Do not climb because the capability happened to roll.");
+                Assert.That(guard.SurfaceChoices, Is.Zero);
 
                 // A low cover ring hides the target from ground poses. A bank onto the real back
                 // wall above it can restore a clean shot; floor movement cannot cross the cover.
@@ -246,9 +247,16 @@ namespace Overtime.Tests
                 var wallFrames = 0;
                 var shotsBefore = guard.Attacks;
                 var firedFromWall = false;
+                var changedLane = false;
                 for (var frame = 0; frame < 1320; frame++)
                 {
                     guard.Simulate(dt);
+                    if (guard.SurfaceChoices > 0 && !changedLane)
+                    {
+                        changedLane = true;
+                        _player.PlaceAt(fixture.transform.TransformPoint(.37f, .89f, 4.65f), Quaternion.identity);
+                        Physics.SyncTransforms();
+                    }
                     if (Vector3.Dot(guard.transform.up, Vector3.back) < .94f) continue;
                     top = Mathf.Max(top, fixture.transform.InverseTransformPoint(guard.transform.position).y);
                     wallFrames++;
@@ -259,10 +267,84 @@ namespace Overtime.Tests
                     }
                 }
                 TestContext.WriteLine($"wall height {top:F2}, supported frames {wallFrames}, shots {guard.Attacks - shotsBefore}");
-                Assert.That(firedFromWall, Is.True, "The same Act I guard must regain a shot from a reachable wall.");
+                Assert.That(firedFromWall && changedLane, Is.True, "The same Act I guard must regain a shot after the target changes position.");
+                Assert.That(guard.SurfaceChoices, Is.GreaterThan(0));
+                Assert.That(guard.SurfaceTraversals, Is.GreaterThan(0));
+                Assert.That(guard.SurfaceShots, Is.GreaterThan(0));
                 Assert.That(Physics.Raycast(guard.transform.position, -guard.transform.up, out var support,
                     1.2f, guard.GeometryMask, QueryTriggerInteraction.Ignore), Is.True);
                 Assert.That(support.collider.name, Is.EqualTo("Back wall"));
+            }
+            finally
+            {
+                Object.Destroy(fixture);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator HurtGuardChoosesPhysicalCoverWarnsAndFiresAroundItsSide()
+        {
+            yield return Travel(10, 0, AnnexDuty.Carbon);
+            var fixture = new GameObject("Generated cover acceptance");
+            try
+            {
+                fixture.transform.position = new Vector3(137f, 20f, 165f);
+                void Surface(string label, Vector3 center, Vector3 size)
+                {
+                    var face = new GameObject(label);
+                    face.transform.SetParent(fixture.transform, false);
+                    face.transform.localPosition = center;
+                    face.AddComponent<BoxCollider>().size = size;
+                }
+                Surface("Floor", new Vector3(0f, -.3f, 3f), new Vector3(10f, .6f, 12f));
+                Surface("Desk divider", new Vector3(.75f, .95f, 2.4f), new Vector3(1f, 1.90f, .64f));
+                var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Security/Security Unit.prefab");
+                var start = fixture.transform.TransformPoint(-1.25f, .90f, 0f);
+                var guard = Object.Instantiate(prefab, start, Quaternion.identity, fixture.transform).GetComponent<SecurityEnemy>();
+                guard.BindEncounter(_director, Object.FindAnyObjectByType<TemporalProjectileEmitter>(), 493011,
+                    System.Array.Empty<Transform>(), Vector3.zero);
+                guard.Initialize(4);
+                var torso = guard.GetComponentsInChildren<BoxCollider>(true).Single(box => box.name == "Peek torso (temporal hit proxy)");
+                _player.PlaceAt(fixture.transform.TransformPoint(1.5f, .89f, 5.2f), Quaternion.identity);
+                Physics.SyncTransforms();
+                const float dt = (float)TemporalTimeline.TickDuration;
+                for (var frame = 0; frame < 16; frame++) guard.Simulate(dt);
+                Assert.That(guard.SeesPlayer, Is.True);
+                guard.Capture(0);
+                Assert.That(_director.DamageTarget(guard, guard.Body, 4f, out _).Amount, Is.GreaterThan(0));
+
+                var tells = 0;
+                var shotsAtTell = guard.Attacks;
+                var footAtTell = Vector3.zero;
+                for (var frame = 0; frame < 720 && guard.CoverShots == 0; frame++)
+                {
+                    guard.Simulate(dt);
+                    if (guard.CurrentCoverPhase != CoverPhase.Telegraph) continue;
+                    if (tells == 0)
+                    {
+                        shotsAtTell = guard.Attacks;
+                        footAtTell = guard.transform.position;
+                    }
+                    tells++;
+                    Assert.That(guard.Attacks, Is.EqualTo(shotsAtTell), "No damage during the lean telegraph.");
+                }
+
+                TestContext.WriteLine($"choices {guard.CoverChoices}, tell frames {tells}, shots {guard.CoverShots}, offset {guard.CoverOffset}");
+                Assert.That(guard.ReservedCoverFoot, Is.Not.Null);
+                Assert.That(tells, Is.GreaterThan(10));
+                Assert.That(guard.CoverChoices, Is.GreaterThan(0));
+                Assert.That(guard.CoverShots, Is.GreaterThan(0));
+                Assert.That(Vector3.Distance(footAtTell, guard.transform.position), Is.LessThan(.06f));
+                Assert.That(torso.enabled, Is.True);
+                Assert.That(guard.CoverOffset.magnitude, Is.GreaterThan(.33f));
+                Assert.That(_director.DamageTarget(guard, torso, 3f, out _).Amount, Is.GreaterThan(0),
+                    "The visible leaned torso must be a real damageable hitbox.");
+
+                // Rewind a living actor into its earlier neutral pose; no reservation or displaced hitbox remains.
+                guard.Restore(0);
+                Assert.That(torso.enabled, Is.False);
+                Assert.That(guard.CoverOffset, Is.EqualTo(Vector3.zero));
+                Assert.That(guard.ReservedCoverFoot, Is.Null);
             }
             finally
             {

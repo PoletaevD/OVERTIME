@@ -191,8 +191,10 @@ namespace Overtime
                             break;
                         }
             }
+            var securityTactics = new SecurityTactics(enemies);
             foreach (var enemy in enemies)
             {
+                enemy.BindSecurityTactics(securityTactics);
                 enemy.ConfigureEscalation(node, seed);
             }
 

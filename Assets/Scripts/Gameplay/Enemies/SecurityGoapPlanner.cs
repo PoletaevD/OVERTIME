@@ -10,7 +10,7 @@ namespace Overtime
 {
     internal enum SecurityIntent : byte
     {
-        None, Fire, Reload, FloorLine, SurfaceLine
+        None, Fire, Reload, FloorLine, SurfaceLine, ReachCover, CoverPress
     }
 
     /// <summary>
@@ -64,6 +64,9 @@ namespace Overtime
         private readonly Order _reload;
         private readonly Order _floor;
         private readonly Order _surface;
+        private readonly Order _reachCover;
+        private readonly Order _coverPress;
+        private readonly ICondition _atCover;
         private readonly ICondition _hasShots;
         private readonly ICondition _hasShotLine;
 
@@ -72,8 +75,10 @@ namespace Overtime
             var pressured = new Key("TargetPressured");
             var loaded = new Key("Loaded");
             var shotLine = new Key("FiringLine");
+            var cover = new Key("AtValidatedCover");
             _hasShots = AboveZero(loaded);
             _hasShotLine = AboveZero(shotLine);
+            _atCover = AboveZero(cover);
             var goal = new EngageGoal();
             goal.SetConfig(new GoalConfig(typeof(EngageGoal)) { Conditions = { AboveZero(pressured) } });
             _fire = new Order(SecurityIntent.Fire, new[] { _hasShots, _hasShotLine }, pressured);
@@ -81,7 +86,9 @@ namespace Overtime
             _floor = new Order(SecurityIntent.FloorLine, Array.Empty<ICondition>(), shotLine);
             _surface = new Order(SecurityIntent.SurfaceLine, Array.Empty<ICondition>(), shotLine);
 
-            _resolver = new GraphResolver(new IConnectable[] { goal, _fire, _reload, _floor, _surface }, new KeyResolver());
+            _reachCover = new Order(SecurityIntent.ReachCover, Array.Empty<ICondition>(), cover);
+            _coverPress = new Order(SecurityIntent.CoverPress, new[] { _atCover, AboveZero(loaded) }, pressured);
+            _resolver = new GraphResolver(new IConnectable[] { goal, _fire, _reload, _floor, _surface, _reachCover, _coverPress }, new KeyResolver());
             _conditions = _resolver.GetConditionBuilder();
             _positions = _resolver.GetPositionBuilder();
             _enabled = _resolver.GetEnabledBuilder();
@@ -90,20 +97,29 @@ namespace Overtime
             _goals = new[] { _resolver.GetIndex(goal) };
         }
 
-        internal SecurityIntent Resolve(bool loaded, bool lineHere, float reloadTime, float floorTime, float surfaceTime)
+        internal SecurityIntent Resolve(bool loaded, bool lineHere, float reloadTime, float floorTime, float surfaceTime,
+            bool atCover = false, float coverTime = float.PositiveInfinity, float openRisk = 0f)
         {
+            bool coverReady = !float.IsPositiveInfinity(coverTime);
             bool floorReady = !float.IsPositiveInfinity(floorTime);
             bool surfaceReady = !float.IsPositiveInfinity(surfaceTime);
             _conditions.SetConditionMet(_hasShots, loaded);
             _conditions.SetConditionMet(_hasShotLine, lineHere);
+            _conditions.SetConditionMet(_coverPress.Conditions[1], loaded);
+            _conditions.SetConditionMet(_atCover, atCover);
             _enabled.SetEnabled(_fire, true).SetEnabled(_reload, !loaded)
-                .SetEnabled(_floor, floorReady).SetEnabled(_surface, surfaceReady);
+                .SetEnabled(_floor, floorReady).SetEnabled(_surface, surfaceReady)
+                .SetEnabled(_reachCover, coverReady).SetEnabled(_coverPress, coverReady || atCover);
             _executable.SetExecutable(_fire, loaded && lineHere)
-                .SetExecutable(_reload, !loaded && (lineHere || floorReady || surfaceReady))
-                .SetExecutable(_floor, floorReady).SetExecutable(_surface, surfaceReady);
-            _costs.SetCost(_fire, .1f).SetCost(_reload, reloadTime)
+                .SetExecutable(_reload, !loaded && (lineHere || floorReady || surfaceReady || coverReady || atCover))
+                .SetExecutable(_floor, floorReady).SetExecutable(_surface, surfaceReady)
+                .SetExecutable(_reachCover, coverReady)
+                .SetExecutable(_coverPress, loaded && atCover);
+            _costs.SetCost(_fire, .1f + openRisk).SetCost(_reload, reloadTime)
                 .SetCost(_floor, floorReady ? floorTime : 1000f)
-                .SetCost(_surface, surfaceReady ? surfaceTime : 1000f);
+                .SetCost(_surface, surfaceReady ? surfaceTime : 1000f)
+                .SetCost(_reachCover, coverReady ? coverTime : 1000f)
+                .SetCost(_coverPress, .36f);
 
             var result = _resolver.StartResolve(new RunData
             {

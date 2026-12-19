@@ -177,7 +177,7 @@ namespace Overtime
         internal int Magazine => _state.Magazine;
         internal float ReloadRemaining => _state.ReloadRemaining;
         internal float LocomotionBlend => _state.LocomotionBlend;
-        internal Vector3 AttackOrigin => transform.TransformPoint(_attackOrigin);
+        internal Vector3 AttackOrigin => transform.TransformPoint(_attackOrigin) + CoverOffset;
         private Vector3 BarrelOrigin => _presentation?.GuardRig != null ? AttackOrigin + transform.right * SecurityGuardRig.BarrelSideOffset : AttackOrigin;
 
         CombatHealth ICombatDamageable.Health => _health;
@@ -185,6 +185,7 @@ namespace Overtime
 
         internal override void Initialize(int capacity)
         {
+            InitializeCoverHitbox();
             if (_kind == SecurityEnemyKind.WallCrawler)
             {
                 _crawlerNavigation ??= new WallCrawlerNavigation();
@@ -306,6 +307,7 @@ namespace Overtime
         internal override void CollectColliders(List<Collider> colliders)
         {
             colliders.Add(_body);
+            if (_coverUpper != null) colliders.Add(_coverUpper);
             if (_weakPoint != null)
             {
                 colliders.Add(_weakPoint);
@@ -320,7 +322,8 @@ namespace Overtime
         DamageResult ICombatDamageable.Hit(Collider collider, float amount, bool reducedMotion, out bool weakPoint)
         {
             weakPoint = _weakPoint != null && collider == _weakPoint;
-            if ((_stagedEncounter && !_encounterReady) || (!weakPoint && collider != _body))
+            var coverHit = _coverUpper != null && collider == _coverUpper && _coverUpper.enabled;
+            if ((_stagedEncounter && !_encounterReady) || (!weakPoint && collider != _body && !coverHit))
             {
                 return default;
             }
@@ -353,7 +356,10 @@ namespace Overtime
             }
             if (_director?.PlayerCapsule is { } sourceCapsule)
             {
-                RememberGoapContact(sourceCapsule.transform.TransformPoint(sourceCapsule.center));
+                var source = sourceCapsule.transform.TransformPoint(sourceCapsule.center);
+                if (!Physics.Linecast(AttackOrigin, source, _geometry, QueryTriggerInteraction.Ignore))
+                    RememberGoapContact(source);
+                _state.Cover.Concern = 3.2f;
             }
 
             if (result.Killed)
@@ -375,6 +381,7 @@ namespace Overtime
                 _state.DirectionLocked = false;
                 _state.SeesPlayer = false;
                 _state.Recoil = 0f;
+                ReleaseCover();
                 SetHitboxes(false);
             }
 
@@ -412,6 +419,11 @@ namespace Overtime
                 return;
             }
 
+            if (_state.Cover.Phase != CoverPhase.None && !UsesGoap)
+            {
+                ReleaseCover();
+                ApplyCoverHitboxes(true);
+            }
             TickEscalation(step);
             _state.DispatchLeft = Mathf.Max(0f, _state.DispatchLeft - step);
             _state.InstabilityRemaining = Mathf.Max(0f, _state.InstabilityRemaining - step);
@@ -481,7 +493,7 @@ namespace Overtime
                 if (!(UsesGoap ? ExecuteGoapMovement(target, capsule.transform.up, step) :
                     TryMagneticTravel(target, capsule.transform.up, step)))
                 {
-                    SimulateEnforcer(capsule, target, step);
+                    SimulateEnforcer(capsule, UsesGoap && !_state.SeesPlayer ? _state.Goap.LastContact : target, step);
                 }
 
                 AdvanceEnforcerLocomotion(previousPosition, step);
@@ -493,7 +505,7 @@ namespace Overtime
                 if (!(UsesGoap ? ExecuteGoapMovement(target, capsule.transform.up, step) :
                     TryMagneticTravel(target, capsule.transform.up, step)))
                 {
-                    SimulateGuard(guard, target, sawPlayer, step);
+                    SimulateGuard(guard, UsesGoap && !_state.SeesPlayer ? _state.Goap.LastContact : target, sawPlayer, step);
                 }
                 AdvanceGuardLocomotion(transform.position - previousPosition, step);
             }
@@ -615,6 +627,8 @@ namespace Overtime
                 _state.Attacks++;
                 _state.Recoil = 1f;
                 _state.PhaseRemaining = 0.22f;
+                if (IsMagneticallyMounted && UsesGoap) _state.Goap.SurfaceShots++;
+                _state.Cover.RecentPressure = 1.15f;
                 _state.Cooldown = _cooldownSeconds * FieldOrders.CooldownScale(Order);
                 _enforcer.PlayShot(_state.Attacks, _director.ReducedMotion);
                 _director.PlayGuardWeapon(weapon, muzzle.origin, reload: false);
@@ -828,7 +842,7 @@ namespace Overtime
             }
         }
 
-        private void SimulateGuard(SecurityGuardRig guard, Vector3 target, bool sawPlayer, float step)
+        private void SimulateGuard(SecurityGuardRig guard, Vector3 target, bool sawPlayer, float step, bool fromCover = false)
         {
             var weapon = guard.Weapon(_state.Loadout);
             var tuning = weapon.Tuning;
@@ -840,7 +854,7 @@ namespace Overtime
                 _state.ShotsRemaining = 0;
                 if (_director.HasLivingPlayer && _state.GuardPursuingPlayer)
                 {
-                    if (!IsMagneticallyMounted)
+                    if (!fromCover && !IsMagneticallyMounted)
                     {
                         MoveGuardToFiringLine(target, step);
                     }
@@ -850,7 +864,7 @@ namespace Overtime
 
                 _state.GuardFollowingPath = false;
                 _state.GuardReplan = 0f;
-                var heading = IsMagneticallyMounted ? Vector3.zero : MoveOnRoute(step);
+                var heading = fromCover || IsMagneticallyMounted ? Vector3.zero : MoveOnRoute(step);
                 if (heading.sqrMagnitude > 0.0001f)
                 {
                     TurnToward(heading, step);
@@ -870,7 +884,7 @@ namespace Overtime
             }
 
             var reacting = _state.State == SecurityEnemyState.Alert && _state.PhaseRemaining > 0f;
-            if (!reacting && !IsMagneticallyMounted)
+            if (!reacting && !fromCover && !IsMagneticallyMounted)
             {
                 var range = weapon.Type == WeaponType.Scatter ? _preferredRange * 0.7f : _preferredRange;
                 var horizontal = Vector3.ProjectOnPlane(target - transform.position, Vector3.up);
@@ -938,6 +952,9 @@ namespace Overtime
             _state.ShotsRemaining--;
             _state.Recoil = 1f;
             _state.PhaseRemaining = (float)tuning.Interval;
+            if (fromCover) _state.Cover.Shots++;
+            if (IsMagneticallyMounted && UsesGoap) _state.Goap.SurfaceShots++;
+            _state.Cover.RecentPressure = 1.15f;
             guard.PlayShot(_state.Loadout, _state.Attacks, _director.ReducedMotion);
             _director.PlayGuardWeapon(weapon, muzzle, reload: false);
 
@@ -1293,7 +1310,7 @@ namespace Overtime
             var up = IsMagneticallyMounted ? transform.up : Vector3.up;
             var heading = Vector3.ProjectOnPlane(target - position, up);
             var rotation = heading.sqrMagnitude > 0.0001f ? Quaternion.LookRotation(heading, up) : transform.rotation;
-            var origin = position + rotation * Vector3.Scale(_attackOrigin, transform.lossyScale);
+            var origin = position + rotation * Vector3.Scale(_attackOrigin, transform.lossyScale) + CoverOffset;
             var barrel = origin + rotation * Vector3.right * SecurityGuardRig.BarrelSideOffset;
             var range = _stagedEncounter ? _detectionRange * 1.35f : _detectionRange;
             return (target - origin).sqrMagnitude <= range * range
@@ -1619,6 +1636,7 @@ namespace Overtime
                 _combatReadout?.Hide();
             }
             _body.enabled = alive;
+            ApplyCoverHitboxes(alive);
             if (_weakPoint != null)
             {
                 _weakPoint.enabled = alive;
@@ -1676,6 +1694,7 @@ namespace Overtime
             internal AnnexWreckState Wreck;
             internal EscalationState Escalation;
             internal GoapMemory Goap;
+            internal SecurityCoverState Cover;
             internal Vector3 DroneVelocity;
             internal Vector3 DroneDetourVelocity;
             internal float DroneDetourRemaining;

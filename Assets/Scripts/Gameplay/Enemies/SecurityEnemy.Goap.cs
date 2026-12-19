@@ -15,6 +15,11 @@ namespace Overtime
             internal float Replan;
             internal Vector3 FloorWaypoint;
             internal SecurityIntent Intent;
+            internal Vector3 RouteContact;
+            internal AnnexRail ReturnRail;
+            internal uint SurfaceChoices;
+            internal uint SurfaceTraversals;
+            internal uint SurfaceShots;
         }
 
         private bool UsesGoap => _director.UsesSecurityGoap && Duty == AnnexDuty.None &&
@@ -29,6 +34,10 @@ namespace Overtime
         private bool ExecuteGoapMovement(Vector3 target, Vector3 playerUp, float step)
         {
             ref var plan = ref _state.Goap;
+            ref var cover = ref _state.Cover;
+            cover.Concern = Mathf.Max(0f, cover.Concern - step);
+            cover.ProbeDelay = Mathf.Max(0f, cover.ProbeDelay - step);
+            cover.RecentPressure = Mathf.Max(0f, cover.RecentPressure - step);
             if (_state.SeesPlayer && _director.HasLivingPlayer)
             {
                 RememberGoapContact(target);
@@ -40,8 +49,21 @@ namespace Overtime
 
             if (_state.Escalation.MagneticRail != null)
             {
-                return AdvanceMagneticRail(step);
+                // Commit through a bank. A newly seen target only interrupts travel from a
+                // stable supported stance that already offers a real shot.
+                if (!_state.Escalation.RailRetreat && _state.SeesPlayer &&
+                    (target - plan.RouteContact).sqrMagnitude > 4f &&
+                    _magneticProbe.Valid(new Pose(transform.position, transform.rotation), false) &&
+                    CanFireFromPose(new Pose(transform.position, transform.rotation), target))
+                {
+                    _state.Escalation.MagneticRail = null;
+                    _state.Escalation.Replan = .65f;
+                    plan.Replan = 0f;
+                }
+                else return AdvanceMagneticRail(step);
             }
+
+            if (RunCover(target, step)) return true;
 
             // Do not cancel a committed bash or shot burst for a better route.
             var busy = _state.EnforcerBash || _state.State == SecurityEnemyState.Attacking &&
@@ -52,15 +74,23 @@ namespace Overtime
             if (plan.ContactRemaining <= 0f && !mounted)
             {
                 plan.Intent = SecurityIntent.None;
-                return false; // Preserve ordinary idle/patrol until the enemy knows where to look.
+                _state.GuardPursuingPlayer = false;
+                if (_enforcer == null) return false; // Allow ordinary guard patrol with no target.
+                _state.State = SecurityEnemyState.Idle;
+                return true;
             }
 
             var here = new Pose(transform.position, transform.rotation);
             var shotHere = _state.SeesPlayer && CanFireFromPose(here, target);
+            var role = _tactics?.RoleFor(this) ?? SecurityRole.Alone;
+            var wantsCover = _coverUpper != null && plan.ContactRemaining > 0f &&
+                (cover.Concern > 0f || role == SecurityRole.Reposition) &&
+                (plan.LastContact - here.position).sqrMagnitude > 2.45f * 2.45f;
             var loaded = _enforcer != null || _state.Magazine > 0 && _state.ReloadRemaining <= 0f;
             plan.Replan = Mathf.Max(0f, plan.Replan - step);
             // Do not schedule needless planner jobs for agents whose plan is still executing.
-            if (plan.Intent == SecurityIntent.Fire && shotHere && loaded) return false;
+            if (plan.Intent == SecurityIntent.Fire && shotHere && loaded &&
+                (!wantsCover || plan.Replan > 0f)) return false;
             if (plan.Intent == SecurityIntent.Reload && !loaded && shotHere) return true;
             if (shotHere && plan.Intent is not (SecurityIntent.Fire or SecurityIntent.Reload) ||
                 plan.Replan <= 0f || plan.Intent == SecurityIntent.Fire ||
@@ -101,16 +131,49 @@ namespace Overtime
                     }
                 }
 
+                var coverOption = wantsCover ? SenseCover(known, role) : default;
+                var coverArrival = coverOption.Exists && (coverOption.Foot - here.position).sqrMagnitude <= CoverArrive * CoverArrive;
+                var coverTime = coverOption.Exists ? coverOption.Seconds : float.PositiveInfinity;
+                var exposedCost = coverOption.Exists ? (cover.Concern > 0f ? 3.0f : 1.65f) : 0f;
                 plan.Intent = _director.SecurityGoap.Resolve(loaded, shotHere, Mathf.Max(.15f, _state.ReloadRemaining),
-                    floorEta, surfaceEta);
+                    floorEta, surfaceEta, coverArrival, coverTime, exposedCost);
                 plan.Replan = .25f + (_rewardId & 7) * .028f;
                 plan.FloorWaypoint = waypoint;
+                if (plan.Intent is SecurityIntent.ReachCover or SecurityIntent.CoverPress)
+                {
+                    PickCover(coverOption);
+                    return RunCover(target, step);
+                }
                 if (plan.Intent == SecurityIntent.SurfaceLine)
                 {
                     _state.Escalation.MagneticRail = surface;
                     _state.Escalation.RailRun = 0f;
                     _state.Escalation.RailRetreat = false;
+                    plan.RouteContact = known;
+                    if (surface.Banked)
+                    {
+                        plan.SurfaceChoices++;
+                        if (!mounted) plan.ReturnRail = surface;
+                    }
                     return AdvanceMagneticRail(step);
+                }
+                if (mounted && !shotHere && plan.Intent == SecurityIntent.None && plan.ReturnRail is { } retreat)
+                {
+                    var ending = retreat[retreat.Count - 1].Pose;
+                    if ((here.position - ending.position).sqrMagnitude < .04f &&
+                        _magneticProbe.CanTurn(here, ending.rotation))
+                    {
+                        transform.rotation = Quaternion.RotateTowards(here.rotation, ending.rotation, _yawSpeed * step);
+                        if (Quaternion.Angle(transform.rotation, ending.rotation) <= 1f)
+                        {
+                            _state.Escalation.MagneticRail = retreat;
+                            _state.Escalation.RailRun = retreat.Length;
+                            _state.Escalation.RailRetreat = true;
+                            plan.ReturnRail = null;
+                        }
+                        else plan.Replan = 0f;
+                        return true;
+                    }
                 }
             }
 
@@ -121,7 +184,8 @@ namespace Overtime
             }
             if (plan.Intent != SecurityIntent.FloorLine) return false;
             var delta = plan.FloorWaypoint - transform.position;
-            if (delta.sqrMagnitude <= .0025f || !TryMove(delta, step))
+            var next = transform.position + Vector3.ClampMagnitude(delta, _moveSpeed * step);
+            if (delta.sqrMagnitude <= .0025f || !CanCrossGround(transform.position, next) || !TryMove(delta, step))
             {
                 plan.Replan = 0f;
                 return false;
@@ -140,7 +204,7 @@ namespace Overtime
         }
 
         private bool CanFireFromPose(Pose pose, Vector3 target) =>
-            _enforcer == null ? GuardCanFireAtRailPose(pose, target) : EnforcerCanFireFromPose(pose, target);
+            _enforcer == null ? GuardCanFireAtRailPose(pose, target, validateMuzzle: true) : EnforcerCanFireFromPose(pose, target);
 
         private bool EnforcerCanFireFromPose(Pose pose, Vector3 target)
         {
@@ -148,13 +212,9 @@ namespace Overtime
             // not a firing opportunity. Losing the shield opens the weapon's normal pitch range.
             var origin = pose.position + pose.rotation * Vector3.Scale(_attackOrigin, transform.lossyScale);
             var toTarget = target - origin;
-            var run = Vector3.ProjectOnPlane(toTarget, pose.up).magnitude;
-            var lift = Vector3.Dot(toTarget, pose.up);
-            var pitch = Mathf.Atan2(lift, run) * Mathf.Rad2Deg;
             var range = _stagedEncounter ? 1.35f * _detectionRange : _detectionRange;
-            return run > .1f && toTarget.sqrMagnitude <= range * range &&
-                (_state.EnforcerShieldDropped || Mathf.Abs(pitch) <= 21f) &&
-                !Physics.Linecast(origin, target, _geometry, QueryTriggerInteraction.Ignore);
+            return toTarget.sqrMagnitude <= range * range &&
+                _enforcer.CanFireFrom(pose, target, origin, _state.EnforcerShieldDropped, _geometry);
         }
 
         private bool CanCrossGround(Vector3 from, Vector3 to)

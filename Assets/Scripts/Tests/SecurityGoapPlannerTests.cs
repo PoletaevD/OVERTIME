@@ -20,6 +20,20 @@ namespace Overtime.Tests
         }
 
         [Test]
+        public void ExposureCostCanMakeFirmCoverPreferableWithoutForcingIt()
+        {
+            using var planner = new SecurityGoapPlanner();
+            const float unavailable = float.PositiveInfinity;
+            Assert.That(planner.Resolve(true, true, .6f, unavailable, unavailable, false, .6f), Is.EqualTo(SecurityIntent.Fire));
+            Assert.That(planner.Resolve(true, true, .6f, unavailable, unavailable, false, .6f, 3f),
+                Is.EqualTo(SecurityIntent.ReachCover));
+            Assert.That(planner.Resolve(true, false, .6f, unavailable, unavailable, true, 0f),
+                Is.EqualTo(SecurityIntent.CoverPress));
+            Assert.That(planner.Resolve(true, true, .6f, unavailable, unavailable, false, unavailable, 3f),
+                Is.EqualTo(SecurityIntent.Fire), "Don't demand cover when no usable position was sensed.");
+        }
+
+        [Test]
         public void ReusingPlannerDoesNotLeakPreviousAgentsRouteOrMagazine()
         {
             using var planner = new SecurityGoapPlanner();
