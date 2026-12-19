@@ -1,0 +1,18 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e068c04ad71b4210a5298ea4a6c837ee, type: 3}
+  m_Name: Perk Blast Tuning
+  m_EditorClassIdentifier: 
+  _sidearm: {fileID: 11400000, guid: c5dd880b8f68151418e07d7288ef7230, type: 2}
+  _shotgun: {fileID: 11400000, guid: 791b08a4a0bd5c3488a0f0813f7fe24a, type: 2}
+  _revolver: {fileID: 11400000, guid: d59a469f634b4a1db6596dcb1c595d77, type: 2}
+  _radii: {x: 2.2, y: 2.6, z: 3.2}

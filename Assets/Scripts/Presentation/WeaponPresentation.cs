@@ -3,6 +3,7 @@ using UnityEngine;
 
 namespace Overtime
 {
+    [DefaultExecutionOrder(10)]
     internal sealed class WeaponPresentation : MonoBehaviour
     {
         [SerializeField] private GravityMotor _motor;
@@ -23,10 +24,16 @@ namespace Overtime
         [SerializeField, Min(0f)] private float _fallOffset = 0.035f;
         [SerializeField, Min(0f)] private float _landingOffset = 0.055f;
         [SerializeField, Min(0f)] private float _gravityLean = 5f;
+        [SerializeField, Range(0f, 1f)] private float _adsMotion = 0.23f;
+        [SerializeField, Range(0f, 1f)] private float _adsIdleMotion = 0.25f;
+        [SerializeField, Range(0f, 1f)] private float _adsLocomotion = 0.35f;
+        [SerializeField, Range(0f, 1f)] private float _adsLookMotion = 0.50f;
+        [SerializeField, Min(0f)] private float _adsLookRoll = 0.85f;
 
         private const float SpringStep = 1f / 240f;
 
         private readonly ViewmodelRecoil _fallbackRecoil = new();
+        private readonly ReloadViewportMotion _reloadViewport = new();
 
         private static readonly int s_emission = Shader.PropertyToID("_EmissionColor");
 
@@ -34,9 +41,17 @@ namespace Overtime
         private float _glow = -1f;
         private bool _glowBoosted;
         private GameObject _primaryReceiver;
+        private WeaponViewmodel _primaryViewmodel;
         private Transform _primaryModule;
         private Vector3 _primaryModuleRest;
         private WeaponViewmodel _viewmodel;
+        private GameObject _beatReceiver;
+        private DeadAirBeatGunDisplay _beatDisplay;
+        private DeadAirCueFrame _beatCue;
+        private DeadAirCassetteFrame _beatCassette;
+        private DeadAirPhaseRailPose _phaseRail;
+        private DeadAirR02Reflex _r02Reflex;
+        private bool _showingBeatGun;
         private Transform _activeFlash;
         private WeaponId _displayedWeapon = WeaponId.Compliance;
         private float _idlePhase;
@@ -54,41 +69,80 @@ namespace Overtime
         private PlaygroundPlayer _player;
         private CombatWeapon _weapon;
         private Camera _viewCamera;
+        private Camera _worldCamera;
+        private float _steadyOverlayFov;
+        private bool _overlayShotLens;
+        private bool _hasShotPose;
+        private Ray _shotSight;
+        private Vector3 _shotMuzzle;
         private WeaponReadout _readout;
         private WeaponModules _modules;
+        private ArcFieldArt.Display _field;
         private MuzzleFlashVfx _flashVfx;
+        private GlyphTracer _glyphTracer;
+        private Ray _glyphLocal;
+        private WeaponInstance _glyphInstance;
+        private DeadAirEncounter _beatTracerTarget;
         private float _resetKick;
         private bool _wasRewinding;
+        private bool _actionCyclePosePending;
         private Vector2 _sway;
         private Tween _motionTween;
         private Tween _gravityTween;
         private Tween _resetTween;
 
         internal uint ConfirmedShots => _confirmedShots;
+        internal Transform ReloadDetachable
+        {
+            get
+            {
+                if (_showingBeatGun) return _phaseRail != null ? _phaseRail.ReloadCassette : null;
+                if (_displayedWeapon == WeaponId.SeveranceMkII) return _field?.ChronoDrum;
+                if (_displayedWeapon == WeaponId.Compliance)
+                {
+                    if (_primaryModule == null) BindComplianceReceiver();
+                    return _primaryModule;
+                }
+                return _viewmodel != null ? _viewmodel.Module : null;
+            }
+        }
+        internal Vector2 ScopeAimOffset { get; private set; }
+        internal bool FieldSight => _modules?.Optics.Installed == true;
+        private bool Fullscreen => _weapon?.AimProfile.Fullscreen == true;
+
+        internal bool IsActionCyclePosePending(WeaponId? weapon) =>
+            isActiveAndEnabled && _displayedWeapon == weapon && _actionCyclePosePending;
 
         private void OnEnable()
         {
             _player = GetComponentInParent<PlaygroundPlayer>();
             _weapon = _player.Combat?.Weapon;
             _viewCamera = GetComponentInParent<Camera>();
+            var cameraParent = _viewCamera != null ? _viewCamera.transform.parent : null;
+            _worldCamera = cameraParent != null ? cameraParent.GetComponentInParent<Camera>() : _viewCamera;
+            if (_worldCamera == null)
+            {
+                _worldCamera = _viewCamera;
+            }
+            BindComplianceReceiver();
             if (_weapon != null && _viewCamera != null)
             {
                 _readout ??= new WeaponReadout(_recoilPivot, _muzzleFlash.gameObject.layer);
                 _readout.SetVisible(true);
-                _modules ??= new WeaponModules(_recoilPivot, _recoilPivot.GetComponentInChildren<MeshRenderer>(true).sharedMaterial);
+                _modules ??= new WeaponModules(_recoilPivot,
+                    _primaryViewmodel?.AttachmentMaterial ?? _recoilPivot.GetComponentInChildren<MeshRenderer>(true).sharedMaterial);
             }
 
+            _field ??= new ArcFieldArt.Display(_recoilPivot);
             _chargeProperties ??= new MaterialPropertyBlock();
-            _primaryReceiver = _recoilPivot.Find("ARC-01 Receiver")?.gameObject;
-            _primaryModule = _primaryReceiver != null ? _primaryReceiver.transform.Find("Power Cell") : null;
-            if (_primaryModule != null)
-            {
-                _primaryModuleRest = _primaryModule.localPosition;
-            }
-
             _flashVfx ??= new MuzzleFlashVfx(_recoilPivot, _muzzleFlash.gameObject.layer);
 
-            _activeFlash ??= _muzzleFlash;
+            if (_displayedWeapon == WeaponId.Compliance)
+            {
+                _viewmodel = _primaryViewmodel;
+                _activeFlash = _viewmodel != null ? _viewmodel.Flash : _muzzleFlash;
+            }
+
             SyncViewmodel();
             if (_weapon != null)
             {
@@ -106,7 +160,14 @@ namespace Overtime
 
         private void OnDisable()
         {
+            RestorePhaseRailLens();
+            RestoreReloadGeometry();
+            _hasShotPose = false;
+            _actionCyclePosePending = false;
+            ScopeAimOffset = Vector2.zero;
             _flashVfx?.Clear();
+            _glyphTracer?.Hide();
+            _viewmodel?.SetScopeView(false);
             _modules?.Equip(null);
             _readout?.SetVisible(false);
             if (_weapon != null)
@@ -135,10 +196,12 @@ namespace Overtime
         private void OnDestroy()
         {
             _flashVfx?.Dispose();
+            _glyphTracer?.Dispose();
         }
 
         private void LateUpdate()
         {
+            _reloadViewport.Restore();
             if (_cameraRig.IsRewinding != _wasRewinding)
             {
                 _wasRewinding = _cameraRig.IsRewinding;
@@ -146,17 +209,36 @@ namespace Overtime
             }
 
             SyncViewmodel();
-            _modules?.Equip(_weapon?.Instance(_weapon.ActiveSlot));
-            _modules?.SetVisible(_displayedWeapon != WeaponId.Deadline || DeadlineScope.Blend(_weapon.AimBlend) < 0.68f);
+            MatchPhaseRailLens();
+            var item = _weapon?.Instance(_weapon.ActiveSlot);
+            _modules?.Equip(item, firstPerson: true, nativeModel: _viewmodel != null ? _viewmodel.transform : null, beat: _showingBeatGun);
+            var showModules = !Fullscreen || DeadlineScope.Blend(_weapon.AimBlend) < 0.68f;
             var charge = _weapon?.ChargeProgress ?? 0f;
-            var energized = _weapon?.LastShotBoosted == true && _flashVfx.IsFlashing;
-            SetChargeGlow(Mathf.Max(charge, _displayedWeapon == WeaponId.Deadline ? Mathf.Clamp01(-_recoilPosition.z * 8f) * 0.65f : 0f), _weapon?.HasQueuedBoost == true || energized);
+            var flashing = _flashVfx.IsFlashing;
+            _modules?.PresentOptics(showModules);
+            _field.Present(item, charge, _cameraRig.ReducedMotion || _cameraRig.IsRewinding, !showModules);
+            _field.PresentChrono(_weapon, _cameraRig.ReducedMotion || _cameraRig.IsRewinding);
+            var energized = _weapon?.LastShotBoosted == true && flashing;
+            var discharge = _displayedWeapon == WeaponId.Deadline
+                ? (flashing ? 1f : Mathf.Clamp01(-_recoilPosition.z * 8f) * 0.65f)
+                : 0f;
+            SetChargeGlow(Mathf.Max(charge, discharge), _weapon?.HasQueuedBoost == true || energized);
             var deltaTime = Time.unscaledDeltaTime;
-            var heavy = _displayedWeapon == WeaponId.Termination || _displayedWeapon == WeaponId.Deadline;
+            var heavy = _displayedWeapon is WeaponId.Termination or WeaponId.Deadline or WeaponId.Restructuring or WeaponId.Overtime or WeaponId.SeveranceMkII;
             var blend = 1f - Mathf.Exp(-deltaTime * (heavy ? 6.8f : 9f));
             var aim = _weapon?.AimBlend ?? 0f;
+            _modules?.Optics.SetAim(aim);
+            if (_showingBeatGun && _beatReceiver != null)
+            {
+                _phaseRail?.Present(_beatCassette, _beatCue, _cameraRig.ReducedMotion);
+                if (_phaseRail == null)
+                    _beatReceiver.transform.localPosition = new Vector3(.012f + .038f * aim, -.018f - .016f * aim, -.025f + .01f * aim);
+            }
             var aimTuning = _weapon?.ActiveDefinition?.Aim;
-            var motion = (_cameraRig.ReducedMotion ? 0.25f : 1f) * Mathf.Lerp(1f, 0.23f, aim);
+            var motionScale = _cameraRig.ReducedMotion ? 0.25f : 1f;
+            var motion = motionScale * Mathf.Lerp(1f, _adsMotion, aim);
+            var idleMotion = motionScale * Mathf.Lerp(1f, _adsIdleMotion, aim);
+            var locomotion = motion * Mathf.Lerp(1f, _adsLocomotion, aim);
             _strideWeight = Mathf.Lerp(_strideWeight, _cameraRig.MovementWeight, 1f - Mathf.Exp(-deltaTime * 5f));
             _stridePhase = Mathf.Repeat(_stridePhase + deltaTime * Mathf.Lerp(5f, 16f, _motor.SpeedRatio) * 0.62f, Mathf.PI * 2f);
             var phase = _stridePhase;
@@ -167,30 +249,63 @@ namespace Overtime
             var fall = _motor.Grounded ? 0f : _fallOffset * Mathf.Clamp01(Vector3.Dot(-_motor.Up, _motor.Velocity) / 8f);
             _airOffset = Mathf.Lerp(_airOffset, fall, blend);
             var aimedPose = DOVirtual.EasedValue(0f, 1f, aim, Ease.InOutSine);
-            var calibrated = aimTuning?.HasSight == true && _viewCamera != null;
-            var aimOffset = calibrated ? Vector3.zero : (aimTuning?.Position ?? Vector3.zero) * aimedPose;
-            _movementPivot.localPosition = aimOffset + motion * (idle + bob + Vector3.up * (_airOffset + _motionImpulse));
-            _movementPivot.localRotation = Quaternion.Euler(motion * (Mathf.Sin(_idlePhase) * 0.35f + _motionImpulse * 30f), 0f, motion * (-_cameraRig.Lateral * _strafeLean + _gravityImpulse));
+            if (_showingBeatGun && _beatReceiver != null) _phaseRail?.PlaceViewmodel(aim, aimedPose);
+            var calibrated = (FieldSight || _viewmodel?.AimSocket != null || aimTuning?.HasSight == true) && _viewCamera != null;
+            var motionPosition = idleMotion * idle + locomotion * (bob + Vector3.up * (_airOffset + _motionImpulse));
+            var strideAngles = new Vector2(Mathf.Cos(phase * 2f) * 1.4f, -Mathf.Sin(phase) * 1.2f) * (_strideWeight * aimedPose);
+            var motionRotation = Quaternion.Euler(
+                idleMotion * Mathf.Sin(_idlePhase) * 0.35f + locomotion * (strideAngles.x + _motionImpulse * 30f),
+                locomotion * strideAngles.y,
+                locomotion * (-_cameraRig.Lateral * _strafeLean + _gravityImpulse));
 
-            if (!calibrated)
+            if (calibrated && aimedPose > 0f)
             {
-                _movementPivot.localRotation = Quaternion.Slerp(Quaternion.identity, aimTuning?.Rotation ?? Quaternion.identity, aim) * _movementPivot.localRotation;
+                AlignSights(aimTuning, aimedPose, motionPosition, motionRotation);
+            }
+            else
+            {
+                _movementPivot.SetLocalPositionAndRotation(motionPosition + (aimTuning?.Position ?? Vector3.zero) * aimedPose,
+                    Quaternion.Slerp(Quaternion.identity, aimTuning?.Rotation ?? Quaternion.identity, aim) * motionRotation);
             }
 
             _sway = Vector2.Lerp(_sway, Vector2.ClampMagnitude(_cameraRig.LookDelta * (1.22f * _mouseSway) / Mathf.Max(deltaTime * 60f, 0.3f), 7f), blend);
-            _swayPivot.localPosition = new Vector3(-_sway.x, -_sway.y, 0f) * (0.0045f * motion);
-            _swayPivot.localRotation = Quaternion.Euler(_sway.y * motion, -_sway.x * motion, 0f);
+            var lookMotion = motionScale * Mathf.Lerp(1f, _adsLookMotion, aim);
+            var lookRoll = -_sway.x * _adsLookRoll * aim;
+            _swayPivot.localPosition = new Vector3(-_sway.x, -_sway.y, 0f) * (0.0045f * lookMotion);
+            _swayPivot.localRotation = Quaternion.Euler(_sway.y * lookMotion, -_sway.x * lookMotion, lookRoll * lookMotion);
             var temporal = _cameraRig.ReducedMotion ? 0f : _resetKick;
             var reload = _weapon?.ReloadProgress ?? 0f;
             var switchProgress = _weapon?.SwitchProgress ?? 0f;
             var knife = _player.Combat?.Knife;
             var melee = knife?.Active == true ? ActionDip(knife.Progress, 0.10f, 0.72f) : 0f;
-            var action = Mathf.Max(melee, Mathf.Max(ActionDip(reload, 0.28f, 0.72f), ActionDip(switchProgress, 0.5f, 0.5f)) * motion);
-            var module = _viewmodel != null ? _viewmodel.Module : _primaryModule;
-            if (module != null)
+            var actionCycle = UsesActionCycle;
+            var cycling = actionCycle && _weapon.IsCycling;
+            var cycleProgress = cycling ? _weapon.ActionCycleProgress : 0f;
+            if (_actionCyclePosePending && !cycling)
             {
-                var rest = _viewmodel != null ? Vector3.zero : _primaryModuleRest;
-                module.localPosition = rest + new Vector3(0.014f, -0.14f, -0.043f) * ActionDip(reload, 0.48f, 0.55f) * motion;
+                ClearRecoil();
+            }
+
+            var reloadPose = ActionDip(reload, 0.28f, 0.72f);
+            var directive = _displayedWeapon == WeaponId.Directive && _viewmodel != null;
+            var directiveBrace = directive ? ActionDip(reload, 0.24f, 0.88f) : 0f;
+            var reloadDip = directive ? 0f : reloadPose * motion;
+            var animatedReload = _viewmodel?.HasReloadAnimation == true;
+            var terminationReload = animatedReload && _displayedWeapon == WeaponId.Termination;
+            var deadlineReload = animatedReload && _displayedWeapon == WeaponId.Deadline;
+            var fieldReload = ArcFieldArt.Supports(_displayedWeapon) || _displayedWeapon == WeaponId.SeveranceMkII;
+            var action = Mathf.Max(melee, Mathf.Max(animatedReload || fieldReload ? 0f : reloadDip, ActionDip(switchProgress, 0.5f, 0.5f) * motion));
+            var servicePose = animatedReload ? (terminationReload ? reloadPose : reloadDip) : 0f;
+            var moduleMotion = directive
+                ? ActionDip(Mathf.InverseLerp(0.12f, 0.88f, reload), 0.35f, 0.60f)
+                : ActionDip(reload, 0.48f, 0.55f) * motion;
+            if (_viewmodel != null)
+            {
+                _viewmodel.PresentReload(_weapon?.IsReloading == true, reload, moduleMotion);
+            }
+            else if (_primaryModule != null)
+            {
+                _primaryModule.localPosition = _primaryModuleRest + new Vector3(0.014f, -0.14f, -0.043f) * moduleMotion;
             }
 
             var style = _weapon?.ActiveDefinition?.VisualRecoil ?? _fallbackRecoil;
@@ -201,47 +316,370 @@ namespace Overtime
                 _springCredit -= SpringStep;
             }
 
-            if (_viewmodel?.Slide != null)
+            if (actionCycle)
             {
-                _viewmodel.Slide.localPosition = Vector3.back * Mathf.Clamp(-_recoilPosition.z * 0.54f, 0f, 0.046f);
+                _viewmodel?.PresentActionCycle(cycleProgress);
             }
-            var recoilWeight = (_cameraRig.ReducedMotion ? 0.25f : 1f) * Mathf.Lerp(1.18f, 0.82f, aim);
-            var vibration = new Vector3(Mathf.Sin(Time.unscaledTime * 119f), Mathf.Cos(Time.unscaledTime * 103f), 0f) * (charge * motion * 0.0022f);
-            _recoilPivot.localPosition = _recoilPosition * recoilWeight + Vector3.back * (temporal * 0.035f) + Vector3.down * (action * 0.27f) + vibration;
-            _recoilPivot.localRotation = Quaternion.Euler(_recoilAngles * recoilWeight + new Vector3(temporal * 4f + action * 28f, -action * 9f, action * 7f));
-            if (calibrated && aimedPose > 0f)
+            else
             {
-                AlignSights(aimTuning, aimedPose);
+                _viewmodel?.AdvanceSlide(deltaTime);
             }
 
-            _flashVfx.Present(_viewCamera);
-            _readout?.Present(_weapon, _viewCamera, _cameraRig.ReducedMotion || _cameraRig.IsRewinding);
-            if (_displayedWeapon == WeaponId.Deadline && _viewmodel != null)
+            var recoilWeight = (_cameraRig.ReducedMotion ? 0.25f : 1f) * Mathf.Lerp(1.18f, 0.82f, aim);
+            recoilWeight *= Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.72f, 1f, cycleProgress));
+            var vibration = new Vector3(Mathf.Sin(Time.unscaledTime * 119f), Mathf.Cos(Time.unscaledTime * 103f), 0f) * (charge * motion * 0.0022f);
+            var servicePosition = new Vector3(-0.08f, -0.085f, 0.18f) * servicePose;
+            var serviceAngles = new Vector3(9f, -13f, -24f) * servicePose;
+            if (directiveBrace > 0f)
             {
-                _viewmodel.SetScopeView(DeadlineScope.Blend(aim) >= 0.68f);
+                var exchangePose = ActionDip(Mathf.InverseLerp(0.27f, 0.79f, reload), 0.40f, 0.60f);
+                var seat = ActionDip(Mathf.InverseLerp(0.77f, 0.95f, reload), 0.44f, 0.56f);
+                var handling = _cameraRig.ReducedMotion ? 0.6f : 1f;
+                servicePosition = new Vector3(-0.14f, 0.17f, 0.10f) * directiveBrace
+                    + (new Vector3(-0.018f, 0.016f, 0f) * exchangePose
+                        + new Vector3(0.012f, -0.021f, 0.022f) * seat) * handling;
+                serviceAngles = (new Vector3(-10f, -19f, -27f) * directiveBrace
+                    + new Vector3(3f, -5f, -7f) * exchangePose
+                    + new Vector3(6f, 3f, 4f) * seat) * handling;
             }
+            else if (_displayedWeapon == WeaponId.SeveranceMkII)
+            {
+                // Separate the unlock, exchange and lock poses. The short seat
+                // impulse follows the same normalized clock as the loading chime.
+                var brace = ActionDip(reload, 0.21f, 0.92f);
+                var exchange = ActionDip(Mathf.InverseLerp(0.17f, 0.87f, reload), 0.34f, 0.67f);
+                var register = ActionDip(Mathf.InverseLerp(0.40f, 0.79f, reload), 0.49f, 0.66f);
+                var seat = ActionDip(Mathf.InverseLerp(0.81f, 0.95f, reload), 0.52f, 0.53f);
+                var handling = _cameraRig.ReducedMotion ? 0.48f : 1f;
+                servicePosition = (new Vector3(-0.09f, 0.135f, 0.16f) * brace + new Vector3(-0.032f, 0.024f, -0.02f) * exchange
+                    + new Vector3(0.025f, -0.014f, 0.028f) * register + new Vector3(0.01f, -0.027f, -0.035f) * seat) * handling;
+                serviceAngles = (new Vector3(-7f, -14f, -24f) * brace + new Vector3(-5f, -9f, -12f) * exchange
+                    + new Vector3(6f, 9f, 11f) * register + new Vector3(5f, -5f, 8f) * seat) * handling;
+            }
+            else if (fieldReload)
+            {
+                // Cant the instrument so its independent element and time layers stay visible during the exchange.
+                var brace = ActionDip(reload, 0.23f, 0.82f);
+                var seat = ActionDip(Mathf.InverseLerp(0.7f, 0.94f, reload), 0.35f, 0.55f);
+                var handling = _cameraRig.ReducedMotion ? 0.5f : 1f;
+                servicePosition = (new Vector3(-0.109f, 0.141f, 0.139f) * brace + new Vector3(0f, -0.024f, 0.018f) * seat) * handling;
+                serviceAngles = (new Vector3(-6f, -18f, -28f) * brace + new Vector3(4f, -3f, 7f) * seat) * handling;
+            }
+            else if (terminationReload)
+            {
+                var release = ActionDip(Mathf.InverseLerp(0.16f, 0.53f, reload), 0.50f, 0.67f);
+                var insert = ActionDip(Mathf.InverseLerp(0.59f, 0.91f, reload), 0.51f, 0.62f);
+                var seat = ActionDip(Mathf.InverseLerp(0.87f, 0.99f, reload), 0.24f, 0.38f);
+                var handlingMotion = _cameraRig.ReducedMotion ? 0.55f : 1f;
+                servicePosition = new Vector3(-0.12f, 0.147f, 0.13f) * servicePose
+                    + new Vector3(0.025f * insert, -0.014f * release - 0.018f * seat, 0.022f * insert) * handlingMotion;
+                serviceAngles = (new Vector3(-12f, -15f, -21f) * servicePose
+                    + new Vector3(-2f * release + 4f * insert + 4f * seat, -4f * release + 3f * insert, -6f * release + 9f * insert))
+                    * handlingMotion;
+            }
+            else if (deadlineReload)
+            {
+                var brace = ActionDip(reload, 0.23f, 0.80f);
+                var release = ActionDip(Mathf.InverseLerp(0.13f, 0.48f, reload), 0.47f, 0.59f);
+                var insert = ActionDip(Mathf.InverseLerp(0.56f, 0.88f, reload), 0.55f, 0.70f);
+                var seat = ActionDip(Mathf.InverseLerp(0.84f, 0.98f, reload), 0.30f, 0.45f);
+                var handling = _cameraRig.ReducedMotion ? 0.65f : 1f;
+                servicePosition = (new Vector3(-0.12f, 0.19f, 0.13f) * brace
+                    + new Vector3(0.025f * insert, 0.021f * release + 0.018f * insert - 0.024f * seat, 0.025f * insert)) * handling;
+                serviceAngles = (new Vector3(-14f, -18f, -22f) * brace
+                    + new Vector3(-4f * release + 4f * insert + 5f * seat, -5f * release + 5f * insert, -6f * release + 9f * insert)) * handling;
+            }
+
+            _recoilPivot.localPosition = _recoilPosition * recoilWeight + Vector3.back * (temporal * 0.035f) + Vector3.down * (action * 0.27f) + vibration
+                + servicePosition;
+            _recoilPivot.localRotation = Quaternion.Euler(_recoilAngles * recoilWeight + new Vector3(temporal * 4f + action * 28f, -action * 9f, action * 7f)
+                + serviceAngles);
+            if (actionCycle)
+            {
+                var lift = ActionDip(cycleProgress, 0.29f, 0.72f) * (_cameraRig.ReducedMotion ? 0.5f : 1f);
+                // The MK II handling lift exposes the mechanism in hip view.
+                // Keep it out of an engaged optic; drum motion and real recoil
+                // remain separate and continue through the locked cycle.
+                if (_displayedWeapon == WeaponId.SeveranceMkII)
+                {
+                    // A small vertical mechanism reset; yaw/roll already come from the signed shot impulse.
+                    // A second, fixed rifle-style side flourish made every hip shot swing left for half a second.
+                    var settle = lift * (1f - aimedPose);
+                    _recoilPivot.localPosition += new Vector3(0f, .013f, -.011f) * settle;
+                    _recoilPivot.localRotation *= Quaternion.Euler(-2.2f * settle, 0f, 0f);
+                    lift = 0f;
+                }
+                _recoilPivot.localPosition += new Vector3(-0.035f, 0.095f, -0.025f) * lift;
+                _recoilPivot.localRotation *= Quaternion.Euler(new Vector3(-10f, -22f, -18f) * lift);
+            }
+
+            if (directiveBrace > 0f)
+            {
+                var exchange = ActionDip(Mathf.InverseLerp(0.22f, 0.82f, reload), 0.31f, 0.64f);
+                _viewmodel.FrameReloadExchange(_viewCamera, _recoilPivot, directiveBrace, exchange);
+            }
+            else if (deadlineReload)
+            {
+                var exit = Mathf.InverseLerp(0.30f, 0.48f, reload);
+                var enter = Mathf.InverseLerp(0.73f, 0.56f, reload);
+                _viewmodel.PresentModuleOffscreen(_viewCamera, Mathf.SmoothStep(0f, 1f, Mathf.Min(exit, enter)));
+            }
+
+            var serviceActive = _showingBeatGun ? _beatCassette.Active && _beatCassette.Reloading : _weapon?.IsReloading == true;
+            if (serviceActive)
+            {
+                var progress = _showingBeatGun ? _beatCassette.ReloadProgress : reload;
+                _reloadViewport.Apply(_viewCamera, ReloadDetachable,
+                    ReloadViewportMotion.Weight(_displayedWeapon, _showingBeatGun, progress));
+            }
+
+            // The borrowed R02 optic aligns to the real aim point without feeding
+            // that cosmetic projection back into the gameplay ray or beat judge.
+            if (_showingBeatGun && _r02Reflex != null && _worldCamera != null && _viewCamera != null)
+            {
+                _beatDisplay?.SetFocus(aimedPose);
+                var onAim = _worldCamera.WorldToViewportPoint(_player.AimRay.GetPoint(40f));
+                if (onAim.z > 0f)
+                    _r02Reflex.Present(_viewCamera, new Vector2(onAim.x,onAim.y), aimedPose,
+                        _beatCassette.Reloading || _player.Suspended || Time.timeScale <= 0f, _beatCassette.Reloading);
+            }
+
+            CacheShotPose(aimTuning, calibrated ? aimedPose : 0f);
+            CacheGlyphPose(item);
+            PresentGlyphTracer();
+            // Simulation can run several ticks before the finished pose is applied here.
+            _actionCyclePosePending = cycling;
+            if (_player?.Suspended == true || Time.timeScale <= 0f) _flashVfx.Clear();
+            else _flashVfx.Present(_viewCamera, Time.unscaledTimeAsDouble);
+            var restrainedFx = _cameraRig.ReducedMotion || _cameraRig.IsRewinding || _player.Suspended || Time.timeScale <= 0f;
+            _modules?.PresentEffects(_activeFlash, _viewCamera, _player.CosmeticWorldTime, aim,
+                flashing ? .55f : charge * .65f, restrainedFx, showModules, _confirmedShots);
+            _readout?.Present(_weapon, _viewCamera, _cameraRig.ReducedMotion || _cameraRig.IsRewinding);
+            _viewmodel?.SetScopeView(!showModules);
         }
 
-        private void AlignSights(WeaponAimTuning tuning, float weight)
+        internal void SetBeatTracerTarget(DeadAirEncounter encounter) => _beatTracerTarget = encounter;
+
+        private Transform _beatGlyphRail;
+
+        // A world-only lens pulse would bend the projected off-axis GLYPH.
+        // Match the tangent-plane scale before calibrating either camera so
+        // their rendered zoom breathes together without changing the aim ray.
+        private void MatchPhaseRailLens()
         {
-            SightPoints(tuning, out var rear, out var front);
-            var localRear = _movementPivot.InverseTransformPoint(rear);
-            var localFront = _movementPivot.InverseTransformPoint(front);
+            var scale = _cameraRig.PhaseRailLensScale;
+            if (!_showingBeatGun || scale <= 1f || _viewCamera == null || _viewCamera == _worldCamera)
+            {
+                RestorePhaseRailLens();
+                return;
+            }
+
+            if (!_overlayShotLens)
+            {
+                _steadyOverlayFov = _viewCamera.fieldOfView;
+                _overlayShotLens = true;
+            }
+            _viewCamera.fieldOfView = 2f * Mathf.Rad2Deg *
+                Mathf.Atan(Mathf.Tan(_steadyOverlayFov * Mathf.Deg2Rad * .5f) * scale);
+        }
+
+        private void RestorePhaseRailLens()
+        {
+            if (!_overlayShotLens) return;
+            if (_viewCamera != null) _viewCamera.fieldOfView = _steadyOverlayFov;
+            _overlayShotLens = false;
+        }
+
+        private void CacheGlyphPose(WeaponInstance item)
+        {
+            _glyphInstance = null;
+            var aperture = _modules?.GlyphAperture;
+            if (!_hasShotPose || item?.HasGlyph != true || aperture == null || _viewCamera == null) return;
+            if (_showingBeatGun && _beatReceiver != null)
+                GlyphModule.FollowBeatRail(aperture, _beatGlyphRail);
+            var socket = GlyphModule.Frame(aperture);
+            if (socket == null) return;
+
+            // Convert both points through the view and world cameras. ADS can put
+            // the two cameras at different FOVs; a raw world-space axis is wrong.
+            var start = ProjectIntoWorld(aperture.position);
+            var forward = ProjectIntoWorld(aperture.position + socket.forward * .50f) - start;
+            if (forward.sqrMagnitude < .00001f) return;
+            var inverse = Quaternion.Inverse(Quaternion.LookRotation(_player.AimRay.direction, _player.AimUp));
+            var localDirection = inverse * forward.normalized;
+            if (localDirection.z <= .0001f) return;
+            _glyphLocal = new Ray(inverse * (start - _worldCamera.transform.position), localDirection);
+            _glyphInstance = item;
+        }
+
+        internal bool TrySampleGlyph(in Ray view, Vector3 up, out Ray aim, out Vector3 start)
+        {
+            aim = view;
+            start = default;
+            if (_glyphInstance == null || _weapon?.Instance(_weapon.ActiveSlot) != _glyphInstance) return false;
+            var frame = Quaternion.LookRotation(view.direction, up);
+            var direction = _glyphLocal.direction;
+            start = view.origin + frame * _glyphLocal.origin;
+            // Keep the animated laser's line, but test it from eye depth so the
+            // first-person model cannot stick through cover and fire past it.
+            var retreat = Mathf.Clamp(_glyphLocal.origin.z / direction.z, 0f, 1.65f);
+            var eyeDepth = _glyphLocal.origin - direction * retreat;
+            aim = new Ray(view.origin + frame * eyeDepth, frame * direction);
+            return true;
+        }
+
+        private void PresentGlyphTracer()
+        {
+            if (_player.Suspended || Time.timeScale <= 0f ||
+                !TrySampleGlyph(_player.AimRay, _player.AimUp, out var aim, out var start))
+            {
+                _glyphTracer?.Hide();
+                return;
+            }
+
+            var end = aim.GetPoint(GlyphModule.HeldRange);
+            var surface = _showingBeatGun && _beatTracerTarget != null && _beatTracerTarget.Active
+                ? _beatTracerTarget.TraceBeatGlyph(aim, out end)
+                : _weapon.TraceHeldGlyph(_player.Projectiles, aim, out end);
+            _glyphTracer ??= new GlyphTracer(_player.transform);
+            _glyphTracer.Present(start, end, aim.direction, _worldCamera.transform.right, surface);
+        }
+
+        private void AlignSights(WeaponAimTuning tuning, float weight, Vector3 motionPosition, Quaternion motionRotation)
+        {
+            // Calibrate the neutral pose in recoil-pivot space, before adding sway, slide travel and kick.
+            var frame = _viewmodel != null ? _viewmodel.transform : _recoilPivot;
+            var field = FieldSight;
+            var localRear = field ? _modules.Optics.Centre : _recoilPivot.InverseTransformPoint(frame.TransformPoint(tuning.RearSight));
+            var localFront = field ? _modules.Optics.Forward : _recoilPivot.InverseTransformPoint(frame.TransformPoint(tuning.FrontSight));
+            var relief = field ? _modules.Optics.Relief : tuning.EyeRelief;
+            if (!field && _viewmodel?.AimSocket is { } aim)
+            {
+                localRear = _recoilPivot.InverseTransformPoint(aim.position);
+                localFront = _viewmodel.FrontSight != null
+                    ? _recoilPivot.InverseTransformPoint(_viewmodel.FrontSight.position)
+                    : localRear + _recoilPivot.InverseTransformDirection(aim.forward) * .14f;
+                relief = _viewmodel.AimRelief;
+            }
             var sightRotation = Quaternion.LookRotation(localFront - localRear, Vector3.up);
             var camera = _viewCamera.transform;
-            var rotation = camera.rotation * Quaternion.Inverse(sightRotation);
-            var depth = Mathf.Max(0.065f, tuning.EyeRelief + _recoilPosition.z * 0.72f);
-            var position = camera.position + camera.forward * depth - rotation * localRear;
-            _movementPivot.SetPositionAndRotation(Vector3.Lerp(_movementPivot.position, position, weight), Quaternion.Slerp(_movementPivot.rotation, rotation, weight));
+            var parent = _movementPivot.parent;
+            var rotation = Quaternion.Inverse(parent.rotation) * camera.rotation * Quaternion.Inverse(sightRotation);
+            var position = parent.InverseTransformPoint(camera.position + camera.forward * relief) - rotation * localRear;
+            _movementPivot.SetLocalPositionAndRotation(position * weight + motionPosition,
+                motionRotation * Quaternion.Slerp(Quaternion.identity, rotation, weight));
         }
 
         internal void SightPoints(WeaponAimTuning tuning, out Vector3 rear, out Vector3 front)
         {
             var frame = _viewmodel != null ? _viewmodel.transform : _recoilPivot;
-            var slide = _viewmodel?.Slide != null ? _viewmodel.Slide.localPosition : Vector3.zero;
-            rear = frame.TransformPoint(tuning.RearSight + slide);
-            front = frame.TransformPoint(tuning.FrontSight + slide);
+            if (FieldSight)
+            {
+                rear = _recoilPivot.TransformPoint(_modules.Optics.Centre);
+                front = _recoilPivot.TransformPoint(_modules.Optics.Forward);
+                return;
+            }
+
+            if (_viewmodel?.AimSocket is { } aim)
+            {
+                rear = aim.position;
+                front = _viewmodel.FrontSight != null ? _viewmodel.FrontSight.position : rear + aim.forward * .14f;
+                return;
+            }
+
+            var slide = _viewmodel != null && !UsesActionCycle ? _viewmodel.SlideOffset : Vector3.zero;
+            rear = frame.TransformPoint(tuning.RearSight) + slide;
+            front = frame.TransformPoint(tuning.FrontSight) + slide;
         }
+
+        private void CacheShotPose(WeaponAimTuning tuning, float sightWeight)
+        {
+            _hasShotPose = _worldCamera != null && _activeFlash != null;
+            ScopeAimOffset = Vector2.zero;
+            if (!_hasShotPose)
+            {
+                return;
+            }
+
+            var worldView = _worldCamera.transform;
+            var aimFrame = Quaternion.Inverse(Quaternion.LookRotation(_cameraRig.AimRay.direction, _cameraRig.AimUp));
+            _shotMuzzle = aimFrame * (ProjectIntoWorld(_activeFlash.position) - worldView.position);
+            _shotSight = new Ray(Vector3.zero, Vector3.forward);
+            if (sightWeight <= 0f)
+            {
+                return;
+            }
+
+            SightPoints(tuning, out var rear, out var front);
+            var worldRear = ProjectIntoWorld(rear);
+            var worldFront = ProjectIntoWorld(front);
+            var direction = aimFrame * (worldFront - worldRear).normalized;
+            if (direction.z <= 0.001f)
+            {
+                return;
+            }
+
+            var sightDirection = Vector3.Slerp(Vector3.forward, direction, sightWeight);
+            var origin = Vector3.zero;
+            if (Fullscreen || FieldSight)
+            {
+                var point = _worldCamera.WorldToViewportPoint(worldView.position + Quaternion.Inverse(aimFrame) * sightDirection);
+                ScopeAimOffset = (Vector2)point - Vector2.one * 0.5f;
+            }
+
+            if (!Fullscreen)
+            {
+                // Extend the sight line back to eye depth so close cover still intercepts the shot.
+                var localRear = aimFrame * (worldRear - worldView.position);
+                origin = (localRear - direction * (localRear.z / direction.z)) * sightWeight;
+            }
+
+            _shotSight = new Ray(origin, sightDirection);
+        }
+
+        private Vector3 ProjectIntoWorld(Vector3 viewmodelPoint) =>
+            _worldCamera.ViewportToWorldPoint(_viewCamera.WorldToViewportPoint(viewmodelPoint));
+
+        internal void SetBeatCue(in DeadAirCueFrame frame)
+        {
+            _beatCue = frame;
+            _beatDisplay?.Present(frame, _beatCassette);
+        }
+
+        internal void SetPhaseRail(in DeadAirCueFrame frame, in DeadAirCassetteFrame cassette)
+        {
+            _beatCassette = cassette;
+            SetBeatCue(frame);
+        }
+
+        // Cosmetic only: project the actual long viewmodel into the world camera.
+        // Never rotate or translate the player's aim/collision ray to match the weapon.
+        internal Vector3? SampleBeatMuzzle(Ray aim, Vector3 up)
+        {
+            if (!_showingBeatGun || !_hasShotPose) return null;
+            return aim.origin + Quaternion.LookRotation(aim.direction, up) * _shotMuzzle;
+        }
+
+        internal Vector3? SampleShot(WeaponId weapon, ref Ray aim, Vector3 aimUp)
+        {
+            if (!_hasShotPose || _displayedWeapon != weapon)
+            {
+                return null;
+            }
+
+            // Keep the visible weapon offset while applying the current simulation tick's look and recoil.
+            var frame = Quaternion.LookRotation(aim.direction, aimUp);
+            var muzzle = aim.origin + frame * _shotMuzzle;
+            if (TrySampleGlyph(aim, aimUp, out var glyphAim, out _))
+                aim = glyphAim;
+            else
+                aim = ShotSight(aim, frame);
+            return muzzle;
+        }
+
+        // Unmodified weapons retain the existing eye-origin / ADS sight solve.
+        private Ray ShotSight(Ray aim, Quaternion frame) =>
+            new Ray(aim.origin + frame * _shotSight.origin, frame * _shotSight.direction);
 
         private float ActionDip(float progress, float downEnd, float upStart)
         {
@@ -249,20 +687,127 @@ namespace Overtime
             return DOVirtual.EasedValue(0f, 1f, Mathf.Clamp01(dip), Ease.InOutSine);
         }
 
+        private void BindComplianceReceiver()
+        {
+            if (_primaryReceiver == null && _recoilPivot != null)
+            {
+                var direct = _recoilPivot.Find("ARC-01 Receiver");
+                if (direct != null) _primaryReceiver = direct.gameObject;
+                else
+                {
+                    foreach (var t in _recoilPivot.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t.name != "ARC-01 Receiver") continue;
+                        _primaryReceiver = t.gameObject;
+                        break;
+                    }
+                }
+            }
+
+            if (_primaryReceiver == null) return;
+            if (_primaryViewmodel == null) _primaryViewmodel = _primaryReceiver.GetComponent<WeaponViewmodel>();
+            if (_primaryModule != null) return;
+
+            var serialized = _primaryViewmodel != null ? _primaryViewmodel.Module : null;
+            // A Unity serialized empty Transform can be a managed wrapper
+            // that compares equal to null. CLR coalescing skips this fallback.
+            var cell = serialized != null ? serialized : FindComplianceCell(_primaryReceiver);
+            if (cell == null) return;
+            _primaryModule = cell;
+            _primaryModuleRest = cell.localPosition;
+        }
+
+        private static Transform FindComplianceCell(GameObject receiver)
+        {
+            if (receiver == null) return null;
+            // The authored ARC-01 prefab has no serialized module link.
+            // Its FBX PowerCell is nested under the model mount. Older
+            // prototype scenes use the visible Power Cell mesh in its place.
+            foreach (var t in receiver.GetComponentsInChildren<Transform>(true))
+            {
+                if ((t.name is "PowerCell" or "Power Cell") &&
+                    t.GetComponentInChildren<MeshRenderer>(true) != null)
+                    return t;
+            }
+            return null;
+        }
+
+        private void RestoreReloadGeometry()
+        {
+            _reloadViewport.Restore();
+            _viewmodel?.PresentReload(false, 0f, 0f);
+            if (_showingBeatGun) _phaseRail?.Present(default, default, _cameraRig.ReducedMotion);
+            if (_primaryModule != null) _primaryModule.localPosition = _primaryModuleRest;
+        }
+
         private void SyncViewmodel()
         {
             var id = _weapon?.ActiveDefinition?.Id ?? WeaponId.Compliance;
-            if (id == _displayedWeapon)
+            var beat = _weapon?.HasBeatGun == true;
+            if (!beat && id == WeaponId.Compliance &&
+                (id != _displayedWeapon || _primaryModule == null))
+                BindComplianceReceiver();
+
+            if (id == _displayedWeapon && beat == _showingBeatGun)
             {
+                if (!beat && id == WeaponId.Compliance && _viewmodel == null && _primaryViewmodel != null)
+                {
+                    _viewmodel = _primaryViewmodel;
+                    _activeFlash = _viewmodel.Flash != null ? _viewmodel.Flash : _muzzleFlash;
+                }
                 return;
             }
 
+            RestoreReloadGeometry();
             SetChargeGlow(0f, false);
             _flashVfx.Clear();
             ClearRecoil();
+            _actionCyclePosePending = false;
+            _viewmodel?.SetScopeView(false);
             _displayedWeapon = id;
+            _showingBeatGun = beat;
+            if (beat && _beatReceiver == null)
+            {
+                var art = Resources.Load<GameObject>("DeadAir/DeadAirBeatGun");
+                if (art != null)
+                {
+                    _beatReceiver = Instantiate(art, _recoilPivot, false);
+                    DeadAirMaterials.Apply(_beatReceiver);
+                    _beatDisplay = DeadAirBeatGunDisplay.Bind(_beatReceiver);
+                    _beatDisplay?.Present(_beatCue, _beatCassette);
+                    _beatReceiver.transform.localPosition = new Vector3(.012f, -.018f, -.025f);
+                    Transform grip = null, bore = null;
+                    foreach (var t in _beatReceiver.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t.name == "GripAnchor") grip = t;
+                        else if (t.name == "Muzzle") bore = t;
+                    }
+                    if (grip != null && bore != null)
+                    {
+                        var forward = _recoilPivot.InverseTransformVector(bore.position - grip.position);
+                        if (forward.z < 0f) _beatReceiver.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                    }
+                    _phaseRail = DeadAirPhaseRailPose.Bind(_beatReceiver);
+                    _phaseRail.PlaceViewmodel(0f, 0f);
+                    foreach (var rail in _beatReceiver.GetComponentsInChildren<MeshRenderer>(true))
+                    {
+                        if (rail.name != "Doubled_Emitter_Rails_Geometry") continue;
+                        _beatGlyphRail = rail.transform;
+                        break;
+                    }
+                    foreach (var t in _beatReceiver.GetComponentsInChildren<Transform>(true))
+                        t.gameObject.layer = _muzzleFlash.gameObject.layer;
+                    foreach (var collider in _beatReceiver.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
+                    _r02Reflex = DeadAirR02Reflex.Bind(_beatReceiver);
+                }
+            }
+
+            var custom = beat && _beatReceiver != null;
+            if (_beatReceiver != null) _beatReceiver.SetActive(custom);
             var index = (int)id - 1;
-            _viewmodel = _alternatives != null && index >= 0 && index < _alternatives.Length ? _alternatives[index] : null;
+            var fieldModel = _field.Select(id);
+            _viewmodel = fieldModel != null ? fieldModel : id == WeaponId.Compliance ? _primaryViewmodel
+                : _alternatives != null && index >= 0 && index < _alternatives.Length ? _alternatives[index] : null;
             if (_alternatives != null)
             {
                 foreach (var alternative in _alternatives)
@@ -276,10 +821,16 @@ namespace Overtime
 
             if (_primaryReceiver != null)
             {
-                _primaryReceiver.SetActive(_viewmodel == null);
+                _primaryReceiver.SetActive(!custom && (id == WeaponId.Compliance || _viewmodel == null));
             }
 
+            if (custom) _viewmodel = null;
             _activeFlash = _viewmodel != null ? _viewmodel.Flash : _muzzleFlash;
+            if (custom)
+            {
+                foreach (var part in _beatReceiver.GetComponentsInChildren<Transform>(true))
+                    if (part.name == "Muzzle") { _activeFlash = part; break; }
+            }
             _glow = -1f;
         }
 
@@ -294,9 +845,13 @@ namespace Overtime
             _glow = brightness;
             _glowBoosted = boosted;
             _chargeProperties.Clear();
-            if (boosted)
+            if (_displayedWeapon == WeaponId.Deadline && (boosted || brightness > 0f))
             {
-                _chargeProperties.SetColor(s_emission, new Color(2.9f, 0.88f, 0.24f));
+                _chargeProperties.SetColor(s_emission, new Color(1f, 0.92f, 0.76f) * (boosted ? 6f : 1.3f + brightness * 4f));
+            }
+            else if (boosted)
+            {
+                _chargeProperties.SetColor(s_emission, _viewmodel != null ? _viewmodel.BoostEmission : WeaponViewmodel.DefaultBoostEmission);
             }
             else if (brightness > 0f)
             {
@@ -305,7 +860,7 @@ namespace Overtime
 
             foreach (var strip in strips)
             {
-                strip.SetPropertyBlock(_chargeProperties);
+                if (strip != null) strip.SetPropertyBlock(_chargeProperties);
             }
         }
 
@@ -342,22 +897,36 @@ namespace Overtime
             }
 
             _confirmedShots++;
+            _field.Pulse();
             var style = _weapon?.ActiveDefinition?.VisualRecoil ?? _fallbackRecoil;
             var variation = (_confirmedShots % 5 - 2f) * style.ShotVariation * 0.5f;
-            var side = _confirmedShots % 3 - 1f;
+            var side = _weapon?.LastRecoilSide ?? (_confirmedShots % 3 - 1f);
             _recoilVelocity += Vector3.Scale(style.PositionImpulse, new Vector3(side, 1f + variation, 1f + variation));
             _recoilAngularVelocity += Vector3.Scale(style.RotationImpulse, new Vector3(1f + variation, side, -side));
-            _flashVfx.Play(_activeFlash, _confirmedShots, _cameraRig.ReducedMotion);
+            _actionCyclePosePending = UsesActionCycle;
+            if (!_actionCyclePosePending)
+            {
+                _viewmodel?.CycleSlide();
+            }
+
+            var item = _weapon?.Instance(_weapon.ActiveSlot);
+            // The rhythm instrument owns its muzzle's purple oscilloscope cue
+            // in the world pass; retain its recoil but not the ordinary ARC flash.
+            if (!_showingBeatGun && !_cameraRig.IsRewinding && _player?.Suspended != true)
+            {
+                _flashVfx.Play(_activeFlash, _confirmedShots, _cameraRig.ReducedMotion, _displayedWeapon,
+                    item?.Payload ?? WeaponPayload.None, _weapon?.LastShotBoosted == true,
+                    _weapon != null ? _weapon.AimBlend * (Fullscreen ? 1f : .45f) : 0f);
+            }
         }
+
+        private bool UsesActionCycle => _weapon?.ActiveDefinition?.Tuning.ActionCycle > 0f;
 
         private void ClearRecoil()
         {
             _recoilPosition = _recoilVelocity = _recoilAngles = _recoilAngularVelocity = Vector3.zero;
             _springCredit = 0f;
-            if (_viewmodel?.Slide != null)
-            {
-                _viewmodel.Slide.localPosition = Vector3.zero;
-            }
+            _viewmodel?.ResetSlide();
         }
 
         private void OnJumped()

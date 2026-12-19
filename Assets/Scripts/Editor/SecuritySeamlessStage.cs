@@ -127,7 +127,7 @@ namespace Overtime.Editor
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
             scaler.matchWidthOrHeight = 0.5f;
             var bindings = movement.transform.Find("Controls/Bindings").GetComponent<TMPro.TMP_Text>();
-            bindings.text = "WASD  MOVE   SPACE  JUMP / MAGNET\nLMB  FIRE   RMB  AIM   F  KNIFE\nG  PICK UP   R  RELOAD   1 / 2  SWAP\nQ  RESET   E  OVERRIDE   C  RECALL   SHIFT  SLOW\nH  HINTS   F4  MOTION   F5  RETRY   TAB  BUILD";
+            bindings.text = "WASD  MOVE   SPACE  JUMP / MAGNET\nLMB  FIRE   RMB  AIM   F  KNIFE\nE  PICK UP   R  RELOAD   Q  SWAP\n1  RESET   2  OVERRIDE   3  RECALL   SHIFT  SLOW\nH  HINTS   F4  MOTION   F5  RETRY   TAB  BUILD";
             var hud = new PlaygroundHudBuilder(PlaygroundSceneBuilder.TMPAsset());
             hud.ExtendRunInspection(movement);
             hud.BuildLootHud(movement);

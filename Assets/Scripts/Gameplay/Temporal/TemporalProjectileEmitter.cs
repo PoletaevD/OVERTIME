@@ -22,8 +22,13 @@ namespace Overtime
 
         private readonly RaycastHit[] _sweepHits = new RaycastHit[128];
         private readonly Collider[] _overlaps = new Collider[64];
+        private readonly System.Collections.Generic.List<Collider> _blastSamples = new(4);
         private bool _playerPool;
         private ProjectileFlightVisual[] _visuals;
+        private ProjectileFlightVisual.Assets _flightAssets;
+        private ArcWorldSignals _arcSignals;
+        private BallisticSurfaceEffects _surfaceEffects;
+        internal BallisticSurfaceEffects SurfaceEffects => _surfaceEffects;
         private Projectile[] _live;
         private Projectile[] _history;
         private int[] _splitQueue;
@@ -58,12 +63,21 @@ namespace Overtime
             var slots = _projectiles.Length;
             if (_visuals == null)
             {
-                var flightAssets = new ProjectileFlightVisual.Assets();
+                _flightAssets = new ProjectileFlightVisual.Assets();
+                if (_playerPool) _flightAssets.WarmCouriers();
                 _visuals = new ProjectileFlightVisual[slots];
                 for (var slot = 0; slot < slots; slot++)
                 {
-                    _visuals[slot] = new ProjectileFlightVisual(_projectiles[slot], flightAssets, _playerPool);
+                    _visuals[slot] = new ProjectileFlightVisual(_projectiles[slot], _flightAssets, _playerPool);
                 }
+            }
+
+            if (_playerPool)
+            {
+                if (_arcSignals == null) _arcSignals = new ArcWorldSignals(transform, _flightAssets.Tracer, capacity);
+                else _arcSignals.ResetHistory(capacity);
+                if (_surfaceEffects == null) _surfaceEffects = new BallisticSurfaceEffects(transform, _flightAssets.Tracer, capacity);
+                else _surfaceEffects.RebuildHistory(capacity);
             }
 
             _live = new Projectile[slots];
@@ -77,11 +91,21 @@ namespace Overtime
         {
             _history = null;
             _emitterHistory = null;
+            _arcSignals?.ReleaseHistory();
+            _surfaceEffects?.ReleaseHistory();
+        }
+
+        private void OnDestroy()
+        {
+            _arcSignals?.Dispose();
+            _surfaceEffects?.Dispose();
+            _flightAssets?.Dispose();
         }
 
         internal void ClearProjectiles(bool releaseRecordedOwners = true)
         {
             ResetState();
+            if (releaseRecordedOwners) _surfaceEffects?.Reset(true);
             if (releaseRecordedOwners)
             {
                 Array.Clear(_history, 0, _history.Length);
@@ -90,6 +114,8 @@ namespace Overtime
 
         internal override void ResetState()
         {
+            _arcSignals?.Reset();
+            _surfaceEffects?.Reset(false);
             _untilEmission = _interval;
             _generation = 0;
             _activeCount = 0;
@@ -100,25 +126,71 @@ namespace Overtime
             }
         }
 
-        internal override void Simulate(float step)
+        // Legacy bolts retain their old independent combat clock. ARC ordnance uses the
+        // actual world clock; the Director only calls this pass from a forward world tick.
+        internal override void Simulate(float step) => SimulateFlight(step, false);
+
+        internal void SimulateArc(float step)
+        {
+            _arcSignals?.Advance(step);
+            _surfaceEffects?.Advance(step);
+            SimulateFlight(step, true);
+        }
+
+        private void SimulateFlight(float step, bool arcOnly)
         {
             var pendingSplits = 0;
             for (var slot = 0; slot < _live.Length; slot++)
             {
                 ref var projectile = ref _live[slot];
-                if (!projectile.Active)
+                var arc = projectile.Ballistics.Arc;
+                if (!projectile.Active || (arc != ArcKind.None) != arcOnly)
+                    continue;
+
+                // A queued echo occupies its own ordinary pool slot. There is no separate spawn
+                // after rewind, no delayed job, and no path stretching from the current shooter.
+                if (projectile.ArcDelay > 0f)
                 {
+                    projectile.ArcDelay = Mathf.Max(0f, projectile.ArcDelay - step);
+                    if (projectile.ArcDelay > .00001f) continue;
+                    projectile.ArcDelay = 0f;
+                    if (!ArcOriginClear(projectile.Position, projectile.Radius, projectile.Layers, projectile.Owner))
+                    {
+                        projectile.Hit = true;
+                        _activeCount--;
+                        Apply(slot);
+                        continue;
+                    }
+                    _arcSignals.Show(ArcWorldSignals.Effect.Echo, projectile.Position, projectile.Position, projectile.Direction);
+                    _combatDirector.PublishArcCue(ArcCue.OvertimeEcho, projectile.Position);
+                    Apply(slot, true);
                     continue;
                 }
 
                 var direction = projectile.Direction;
                 var blastSpent = projectile.BlastSpent;
+                var payloadArmed = projectile.PayloadArmed;
                 if (projectile.Ballistics.Acceleration > 0f)
                 {
                     projectile.Speed = Mathf.Min(projectile.InitialSpeed * 2.35f, projectile.Speed + projectile.InitialSpeed * projectile.Ballistics.Acceleration * step);
                 }
 
-                var distance = Mathf.Min(projectile.Range, projectile.Speed * Mathf.Min(step, projectile.Remaining));
+                // Only world ticks reach this branch. Direction and speed live in the captured
+                // projectile: resuming from a rewind continues the same arc without a second clock.
+                var dt = Mathf.Min(step, projectile.Remaining);
+                if (arc == ArcKind.Fuse && !projectile.Settled)
+                {
+                    var velocity = projectile.Direction * projectile.Speed + Physics.gravity * (ArcProfile.FuseGravityScale * dt);
+                    projectile.Speed = velocity.magnitude;
+                    if (projectile.Speed > .00001f)
+                    {
+                        var heading = velocity / projectile.Speed;
+                        projectile.ArcUp = ArcProfile.ReframeUp(projectile.ArcUp, projectile.Direction, heading);
+                        projectile.Direction = heading;
+                    }
+                }
+
+                var distance = projectile.Settled ? 0f : Mathf.Min(projectile.Range, projectile.Speed * dt);
                 var split = projectile.Split ? 0f : projectile.Ballistics.SplitDistance;
                 if (split > projectile.Travelled)
                 {
@@ -134,6 +206,14 @@ namespace Overtime
                 }
 
                 projectile.Remaining = Mathf.Max(0f, projectile.Remaining - step);
+                if (arc == ArcKind.Fuse && !projectile.Hit)
+                {
+                    if (projectile.Remaining <= .00001f || projectile.Range <= 0f)
+                    {
+                        projectile.Remaining = 0f;
+                        Detonate(ref projectile);
+                    }
+                }
                 if (!projectile.Active)
                 {
                     _activeCount--;
@@ -144,7 +224,7 @@ namespace Overtime
                     _splitQueue[pendingSplits++] = slot;
                 }
 
-                Apply(slot, projectile.BlastSpent != blastSpent, projectile.Direction != direction);
+                Apply(slot, projectile.BlastSpent != blastSpent || projectile.PayloadArmed != payloadArmed, projectile.Direction != direction);
             }
 
             for (var index = 0; index < pendingSplits; index++)
@@ -152,10 +232,8 @@ namespace Overtime
                 Split(_splitQueue[index]);
             }
 
-            if (!_automatic)
-            {
+            if (arcOnly || !_automatic)
                 return;
-            }
 
             _untilEmission -= step;
             if (_untilEmission <= 0.000001f)
@@ -183,23 +261,98 @@ namespace Overtime
             });
         }
 
+        internal void ClearOwner(Transform owner)
+        {
+            for (var index = 0; index < _live.Length; index++)
+            {
+                if (!_live[index].Active || _live[index].Owner != owner) continue;
+                _live[index] = default;
+                _activeCount--;
+                Apply(index);
+            }
+        }
+
+        internal bool TryLaunchExecutor(Vector3 origin, Vector3 direction, float speed, float lifetime, float radius, int damage, Transform owner, bool lance)
+        {
+            return TryLaunch(new Projectile
+            {
+                Position = origin, Direction = direction.normalized, Speed = speed, Remaining = lifetime,
+                Range = speed * lifetime, Radius = radius, Damage = damage, Owner = owner,
+                Layers = _impactLayers.value, Executor = true, ExecutorLance = lance
+            });
+        }
+
+        internal bool TryLaunchGuard(Ray muzzle, float speed, float lifetime, float radius, float damage, WeaponDefinition weapon, Transform owner)
+        {
+            var tuning = weapon.Tuning;
+            if (PoolCapacity - ActiveCount < tuning.Pellets)
+            {
+                return false;
+            }
+
+            var frame = Quaternion.LookRotation(muzzle.direction);
+            var projectile = new Projectile
+            {
+                Position = muzzle.origin,
+                Speed = speed,
+                Remaining = lifetime,
+                Range = speed * lifetime,
+                Radius = radius,
+                Damage = damage,
+                Owner = owner,
+                Layers = _impactLayers,
+                GuardWeapon = weapon.Id
+            };
+            var pellet = 0;
+            for (var slot = 0; slot < _live.Length && pellet < tuning.Pellets; slot++)
+            {
+                if (_live[slot].Active)
+                {
+                    continue;
+                }
+
+                projectile.Direction = PelletDirection(frame, pellet++, tuning.Pellets, tuning.Spread);
+                LaunchAt(slot, projectile);
+            }
+
+            return true;
+        }
+
         internal bool TryLaunchPlayer(Ray aim, Vector3 aimUp, Vector3 muzzleOffset, float speed, float lifetime, float range, float radius, int damage, int layers, bool charged = false, bool hypervelocity = false)
         {
             return TryLaunchVolley(aim, aimUp, muzzleOffset, speed, lifetime, range, radius, damage, layers, charged, hypervelocity, default, 1, 0f, 0f, 0f);
         }
 
-        internal bool TryLaunchVolley(Ray aim, Vector3 aimUp, Vector3 muzzleOffset, float speed, float lifetime, float range, float radius, float damage, int layers, bool charged, bool hypervelocity, in ProjectileBallistics ballistics, int pellets, float spread, float twinDamage, float twinOffset, float fanSpread = 0f)
+        internal bool TraceHeldGlyph(in Ray aim, float radius, float range, int layers, out Vector3 end)
+        {
+            end = aim.GetPoint(range);
+            if (_combatDirector == null || _combatDirector.PlayerCapsule == null) return false;
+            var owner = _combatDirector.PlayerCapsule.transform;
+            if (FindOverlap(aim.origin, radius, layers, owner, out _, out var contact, out var overlapFull))
+            {
+                end = contact;
+                return true;
+            }
+            if (overlapFull) return false;
+            if (!FindHit(aim.origin, radius, aim.direction, range, layers, owner, out var hit, out _)) return false;
+            end = hit.point;
+            return true;
+        }
+
+        internal bool TryLaunchVolley(Ray aim, Vector3 aimUp, Vector3 muzzleOffset, float speed, float lifetime, float range, float radius, float damage, int layers, bool charged, bool hypervelocity, in ProjectileBallistics ballistics, int pellets, float spread, float twinDamage, float twinOffset, float fanSpread = 0f, Vector3? visualMuzzle = null)
         {
             var twinCount = twinDamage > 0f ? 1 : 0;
-            var count = pellets + twinCount + (fanSpread > 0f ? 2 : 0);
-            if (PoolCapacity - ActiveCount < count)
+            var regularCount = pellets + twinCount + (fanSpread > 0f ? 2 : 0);
+            var arc = ArcProfile.Read(ballistics.Weapon);
+            var count = regularCount + (arc.Kind == ArcKind.Echo ? 1 : 0);
+            if (PoolCapacity - ActiveCount < count || arc.Kind != ArcKind.None && CountArc(arc.Kind) + count > arc.ActiveLimit)
             {
                 return false;
             }
 
             Physics.SyncTransforms();
             var owner = _combatDirector.PlayerCapsule.transform;
-            // Keep the launch point on the reticle. A blocked launch remains at the eye
+            // Keep collision on the aim line. A blocked launch remains at the eye
             // and resolves on the first swept physics step.
             var origin = aim.origin;
             if (!FindOverlap(origin, radius, layers, owner, out _, out _, out var overlapFull) && !overlapFull && !FindHit(origin, radius, aim.direction, ReticleStartAdvance, layers, owner, out _, out var castFull) && !castFull)
@@ -208,22 +361,26 @@ namespace Overtime
             }
 
             var pattern = Quaternion.LookRotation(aim.direction, aimUp);
+            var muzzle = visualMuzzle ?? (muzzleOffset != Vector3.zero ? aim.origin + pattern * muzzleOffset : origin);
             var projectile = new Projectile
             {
                 Position = origin,
                 Speed = speed,
                 InitialSpeed = speed,
-                Remaining = lifetime,
+                Remaining = arc.Kind == ArcKind.Fuse ? ArcProfile.FuseDuration : lifetime,
                 Range = range,
                 Radius = radius,
+                ArcUp = arc.Kind == ArcKind.None ? default : ArcProfile.SafeUp(aim.direction, aimUp),
                 Owner = owner,
                 Layers = layers,
+                VisualMuzzleOffset = muzzle - origin,
                 Charged = charged,
                 Hypervelocity = hypervelocity,
                 Ballistics = ballistics,
                 Retention = 1f,
-                Penetrations = Mathf.Max(0, ballistics.TargetLimit - 1),
-                Ricochets = ballistics.RicochetLimit
+                Penetrations = ballistics.PenetrationsFor(false),
+                Ricochets = ballistics.RicochetLimit,
+                PerkRicochets = ballistics.PerkRicochets
             };
 
             var next = 0;
@@ -234,18 +391,57 @@ namespace Overtime
                     continue;
                 }
 
+                if (next == regularCount)
+                {
+                    var history = _combatDirector.ReadArcPose(ArcProfile.LookbackTicks);
+                    projectile.Position = history.Aim.origin;
+                    projectile.Direction = history.Aim.direction;
+                    projectile.ArcUp = ArcProfile.SafeUp(projectile.Direction, history.Up);
+                    projectile.Damage = damage * ArcProfile.EchoSecondary;
+                    projectile.ArcDelay = ArcProfile.EchoDelay;
+                    projectile.IsEcho = true;
+                    projectile.PayloadArmed = false;
+                    projectile.ChillArmed = false;
+                    projectile.Penetrations = ballistics.PenetrationsFor(false);
+                    projectile.VisualMuzzleOffset = Vector3.zero;
+                    projectile.VisualJoinDistance = 0f;
+                    LaunchAt(slot, projectile);
+                    next++;
+                    _combatDirector.PublishArcCue(ArcCue.OvertimeArmed, projectile.Position);
+                    continue;
+                }
+
+                projectile.PayloadArmed = next == 0 && ballistics.Payload is not (WeaponPayload.None or WeaponPayload.Cryo);
+                projectile.ChillArmed = arc.Kind == ArcKind.None || next == 0;
+                projectile.Penetrations = ballistics.PenetrationsFor(projectile.PayloadArmed);
                 if (next < pellets)
                 {
                     projectile.Direction = PelletDirection(pattern, next, pellets, spread);
-                    projectile.Damage = damage;
+                    projectile.Damage = arc.Kind == ArcKind.Echo ? damage * ArcProfile.EchoPrimary : damage;
                 }
                 else
                 {
                     var duplicate = next == pellets && twinCount > 0;
-                    var yaw = duplicate ? twinOffset : next == count - 1 ? fanSpread : -fanSpread;
+                    var yaw = duplicate ? twinOffset : next == regularCount - 1 ? fanSpread : -fanSpread;
                     projectile.Direction = pattern * (Quaternion.Euler(duplicate ? -twinOffset * 0.5f : 0f, yaw, 0f) * Vector3.forward);
                     projectile.Damage = damage * (duplicate ? twinDamage : 0.55f);
                 }
+
+                if (arc.Kind != ArcKind.None) projectile.ArcUp = ArcProfile.SafeUp(projectile.Direction, aimUp);
+
+                if (projectile.VisualMuzzleOffset != Vector3.zero)
+                {
+                    // Finish the visual transition before the first nearby impact on the simulated path.
+                    var depth = Vector3.Dot(projectile.VisualMuzzleOffset, projectile.Direction);
+                    var joinDistance = Mathf.Min(projectile.Range, Mathf.Max(2f, depth * 2f + 0.35f));
+                    if (FindImpact(projectile, joinDistance, layers, out _, out _, out _, out var hitDistance))
+                    {
+                        joinDistance = hitDistance;
+                    }
+
+                    projectile.VisualJoinDistance = Mathf.Max(ReticleStartAdvance, joinDistance);
+                }
+
                 LaunchAt(slot, projectile);
                 next++;
             }
@@ -253,7 +449,15 @@ namespace Overtime
             return true;
         }
 
-        internal void LaunchKnifeWave(Ray aim, float range, float damage, in RoomTargetMask excluded)
+        private int CountArc(ArcKind kind)
+        {
+            var count = 0;
+            foreach (ref readonly var shot in _live.AsSpan())
+                if (shot.Active && shot.Ballistics.Arc == kind) count++;
+            return count;
+        }
+
+        internal void LaunchKnifeWave(Ray aim, float range, float damage, in RoomTargetMask excluded, bool piercing = false)
         {
             var owner = _combatDirector.PlayerCapsule.transform;
             TryLaunch(new Projectile
@@ -269,6 +473,7 @@ namespace Overtime
                 Owner = owner,
                 Layers = Physics.DefaultRaycastLayers,
                 RoomExclusions = excluded,
+                PiercingKnifeWave = piercing,
                 Ballistics = new ProjectileBallistics(WeaponId.Directive, 1, 0, 0f, 0f, 0f, 0f, 0f, 0f, melee: true),
                 Retention = 1f
             });
@@ -282,15 +487,15 @@ namespace Overtime
                 var body = actor switch
                 {
                     SecurityEnemy enemy when enemy.Health.Alive && enemy.EncounterReady => enemy.Body,
-                    SupervisorBoss boss when boss.Health.Alive && boss.State.Started => boss.BlastHitbox(center),
+                    ExecutorBossController boss when boss.Health.Alive && boss.State.Started => boss.BlastHitbox(center),
                     _ => null
                 };
-                if (body == null || actor is not ICombatDamageable target || ReferenceEquals(target, excluded) || (actor is SupervisorBoss && targets.Contains(target.RewardId)))
+                if (body == null || actor is MeridianFracture || actor is not ICombatDamageable target || ReferenceEquals(target, excluded) || (actor is ExecutorBossController && targets.Contains(target.RewardId)))
                 {
                     continue;
                 }
 
-                var sample = actor is SupervisorBoss ? body.ClosestPoint(center) : body.bounds.center;
+                var sample = actor is ExecutorBossController ? body.ClosestPoint(center) : body.bounds.center;
                 var delta = sample - center;
                 var distance = delta.magnitude;
                 if (distance > radius || distance < 0.0001f)
@@ -305,10 +510,10 @@ namespace Overtime
                 }
 
                 var amount = damage * Mathf.Lerp(1f, 0.35f, distance / radius);
-                var result = _combatDirector.DamageTarget(target, actor is SupervisorBoss && blocked ? hit.collider : body, amount, out var weak, melee, sample, new Color(1f, 0.52f, 0.19f));
-                if (result.Amount > 0)
+                var result = _combatDirector.DamageTarget(target, actor is ExecutorBossController && blocked ? hit.collider : body, amount, out var weak, melee, sample, new Color(1f, 0.52f, 0.19f));
+                if (result.Amount > 0 || result.Absorbed)
                 {
-                    _combatDirector.PublishImpact(new ProjectileImpact(sample, -delta.normalized, result, weak, false, true, melee: melee));
+                    _combatDirector.PublishImpact(new ProjectileImpact(sample, -delta.normalized, result, weak, result.Absorbed, true, melee: melee, executorContact: target is ExecutorBossController));
                 }
             }
         }
@@ -327,6 +532,7 @@ namespace Overtime
             parent.BlastSpent = true;
             var frame = Quaternion.LookRotation(parent.Direction);
             var child = parent;
+            child.VisualJoinDistance = 0f;
             child.Direction = frame * (Quaternion.Euler(0f, -10f, 0f) * Vector3.forward);
             TryLaunch(child);
             child.Direction = frame * (Quaternion.Euler(0f, 10f, 0f) * Vector3.forward);
@@ -390,17 +596,20 @@ namespace Overtime
 
                 Travel(ref projectile, travelled);
                 distance -= travelled;
+                var beforeSpeed = projectile.Speed;
                 if (!ResolveImpact(ref projectile, capsule, collider, point, normal))
                 {
                     projectile.Hit = true;
                     return;
                 }
 
-                if (projectile.Range <= 0f)
-                {
+                if (projectile.Range <= 0f || projectile.Settled)
                     return;
-                }
 
+                // A fuse bounce changes its remaining motion budget for this same
+                // fixed step. A disk keeps its speed while retention affects only damage.
+                if (beforeSpeed > 0f && projectile.Speed < beforeSpeed)
+                    distance *= projectile.Speed / beforeSpeed;
                 distance = Mathf.Min(distance, projectile.Range);
             }
         }
@@ -443,51 +652,111 @@ namespace Overtime
             }
 
             var incoming = projectile.Direction;
+            var segment = projectile.SegmentDistance;
+            var join = projectile.VisualJoinDistance;
+            var arc = projectile.Ballistics.Arc;
+            var form = _playerPool ? FlightForm(projectile) : default;
+            var payloadInk = FlightInk(projectile);
             var damage = default(DamageResult);
             var weakPoint = false;
             var shielded = false;
             var pierced = false;
             var reflected = false;
             ICombatDamageable directTarget = null;
+            if (arc == ArcKind.Fuse && _playerPool)
+            {
+                var fuseContact = collider.GetComponentInParent<ICombatDamageable>();
+                var fuseShield = collider.TryGetComponent<CombatShield>(out _);
+                RegisterResidue(projectile, collider, point, normal, incoming, segment, join, form, payloadInk, fuseContact, fuseShield);
+                return StopOrBankCharge(ref projectile, collider, point, normal);
+            }
+
             if (_playerPool)
             {
                 if (collider.TryGetComponent<CombatShield>(out var shield))
                 {
                     shielded = true;
-                    shield.React(_combatDirector.ReducedMotion);
+                    shield.Absorb(projectile.Ballistics.DamageAtDistance(projectile.Damage, projectile.Travelled) * projectile.Retention,
+                        _combatDirector.ReducedMotion);
                 }
                 else if (collider.GetComponentInParent<ICombatDamageable>() is { } target)
                 {
-                    var amount = projectile.Ballistics.DamageAtDistance(projectile.Damage, projectile.Travelled) * projectile.Retention;
+                    var baseline = projectile.Ballistics.DamageAtDistance(projectile.Damage, projectile.Travelled) * projectile.Retention;
+                    var amount = projectile.PayloadArmed ? baseline * WeaponModCatalog.DirectMultiplier(projectile.Ballistics.Payload) : baseline;
                     directTarget = target;
                     damage = _combatDirector.DamageTarget(target, collider, amount, out weakPoint, projectile.Ballistics.Melee, point);
-                    if (damage.Amount > 0 && projectile.Ballistics.ChillSeconds > 0f)
+                    if (damage.Amount > 0 && projectile.Ballistics.ChillSeconds > 0f && projectile.ChillArmed)
                     {
                         if (target is SecurityEnemy enemy)
                         {
                             enemy.ApplyChill(projectile.Ballistics.ChillSeconds);
                         }
-                        else if (target is SupervisorBoss boss)
+                        else if (target is ExecutorBossController boss)
                         {
                             boss.ApplyChill(projectile.Ballistics.ChillSeconds);
                         }
                     }
-                    if (projectile.Penetrations > 0 && damage.Amount > 0)
+                    if (damage.Amount > 0 && projectile.PayloadArmed)
                     {
-                        projectile.Targets.Add(target.RewardId);
-                        projectile.Penetrations--;
-                        projectile.Retention *= projectile.Ballistics.PenetrationRetention;
-                        pierced = true;
+                        projectile.PayloadArmed = false;
+                        _combatDirector.WeaponModEffects?.Contact(projectile.Ballistics.Payload, projectile.Ballistics.PayloadStrength,
+                            target, collider, point, normal, incoming, amount);
+                    }
+
+                    if (arc == ArcKind.Chrono && damage.Amount > 0f && !damage.Absorbed)
+                        _combatDirector.WeaponModEffects?.Contact(WeaponPayload.Stasis, ArcProfile.ChronoContact,
+                            target, collider, point, normal, incoming, damage.Amount);
+
+                    if (arc == ArcKind.Command && !projectile.CommandSpent && damage.Amount > 0 && target is SecurityEnemy commandSource)
+                    {
+                        projectile.CommandSpent = true;
+                        Relay(commandSource, point, incoming, projectile, baseline);
+                    }
+
+                    if (damage.Amount > 0 && !damage.Absorbed && target is not MeridianFracture)
+                    {
+                        if (projectile.PiercingKnifeWave)
+                        {
+                            // The short knife wave never pays the same actor twice,
+                            // including blade contacts supplied by the swing.
+                            projectile.RoomExclusions.Add(target.RewardId);
+                            pierced = true;
+                        }
+                        else if (projectile.Penetrations > 0)
+                        {
+                            projectile.Targets.Add(target.RewardId);
+                            projectile.Penetrations--;
+                            projectile.Retention *= projectile.Ballistics.PenetrationRetention;
+                            pierced = true;
+                        }
                     }
                 }
-                else if (projectile.Ricochets > 0 && collider.attachedRigidbody == null && collider.GetComponentInParent<EncounterGate>() == null && collider.GetComponentInParent<TemporalSlidingDoor>() == null && Vector3.Dot(projectile.Direction, normal) < -0.0001f)
+                else if (arc != ArcKind.Disk && CanBank(projectile, collider, normal))
                 {
-                    projectile.Direction = Vector3.Reflect(projectile.Direction, normal).normalized;
-                    projectile.Position = point + normal * (projectile.Radius + SurfaceSkin);
-                    projectile.Ricochets--;
-                    projectile.Retention *= projectile.Ballistics.RicochetRetention;
-                    projectile.SegmentDistance = 0f;
+                    Bank(ref projectile, point, normal);
                     reflected = true;
+                }
+
+                if (arc == ArcKind.Disk && !pierced && projectile.Ricochets > 0)
+                {
+                    // A moving body can enter the sweep before the tick. Never send a disk
+                    // deeper into it, or let adjacent hitboxes consume all the banks at once.
+                    var actorContact = directTarget != null || shielded;
+                    if (actorContact && Vector3.Dot(incoming, normal) >= -.0001f)
+                        normal = -incoming;
+                    // A perk bounce is reserved for a static surface. Unlike the
+                    // disk's authored banks it is never spent against an actor.
+                    if (actorContact ? projectile.Ricochets > projectile.PerkRicochets : CanBank(projectile, collider, normal))
+                    {
+                        Bank(ref projectile, point, normal, surface: !actorContact);
+                        // Ignore the last body only on the departing leg. A legitimate return
+                        // after bouncing off another surface may hit it again.
+                        projectile.Targets = default;
+                        if (directTarget != null) projectile.Targets.Add(directTarget.RewardId);
+                        _arcSignals.Show(ArcWorldSignals.Effect.Bank, point + normal * .045f, point, normal);
+                        _combatDirector.PublishArcCue(ArcCue.SeveranceBounce, point);
+                        reflected = true;
+                    }
                 }
             }
             else if (collider == capsule)
@@ -506,8 +775,289 @@ namespace Overtime
                 Explode(point + normal * 0.045f, projectile.Ballistics.ExplosionRadius, projectile.Damage * projectile.Retention * 0.65f, projectile.Owner, false, directTarget, projectile.Targets);
             }
 
-            _combatDirector.PublishImpact(new ProjectileImpact(point, normal, damage, weakPoint, shielded, _playerPool, reflected, projectile.Ballistics.TargetLimit > 1 && damage.Amount > 0, melee: projectile.Ballistics.Melee, incoming: incoming, chilled: damage.Amount > 0 && projectile.Ballistics.ChillSeconds > 0f));
+            if (_playerPool && !projectile.Ballistics.Melee)
+                RegisterResidue(projectile, collider, point, normal, incoming, segment, join, form, payloadInk, directTarget, shielded || damage.Absorbed,
+                    damage.Amount > 0f && directTarget is SecurityEnemy or MeridianRegistrar or CombatTarget);
+            _combatDirector.PublishImpact(new ProjectileImpact(point, normal, damage, weakPoint, shielded || damage.Absorbed, _playerPool, reflected, (pierced || projectile.Ballistics.TargetLimit > 1) && damage.Amount > 0, melee: projectile.Ballistics.Melee, incoming: incoming, chilled: damage.Amount > 0 && projectile.Ballistics.ChillSeconds > 0f && projectile.ChillArmed, executorContact: damage.Amount > 0 && directTarget is ExecutorBossController, look: FlightForm(projectile),
+                payloadInk: damage.Amount > 0 && directTarget is not MeridianFracture ? payloadInk : WeaponPayload.None,
+                surface: directTarget == null || directTarget is MeridianFracture ? CombatImpactSurface.At(collider) : ImpactSurface.Unknown,
+                surfaceOnly: directTarget is MeridianFracture));
             return pierced || reflected;
+        }
+
+        private void RegisterResidue(in Projectile projectile, Collider receiver, Vector3 contact, Vector3 normal, Vector3 incoming,
+            float segment, float join, ProjectileFlightVisual.Form form, WeaponPayload payload, ICombatDamageable actor, bool shield, bool actorHit = false)
+        {
+            var surface = !shield && (actor == null || actor is MeridianFracture);
+            var authored = actor is MeridianFracture || receiver.TryGetComponent<ExecutorGravityEnvelope>(out _);
+            // Cooked contact planes keep the window grate and EX-01 collision unchanged.
+            // Their authored fracture/panel systems own all structural behaviour.
+            _surfaceEffects?.Record(receiver, contact, normal, incoming, form, payload,
+                surface ? CombatImpactSurface.At(receiver) : ImpactSurface.Unknown, surface, authored,
+                segment, projectile.VisualMuzzleOffset, join, actorHit);
+        }
+
+        private static bool CanBank(in Projectile projectile, Collider collider, Vector3 normal) =>
+            projectile.Ricochets > 0 && collider.attachedRigidbody == null &&
+            collider.GetComponentInParent<EncounterGate>() == null && collider.GetComponentInParent<TemporalSlidingDoor>() == null &&
+            Vector3.Dot(projectile.Direction, normal) < -.0001f;
+
+        private static void Bank(ref Projectile projectile, Vector3 point, Vector3 normal, bool surface = true)
+        {
+            var reflected = Vector3.Reflect(projectile.Direction, normal).normalized;
+            if (projectile.Ballistics.Arc != ArcKind.None)
+                projectile.ArcUp = ArcProfile.ReframeUp(projectile.ArcUp, projectile.Direction, reflected);
+            projectile.Direction = reflected;
+            projectile.Position = point + normal * (projectile.Radius + SurfaceSkin);
+            // Spend authored banks first. After that, rank banks are real
+            // additional surface contacts and decay independently by 20%.
+            if (projectile.PerkRicochets > 0 && projectile.Ricochets == projectile.PerkRicochets)
+            {
+                projectile.PerkRicochets--;
+                projectile.Retention *= ProjectileBallistics.PerkRicochetRetention;
+            }
+            else if (projectile.Ballistics.Arc == ArcKind.Disk)
+            {
+                var oldBanks = projectile.Ballistics.RicochetLimit - projectile.Ricochets;
+                projectile.Retention *= ArcProfile.DiskPower(oldBanks + 1) / ArcProfile.DiskPower(oldBanks);
+            }
+            else
+            {
+                projectile.Retention *= projectile.Ballistics.RicochetRetention;
+            }
+            projectile.Ricochets--;
+            // The synergy is sampled at launch and pays once on the first
+            // real surface bank. A body rebound, dud, or another bank never
+            // earns a pass. Both debt and budget travel with rewind history.
+            if (surface && projectile.Ballistics.CornerOffice && projectile.Ballistics.Arc != ArcKind.Fuse
+                && !projectile.CornerOfficeSpent)
+            {
+                projectile.CornerOfficeSpent = true;
+                projectile.Penetrations++;
+            }
+            projectile.SegmentDistance = 0f;
+            projectile.VisualJoinDistance = 0f;
+        }
+
+        private bool StopOrBankCharge(ref Projectile projectile, Collider collider, Vector3 point, Vector3 normal)
+        {
+            var actor = collider.GetComponentInParent<ICombatDamageable>();
+            var shield = collider.GetComponent<CombatShield>();
+            if (shield != null || actor is SecurityEnemy or ExecutorBossController or MeridianRegistrar or PracticeSeal or CombatTarget)
+            {
+                // Contact fuses resolve now, not at a stale position behind an advancing
+                // Enforcer 1 second later. Test cover before the shield can shatter.
+                var facing = normal.sqrMagnitude > .5f ? normal : -projectile.Direction;
+                projectile.Position = point + facing * (projectile.Radius + SurfaceSkin);
+                projectile.ArcUp = facing;
+                Detonate(ref projectile, shield != null ? actor : null);
+                if (shield != null && _combatDirector.CanDamageWorld)
+                {
+                    shield.Absorb(projectile.Damage, _combatDirector.ReducedMotion);
+                    PublishChargeBlock(point, facing, projectile.Direction);
+                }
+                return false;
+            }
+
+            if (actor == null && CanBank(projectile, collider, normal))
+            {
+                Bank(ref projectile, point, normal);
+                projectile.Speed *= ArcProfile.FuseBounceDamping;
+                _arcSignals.Show(ArcWorldSignals.Effect.ChargeBounce, point + normal * .045f, point, normal);
+                _combatDirector.PublishArcCue(ArcCue.RestructuringBounce, point);
+                return true;
+            }
+
+            // Do not suspend a spent charge on a vertical wall or under a ceiling.
+            // A resting charge on the floor can still be rewound before the fuse expires.
+            var clearance = normal.sqrMagnitude > .5f ? normal : -projectile.Direction;
+            projectile.Position = point + clearance * (projectile.Radius + SurfaceSkin);
+            projectile.ArcUp = clearance;
+            if (Vector3.Dot(clearance, Vector3.up) < .6f)
+            {
+                Detonate(ref projectile);
+                return false;
+            }
+            projectile.Settled = true;
+            projectile.SegmentDistance = 0f;
+            projectile.VisualJoinDistance = 0f;
+            return true;
+        }
+
+        private bool ArcOriginClear(Vector3 point, float radius, int layers, Transform owner) =>
+            !FindOverlap(point, radius, layers, owner, out _, out _, out var full) && !full;
+
+        private void PublishChargeBlock(Vector3 point, Vector3 normal, Vector3 incoming) =>
+            _combatDirector.PublishImpact(new ProjectileImpact(point, normal, default, false, true, true,
+                incoming: incoming, look: ProjectileFlightVisual.Form.ReformCharge));
+
+        // The Registrar has several exposed seals. Choose the physically nearest active
+        // collider, but still let sight lines decide which surface receives the blast.
+        private Collider NearestBlastSurface(TemporalActor actor, Vector3 center)
+        {
+            _blastSamples.Clear();
+            actor.CollectColliders(_blastSamples);
+            Collider nearest = null;
+            var best = float.PositiveInfinity;
+            foreach (var candidate in _blastSamples)
+            {
+                if (candidate == null || !candidate.enabled || !candidate.gameObject.activeInHierarchy) continue;
+                var squared = (candidate.ClosestPoint(center) - center).sqrMagnitude;
+                if (squared >= best) continue;
+                best = squared;
+                nearest = candidate;
+            }
+            _blastSamples.Clear();
+            return nearest;
+        }
+
+        private void Detonate(ref Projectile projectile, ICombatDamageable blocked = null)
+        {
+            // Spend the live state before emitting anything. A captured spent fuse cannot fire
+            // twice; restoring before the timer restores BOTH the charge and the victims.
+            projectile.Hit = true;
+            var center = projectile.Position;
+            if (!_combatDirector.CanDamageWorld || !ArcOriginClear(center, .026f, projectile.Layers, projectile.Owner))
+                return;
+
+            var color = ArcProfile.Read(WeaponId.Restructuring).Color;
+            _arcSignals.Show(ArcWorldSignals.Effect.Fuse, center, center, projectile.ArcUp);
+            _combatDirector.PublishArcCue(ArcCue.RestructuringBurst, center);
+            var paid = new RoomTargetMask();
+            foreach (var actor in _combatDirector.WorldActors)
+            {
+                var body = actor switch
+                {
+                    SecurityEnemy enemy when enemy.Health.Alive && enemy.EncounterReady => enemy.Body,
+                    ExecutorBossController boss when boss.Health.Alive && boss.State.Started => boss.BlastHitbox(center),
+                    MeridianRegistrar registrar when registrar.Health.Alive => NearestBlastSurface(registrar, center),
+                    CombatTarget dummy when dummy.Health.Alive => NearestBlastSurface(dummy, center),
+                    PracticeSeal practice => NearestBlastSurface(practice, center),
+                    _ => null
+                };
+                if (body == null || actor is not ICombatDamageable target ||
+                    ReferenceEquals(target, blocked) || paid.Contains(target.RewardId))
+                    continue;
+
+                var sample = actor is SecurityEnemy ? body.bounds.center : body.ClosestPoint(center);
+                var delta = sample - center;
+                var distance = delta.magnitude;
+                if (distance > ArcProfile.FuseRadius || !ArcVisible(center, sample, projectile.Layers, projectile.Owner, target, null, out var first))
+                    continue;
+
+                paid.Add(target.RewardId);
+                var amount = projectile.Damage * Mathf.Lerp(1f, .30f, distance / ArcProfile.FuseRadius);
+                // The frontal guard still covers glancing blast lines past the collider's
+                // lip. It does not protect the back or protect a target through a wall.
+                if (target is SecurityEnemy guard && guard.BlockFrontalImpact(center, amount, _combatDirector.ReducedMotion))
+                {
+                    PublishChargeBlock(body.ClosestPoint(center), -delta.normalized, delta.normalized);
+                    continue;
+                }
+                var hitbox = first != null ? first : body;
+                var result = _combatDirector.DamageTarget(target, hitbox, amount, out var weak, false, sample, color);
+                if (result.Amount > 0 || result.Absorbed)
+                    _combatDirector.PublishImpact(new ProjectileImpact(sample, -delta.normalized, result, weak, result.Absorbed, true,
+                        executorContact: target is ExecutorBossController, look: ProjectileFlightVisual.Form.ReformCharge));
+            }
+        }
+
+        private void Relay(SecurityEnemy source, Vector3 point, Vector3 incoming, in Projectile projectile, float direct)
+        {
+            var origin = point - incoming * .035f;
+            var paid = new RoomTargetMask();
+            paid.Add(((ICombatDamageable)source).RewardId);
+            var color = ArcProfile.Read(WeaponId.ChainOfCommand).Color;
+            for (var hop = 0; hop < ArcProfile.CommandLinks; hop++)
+            {
+                SecurityEnemy closest = null;
+                Collider contact = null;
+                var destination = Vector3.zero;
+                var nearest = ArcProfile.CommandRange * ArcProfile.CommandRange;
+                var rewardId = int.MaxValue;
+                foreach (var actor in _combatDirector.WorldActors)
+                {
+                    if (actor is not SecurityEnemy candidate || !candidate.Health.Alive || !candidate.EncounterReady || candidate.Body == null)
+                        continue;
+
+                    var candidateId = ((ICombatDamageable)candidate).RewardId;
+                    if (paid.Contains(candidateId)) continue;
+                    var sample = candidate.Body.bounds.center;
+                    var squared = (sample - origin).sqrMagnitude;
+                    if (squared > nearest || squared == nearest && candidateId >= rewardId
+                        || !ArcVisible(origin, sample, projectile.Layers, projectile.Owner, candidate, source, out var first))
+                        continue;
+
+                    closest = candidate;
+                    contact = first ?? candidate.Body;
+                    nearest = squared;
+                    rewardId = candidateId;
+                    destination = sample;
+                }
+
+                if (closest == null) break;
+                paid.Add(rewardId);
+                var result = _combatDirector.DamageTarget(closest, contact, direct * ArcProfile.CommandRetention(hop),
+                    out var weak, false, destination, color);
+                if (result.Absorbed)
+                {
+                    _combatDirector.PublishImpact(new ProjectileImpact(destination, (origin - destination).normalized, result, false, true, true,
+                        look: ProjectileFlightVisual.Form.CommandPulse));
+                    break;
+                }
+
+                if (result.Amount <= 0) break;
+
+                _arcSignals.Show(ArcWorldSignals.Effect.Link, origin, destination, projectile.ArcUp);
+                if (hop == 0) _combatDirector.PublishArcCue(ArcCue.CommandLink, origin);
+                _combatDirector.PublishImpact(new ProjectileImpact(destination, (origin - destination).normalized, result, weak, false, true,
+                    look: ProjectileFlightVisual.Form.CommandPulse));
+                source = closest;
+                origin = destination;
+            }
+        }
+
+        // Conservatively reject a saturated query, an origin embedded in foreign geometry, or
+        // a nearer shield. Only the current relay source is ignored; any other body can shield.
+        private bool ArcVisible(Vector3 start, Vector3 end, int layers, Transform owner, ICombatDamageable target,
+            ICombatDamageable relaySource, out Collider closest)
+        {
+            closest = null;
+            var delta = end - start;
+            var distance = delta.magnitude;
+            if (distance < .0001f) return false;
+
+            var overlaps = Physics.OverlapSphereNonAlloc(start, .018f, _overlaps, layers, QueryTriggerInteraction.Ignore);
+            if (overlaps == _overlaps.Length) return false;
+            for (var i = 0; i < overlaps; i++)
+            {
+                var overlap = _overlaps[i];
+                if (!IsValid(overlap, owner, default, default)) continue;
+                var actor = overlap.GetComponentInParent<ICombatDamageable>();
+                if (relaySource != null && ReferenceEquals(actor, relaySource)) continue;
+                return false;
+            }
+
+            var hits = Physics.RaycastNonAlloc(start, delta / distance, _sweepHits, distance + .004f, layers, QueryTriggerInteraction.Ignore);
+            if (hits == _sweepHits.Length) return false;
+            var nearest = float.PositiveInfinity;
+            var blocked = false;
+            for (var i = 0; i < hits; i++)
+            {
+                var hit = _sweepHits[i];
+                if (hit.distance > nearest || !IsValid(hit.collider, owner, default, default)) continue;
+                var actor = hit.collider.GetComponentInParent<ICombatDamageable>();
+                if (relaySource != null && ReferenceEquals(actor, relaySource)) continue;
+                var obstruction = !ReferenceEquals(actor, target) || hit.collider.TryGetComponent<CombatShield>(out _);
+                if (hit.distance < nearest || obstruction)
+                {
+                    blocked = obstruction;
+                    nearest = hit.distance;
+                    closest = hit.collider;
+                }
+            }
+
+            return !blocked;
         }
 
         private bool FindHit(Vector3 origin, float radius, Vector3 direction, float distance, int layers, Transform owner, out RaycastHit closest, out bool full, ProjectileTargets targets = default, RoomTargetMask exclusions = default)
@@ -587,7 +1137,7 @@ namespace Overtime
             }
 
             var target = collider.GetComponentInParent<ICombatDamageable>();
-            if (_playerPool && target is not SupervisorBoss && collider.TryGetComponent<CombatShield>(out _))
+            if (_playerPool && collider.TryGetComponent<CombatShield>(out _))
             {
                 return true;
             }
@@ -598,6 +1148,8 @@ namespace Overtime
         internal override void Capture(int slot)
         {
             _emitterHistory[slot] = new EmitterFrame(_untilEmission, _generation, _activeCount);
+            _arcSignals?.Capture(slot);
+            _surfaceEffects?.Capture(slot);
             Array.Copy(_live, 0, _history, slot * _live.Length, _live.Length);
         }
 
@@ -607,6 +1159,8 @@ namespace Overtime
             _untilEmission = frame.UntilEmission;
             _generation = frame.Generation;
             _activeCount = frame.ActiveCount;
+            _arcSignals?.Restore(slot);
+            _surfaceEffects?.Restore(slot);
             Array.Copy(_history, slot * _live.Length, _live, 0, _live.Length);
             for (var projectile = 0; projectile < _live.Length; projectile++)
             {
@@ -618,6 +1172,9 @@ namespace Overtime
         {
             var view = _playerPool ? _combatDirector.PlayerAim : default;
             var rewind = timeline.Direction == TemporalDirection.Reverse;
+            _arcSignals?.Present(!showTraces);
+            _surfaceEffects?.Present(view, !showTraces, rewind, mode == TemporalMode.BulletTime,
+                timeline.PreviewFraction * (float)TemporalTimeline.TickDuration);
             for (var slot = 0; slot < _live.Length; slot++)
             {
                 ref readonly var current = ref _live[slot];
@@ -631,7 +1188,8 @@ namespace Overtime
                 if (timeline.PreviewFraction > 0f)
                 {
                     ref readonly var older = ref _history[timeline.Slot(timeline.Cursor - 1) * _live.Length + slot];
-                    if (older.Active && older.Generation == current.Generation &&
+                    if (older.Active && older.Generation == current.Generation && older.Ricochets == current.Ricochets &&
+                        older.Settled == current.Settled && older.ArcDelay <= 0f &&
                         Vector3.Dot(older.Direction, current.Direction) > 0.999f)
                     {
                         position = Vector3.Lerp(position, older.Position, timeline.PreviewFraction);
@@ -639,7 +1197,11 @@ namespace Overtime
                     }
                 }
 
-                _visuals[slot].Present(position, current.Direction, segment, current.Speed, view, showTraces, rewind, mode == TemporalMode.BulletTime);
+                var arc = current.Ballistics.Arc;
+                var clock = arc == ArcKind.Fuse ? current.Remaining / ArcProfile.FuseDuration
+                    : current.ArcDelay > 0f ? current.ArcDelay / ArcProfile.EchoDelay : 0f;
+                _visuals[slot].Present(position, current.Direction, segment, current.Speed, view, showTraces, rewind, mode == TemporalMode.BulletTime,
+                    current.VisualMuzzleOffset, current.VisualJoinDistance, current.ArcUp, clock);
             }
         }
 
@@ -661,14 +1223,16 @@ namespace Overtime
             if (refreshStyle)
             {
                 var form = FlightForm(projectile);
-                var radius = form == ProjectileFlightVisual.Form.KnifeWave ? 0.23f : _radius;
-                var hot = projectile.Charged || projectile.Hypervelocity || projectile.Ballistics.Overload || form == ProjectileFlightVisual.Form.Blast;
-                visual.SetStyle(form, projectile.Radius, radius, hot);
+                var radius = form == ProjectileFlightVisual.Form.KnifeWave ? .23f
+                    : projectile.Ballistics.Arc != ArcKind.None ? projectile.Radius : _radius;
+                var hot = projectile.Executor || projectile.Charged || projectile.Hypervelocity || projectile.Ballistics.Overload || form == ProjectileFlightVisual.Form.Blast;
+                visual.SetStyle(form, projectile.Radius, radius, hot, FlightInk(projectile));
             }
 
-            if (refreshStyle || redirect)
+            if (refreshStyle || redirect || projectile.VisualJoinDistance > 0f)
             {
-                visual.SetPose(projectile.Position, projectile.Direction);
+                visual.SetPose(projectile.Position, projectile.Direction, projectile.SegmentDistance,
+                    projectile.VisualMuzzleOffset, projectile.VisualJoinDistance, projectile.ArcUp);
             }
             else
             {
@@ -676,11 +1240,24 @@ namespace Overtime
             }
         }
 
+        // Cryo is a continuous chill, not a one-shot payload. Never recolour
+        // the unarmed echo or the other particles in an ARC burst.
+        private static WeaponPayload FlightInk(in Projectile projectile) =>
+            projectile.PayloadArmed ? projectile.Ballistics.Payload :
+            projectile.ChillArmed && projectile.Ballistics.ChillSeconds > 0f ? WeaponPayload.Cryo : WeaponPayload.None;
+
         private ProjectileFlightVisual.Form FlightForm(in Projectile projectile)
         {
             if (!_playerPool)
             {
-                return projectile.Drone ? ProjectileFlightVisual.Form.Drone : ProjectileFlightVisual.Form.Sentinel;
+                if (projectile.Executor) return projectile.ExecutorLance ? ProjectileFlightVisual.Form.ExecutorLance : ProjectileFlightVisual.Form.ExecutorPulse;
+                return projectile.GuardWeapon switch
+                {
+                    WeaponId.Compliance => ProjectileFlightVisual.Form.Compliance,
+                    WeaponId.Directive => ProjectileFlightVisual.Form.Directive,
+                    WeaponId.Termination => ProjectileFlightVisual.Form.Pellet,
+                    _ => projectile.Drone ? ProjectileFlightVisual.Form.Drone : ProjectileFlightVisual.Form.Sentinel
+                };
             }
 
             var ballistics = projectile.Ballistics;
@@ -696,6 +1273,13 @@ namespace Overtime
 
             return ballistics.Weapon switch
             {
+                WeaponId.Micromanagement => ProjectileFlightVisual.Form.MicroPulse,
+                WeaponId.Restructuring => ProjectileFlightVisual.Form.ReformCharge,
+                WeaponId.ChainOfCommand => ProjectileFlightVisual.Form.CommandPulse,
+                WeaponId.Severance => ProjectileFlightVisual.Form.Disk,
+                WeaponId.SeveranceMkII => ProjectileFlightVisual.Form.ChronoBolt,
+                WeaponId.Overtime => projectile.ArcDelay > 0f ? ProjectileFlightVisual.Form.EchoAnchor
+                    : projectile.IsEcho ? ProjectileFlightVisual.Form.EchoPulse : ProjectileFlightVisual.Form.OvertimePulse,
                 WeaponId.Termination => ballistics.Slug ? ProjectileFlightVisual.Form.Slug : ProjectileFlightVisual.Form.Pellet,
                 WeaponId.Deadline => ProjectileFlightVisual.Form.Deadline,
                 WeaponId.Directive => ProjectileFlightVisual.Form.Directive,
@@ -722,6 +1306,18 @@ namespace Overtime
             return projectile.Active;
         }
 
+        internal bool TryReadArc(int slot, out ArcKind kind, out Ray ray, out Vector3 up, out float delay, out float remaining, out bool settled)
+        {
+            ref readonly var projectile = ref _live[slot];
+            kind = projectile.Ballistics.Arc;
+            ray = new Ray(projectile.Position, projectile.Direction);
+            up = projectile.ArcUp;
+            delay = projectile.ArcDelay;
+            remaining = projectile.Remaining;
+            settled = projectile.Settled;
+            return projectile.Active && kind != ArcKind.None;
+        }
+
         private struct Projectile
         {
             internal Vector3 Position;
@@ -732,6 +1328,8 @@ namespace Overtime
             internal float Range;
             internal float Travelled;
             internal float SegmentDistance;
+            internal Vector3 VisualMuzzleOffset;
+            internal float VisualJoinDistance;
             internal int Layers;
             internal Transform Owner;
             internal float Radius;
@@ -742,13 +1340,26 @@ namespace Overtime
             internal float Retention;
             internal int Penetrations;
             internal int Ricochets;
+            internal int PerkRicochets;
             internal uint Generation;
             internal bool Drone;
+            internal bool Executor;
+            internal bool ExecutorLance;
+            internal WeaponId? GuardWeapon;
             internal bool Charged;
             internal bool Hypervelocity;
             internal bool Hit;
             internal bool Split;
             internal bool BlastSpent;
+            internal bool PayloadArmed;
+            internal bool ChillArmed;
+            internal bool Settled;
+            internal bool IsEcho;
+            internal bool CommandSpent;
+            internal bool CornerOfficeSpent;
+            internal bool PiercingKnifeWave;
+            internal Vector3 ArcUp;
+            internal float ArcDelay;
             internal bool Active => !Hit && Remaining > 0f && Range > 0f;
         }
 

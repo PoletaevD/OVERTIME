@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -7,10 +8,13 @@ namespace Overtime
     {
         internal enum Form
         {
-            Compliance, Pellet, Deadline, Directive, Sentinel, Drone, Blast, Slug, KnifeWave
+            Compliance, Pellet, Deadline, Directive, Sentinel, Drone, Blast, Slug, KnifeWave, ExecutorPulse, ExecutorLance,
+            MicroPulse, ReformCharge, CommandPulse, Disk, OvertimePulse, EchoPulse, EchoAnchor, ChronoBolt
         }
 
         private static readonly int s_tint = Shader.PropertyToID("_Tint");
+        private static readonly int s_lens = Shader.PropertyToID("_FlightStyle");
+        private static readonly int s_accent = Shader.PropertyToID("_FlightAccent");
         private static readonly int s_emissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly Vector4 s_playerColor = new(1f, 0.76f, 0.012f, 1f);
         private static readonly Vector4 s_enemyColor = new(1f, 0.024f, 0.035f, 1f);
@@ -24,9 +28,18 @@ namespace Overtime
         private readonly bool _player;
         private Form _form;
         private float _rear;
+        private bool _courier;
+        private float _rotationPerMetre;
         private float _traceWidth;
         private float _traceLength;
         private bool _wake;
+        private float _baseScale;
+        private Vector4 _traceTint;
+        private Vector4 _accentTint;
+        private int _lens;
+        private int _paintMode = int.MinValue;
+        private bool _quiet;
+        private int _samples;
 
         internal ProjectileFlightVisual(Transform root, Assets assets, bool player)
         {
@@ -67,14 +80,29 @@ namespace Overtime
             _trace.enabled = false;
         }
 
-        internal void SetStyle(Form form, float radius, float referenceRadius, bool hot)
+        internal void SetStyle(Form form, float radius, float referenceRadius, bool hot, WeaponPayload payload = WeaponPayload.None)
         {
             _form = form;
-            _filter.sharedMesh = _assets.Forms[(int)form];
+            _courier = _player && _assets.CanSculpt(form);
+            _filter.sharedMesh = _assets.MeshFor(form, _courier);
+            _body.sharedMaterial = _courier ? _assets.Courier : _assets.Metal;
+            _rotationPerMetre = form switch
+            {
+                Form.Disk => 78f,
+                Form.ReformCharge => 46f,
+                Form.CommandPulse => 21f,
+                Form.MicroPulse => 51f,
+                Form.Deadline => 18f,
+                Form.OvertimePulse => 27f,
+                Form.EchoPulse => -27f,
+                Form.ChronoBolt => 17f,
+                _ => 0f
+            };
             var scale = Mathf.Clamp(1f + (radius / referenceRadius - 1f) * 0.55f, 0.65f, 1.45f);
+            _baseScale = scale;
             _root.localScale = Vector3.one * scale;
             _rear = -_filter.sharedMesh.bounds.min.z * Mathf.Abs(_root.lossyScale.z);
-            var (width, length, haloDiameter) = form switch
+            var (width, length, haloDiameter) = _courier ? PlayerTrace(form) : form switch
             {
                 Form.Pellet => (0.042f, 0.22f, 0.085f),
                 Form.Directive => (0.070f, 0.48f, 0.158f),
@@ -83,42 +111,156 @@ namespace Overtime
                 Form.Drone => (0.094f, 0.51f, 0.196f),
                 Form.Sentinel => (0.106f, 0.70f, 0.226f),
                 Form.Blast => (0.108f, 0.76f, 0.215f),
+                Form.ExecutorPulse => (0.145f, 1.00f, 0.34f),
+                Form.ExecutorLance => (0.090f, 1.28f, 0.25f),
                 _ => (0.072f, 0.65f, 0.164f)
             };
+            // Hostile optics must read against both paperwork-white walls and dark stairwells.
+            // Only the presentation changes: no scaling of the collision shape or the trajectory.
+            if (!_player)
+            {
+                (width, length, haloDiameter) = form switch
+                {
+                    Form.Pellet => (.112f, 1.24f, .29f),
+                    Form.Drone => (.157f, 1.65f, .44f),
+                    Form.ExecutorPulse => (.202f, 2.12f, .57f),
+                    Form.ExecutorLance => (.156f, 2.71f, .48f),
+                    _ => (.169f, 1.92f, .46f)
+                };
+            }
             _traceWidth = width * scale;
             _traceLength = length;
             _halo.transform.localScale = Vector3.one * haloDiameter;
 
-            var color = _player ? s_playerColor : s_enemyColor;
-            var properties = _assets.Properties;
-            properties.Clear();
-            properties.SetVector(s_emissionColor, color * (hot ? 2.9f : 2.05f));
-            _body.SetPropertyBlock(properties);
-            properties.Clear();
-            color.w = hot ? 1.24f : form == Form.Pellet ? 0.80f : 1f;
-            properties.SetVector(s_tint, color);
-            _halo.SetPropertyBlock(properties);
-            _trace.SetPropertyBlock(properties);
+            var color = _player ? PlayerInk(form) : form == Form.ExecutorLance
+                ? new Vector4(1f, .44f, .22f, 1f) : s_enemyColor;
+            // Colour carries allegiance/family; a small independent edge shows the status.
+            // In particular, a status never makes a hostile shot look friendly.
+            var accent = payload == WeaponPayload.None ? color : (Vector4)WeaponModCatalog.Color(payload);
+            _accentTint = accent;
+            _accentTint.w = (float)payload;
+            _traceTint = color;
+            _traceTint.w = hot ? 1.07f : form is Form.Pellet or Form.MicroPulse ? .73f : .89f;
+            if (!_player) _traceTint.w = form == Form.Pellet ? .83f : 1.12f;
+            else _traceTint.w = hot ? 1.12f : form is Form.Pellet or Form.MicroPulse ? .89f : 1.04f;
+            _lens = Lens(form, _player);
+
+            if (!_courier)
+            {
+                var properties = _assets.Properties;
+                properties.Clear();
+                properties.SetVector(s_emissionColor, color * (form == Form.ExecutorLance ? 3.45f : hot ? 2.54f : 1.86f));
+                _body.SetPropertyBlock(properties);
+            }
+            _paintMode = int.MinValue;
+            Paint(0, _quiet);
 
             _body.enabled = true;
-            _halo.enabled = form != Form.KnifeWave;
-            ConfigureTrace(_wake);
+            _halo.enabled = form is not (Form.KnifeWave or Form.EchoAnchor);
             _trace.enabled = false;
         }
 
-        internal void SetPose(Vector3 position, Vector3 direction)
+        // World-space lengths remain limited to the actually travelled leg.
+        // Clipped micro bolts and pellet dots never look like the precision lance.
+        internal static (float width, float length, float halo) PlayerTrace(Form form) => form switch
         {
-            _root.SetPositionAndRotation(position, Quaternion.LookRotation(direction));
+            Form.Directive => (.154f, 3.55f, .26f),
+            Form.Compliance => (.174f, 4.1f, .29f),
+            Form.Pellet => (.086f, 1.53f, .163f),
+            Form.Slug => (.225f, 3.36f, .33f),
+            Form.Deadline => (.225f, 7.65f, .41f),
+            Form.Blast => (.203f, 3.25f, .42f),
+            Form.MicroPulse => (.098f, 1.72f, .190f),
+            Form.ReformCharge => (.255f, 2.87f, .66f),
+            Form.CommandPulse => (.209f, 4.38f, .47f),
+            Form.Disk => (.359f, 4.28f, .81f),
+            Form.OvertimePulse => (.213f, 4.63f, .419f),
+            Form.EchoPulse => (.161f, 2.90f, .312f),
+            Form.ChronoBolt => (.314f, 4.26f, .58f),
+            _ => (.012f, 0f, .08f)
+        };
+
+        internal static Vector4 PlayerInk(Form form) => form switch
+        {
+            Form.Directive => (Vector4)MuzzleFlashVfx.Profile(WeaponId.Directive).Tint,
+            Form.Compliance => (Vector4)MuzzleFlashVfx.Profile(WeaponId.Compliance).Tint,
+            Form.Deadline => (Vector4)MuzzleFlashVfx.Profile(WeaponId.Deadline).Tint,
+            Form.Pellet or Form.Slug => (Vector4)MuzzleFlashVfx.Profile(WeaponId.Termination).Tint,
+            Form.MicroPulse => (Vector4)ArcProfile.Read(WeaponId.Micromanagement).Color,
+            Form.ReformCharge => (Vector4)ArcProfile.Read(WeaponId.Restructuring).Color,
+            Form.CommandPulse => (Vector4)ArcProfile.Read(WeaponId.ChainOfCommand).Color,
+            Form.Disk => (Vector4)ArcProfile.Read(WeaponId.Severance).Color,
+            Form.ChronoBolt => new Vector4(1f, .47f, .118f, 1f),
+            Form.OvertimePulse => (Vector4)ArcProfile.Read(WeaponId.Overtime).Color,
+            Form.EchoPulse or Form.EchoAnchor => new Vector4(1f,.62f,.43f,1f),
+            _ => s_playerColor
+        };
+
+        // Shader IDs are stable for existing marks. No friendly signal can recolour hostiles.
+        internal static int Lens(Form form, bool player) => !player ? 7 : form switch
+        {
+            Form.MicroPulse => 2,
+            Form.ReformCharge or Form.Blast => 3,
+            Form.CommandPulse => 4,
+            Form.Disk => 5,
+            Form.OvertimePulse or Form.EchoAnchor => 6,
+            Form.Sentinel or Form.Drone or Form.ExecutorPulse or Form.ExecutorLance => 7,
+            Form.Directive => 8,
+            Form.Pellet => 9,
+            Form.Deadline or Form.ChronoBolt => 10,
+            Form.Slug => 11,
+            Form.EchoPulse => 12,
+            _ => 1
+        };
+
+        internal Vector3 SetPose(Vector3 position, Vector3 direction, float segment, Vector3 muzzleOffset, float joinDistance, Vector3 surfaceUp = default)
+        {
+            var blend = MuzzleWeight(segment, joinDistance);
+            var heading = blend > 0f ? (direction - muzzleOffset * (2f * blend / joinDistance)).normalized : direction;
+            if (heading == Vector3.zero)
+            {
+                heading = direction;
+            }
+
+            var attitude = surfaceUp.sqrMagnitude > .1f
+                ? Quaternion.LookRotation(heading, ArcProfile.SafeUp(heading, surfaceUp)) : Quaternion.LookRotation(heading);
+            _root.SetPositionAndRotation(position + muzzleOffset * (blend * blend), attitude);
+            return heading;
         }
 
-        internal void Present(Vector3 position, Vector3 direction, float segment, float speed, Ray view, bool showTraces, bool rewind, bool slowMotion)
+        private static float MuzzleWeight(float distance, float joinDistance) => joinDistance > 0f ? Mathf.Clamp01(1f - distance / joinDistance) : 0f;
+
+        internal void Present(Vector3 position, Vector3 direction, float segment, float speed, Ray view, bool showTraces, bool rewind, bool slowMotion,
+            Vector3 muzzleOffset, float joinDistance, Vector3 surfaceUp = default, float remaining = 0f)
         {
-            _root.position = position;
-            var depth = _player ? Vector3.Dot(position - view.origin, view.direction) : float.PositiveInfinity;
-            var visible = depth > 0.24f;
+            var visualDirection = SetPose(position, direction, segment, muzzleOffset, joinDistance, surfaceUp);
+            // Spin is a function of recorded travel, not Time.time or transform
+            // accumulation. Replaying a pose (even on a reused slot) is exact.
+            if (_courier && showTraces && _rotationPerMetre != 0f)
+            {
+                var axis = _form == Form.Disk ? Vector3.up : Vector3.forward;
+                var travel = _form == Form.ReformCharge ? segment + 2f * (1f - remaining) : segment;
+                // Do not present the wafer edge-on down the barrel. A fixed rake keeps the
+                // moving teeth readable even when its path is exactly the centre of the view.
+                if (_form == Form.Disk) _root.rotation *= Quaternion.AngleAxis(24f, Vector3.right);
+                _root.rotation *= Quaternion.AngleAxis(travel * _rotationPerMetre, axis);
+            }
+            if (_form is Form.ReformCharge or Form.EchoAnchor)
+            {
+                // Both indicators contract using recorded simulation time. No unscaled flicker.
+                var size = _form == Form.ReformCharge ? Mathf.Lerp(1.20f, .86f, remaining)
+                    : Mathf.Lerp(.56f, 1.13f, remaining);
+                _root.localScale = Vector3.one * (_baseScale * (showTraces ? size : 1f));
+            }
+            var visiblePosition = _root.position;
+            var depth = _player ? Vector3.Dot(visiblePosition - view.origin, view.direction) : float.PositiveInfinity;
+            var visible = depth > (_courier ? .27f + _rear : .24f);
             _body.enabled = visible;
-            _halo.enabled = visible && _form != Form.KnifeWave;
-            if (!showTraces || !visible || _form == Form.KnifeWave)
+            _halo.enabled = visible && _form is not (Form.KnifeWave or Form.EchoAnchor);
+            var wake = rewind || slowMotion;
+            var mode = rewind ? -1 : wake ? 1 : 0;
+            Paint(showTraces ? mode : 0, !showTraces);
+            if (!showTraces || !visible || _form is Form.KnifeWave or Form.EchoAnchor)
             {
                 _trace.enabled = false;
                 return;
@@ -127,7 +269,7 @@ namespace Overtime
             var available = segment;
             if (_player)
             {
-                var heading = Vector3.Dot(direction, view.direction);
+                var heading = Vector3.Dot(visualDirection, view.direction);
                 if (heading > 0.001f)
                 {
                     // Keep the ribbon out of the near-camera weapon view.
@@ -135,16 +277,20 @@ namespace Overtime
                 }
             }
 
-            var wake = rewind || (!_player && slowMotion);
-            var length = Mathf.Min(_traceLength, speed * (_player ? 0.018f : 0.043f));
+            var length = Mathf.Min(_traceLength, speed * (_form == Form.ReformCharge ? .14f : _courier ? .105f : .043f));
             if (wake)
             {
-                length = Mathf.Min(1.28f, speed * 0.115f);
-                if (_form == Form.Pellet)
+                length = Mathf.Min(_courier ? _traceLength * 1.21f : 1.28f, speed * .115f);
+                if (_form is Form.Pellet or Form.MicroPulse)
                 {
-                    length *= 0.43f;
+                    length *= _player ? .81f : .43f;
                 }
             }
+
+            // Enemy projectiles often travel straight at the camera. Leave a long side-on streak,
+            // but respect travelled distance and the last surface even after a history restore.
+            if (!_player)
+                length = Mathf.Min(_traceLength * (wake ? 1.29f : 1f), speed * (wake ? .166f : .105f));
 
             // Segment distance resets at launch and ricochet, including when restored from history.
             var trailLength = Mathf.Min(available - _rear, length);
@@ -154,23 +300,60 @@ namespace Overtime
                 return;
             }
 
-            if (_wake != wake)
+            if (_player)
             {
-                ConfigureTrace(wake);
+                var nominal = _traceWidth * (wake ? 1.20f : 1f);
+                _trace.widthMultiplier = Mathf.Max(nominal, Mathf.Min(nominal * 1.7f, depth * .0061f));
             }
 
-            var rear = position - direction * _rear;
-            _trace.SetPosition(0, rear);
-            _trace.SetPosition(1, rear - direction * trailLength);
+            // Sample the recorded muzzle join only while the curvature is actually on screen. No historical
+            // line of particles survives ricochet, interrupted fire, or rewind; straight paths stay two points.
+            var samples = _form == Form.ReformCharge || joinDistance > 0f && segment - trailLength - _rear < joinDistance ? 5 : 2;
+            if (samples != _samples)
+            {
+                _samples = samples;
+                _trace.positionCount = samples;
+            }
+            _trace.SetPosition(0, visiblePosition - visualDirection * _rear);
+            for (var i = 1; i < samples; i++)
+            {
+                var along = _rear + trailLength * i / (samples - 1);
+                var bend = MuzzleWeight(segment - along, joinDistance);
+                var arcTime = _form == Form.ReformCharge ? along / Mathf.Max(speed, .1f) : 0f;
+                var arc = Physics.gravity * (.5f * ArcProfile.FuseGravityScale * arcTime * arcTime);
+                _trace.SetPosition(i, position - direction * along + muzzleOffset * (bend * bend) + arc);
+            }
         }
 
-        private void ConfigureTrace(bool wake)
+        private void Paint(int mode, bool quiet)
         {
-            _wake = wake;
-            _trace.sharedMaterial = wake ? _assets.Wake : _assets.Tracer;
-            _trace.widthMultiplier = wake ? _traceWidth * 1.32f : _traceWidth;
+            if (_paintMode == mode && _quiet == quiet)
+            {
+                return;
+            }
+
+            _paintMode = mode;
+            _quiet = quiet;
+            var wake = mode != 0;
+            if (_wake != wake)
+            {
+                _wake = wake;
+                _trace.sharedMaterial = wake ? _assets.Wake : _assets.Tracer;
+            }
+            _trace.widthMultiplier = _traceWidth * (wake ? 1.24f : 1f);
             _trace.startColor = Color.white;
             _trace.endColor = new Color(1f, 1f, 1f, 0f);
+
+            var block = _assets.Properties;
+            block.Clear();
+            block.SetVector(s_tint, _traceTint);
+            block.SetVector(s_accent, _accentTint);
+            block.SetVector(s_lens, new Vector4(_lens, _player ? 1f : 0f, quiet ? 1f : 0f, mode));
+            if (_courier) _body.SetPropertyBlock(block);
+            if (_player && _form == Form.ChronoBolt)
+                block.SetVector(s_lens, new Vector4(15f, 1f, quiet ? 1f : 0f, mode));
+            _halo.SetPropertyBlock(block);
+            _trace.SetPropertyBlock(block);
         }
 
         private static void ConfigureUnlitRenderer(Renderer renderer)
@@ -187,8 +370,9 @@ namespace Overtime
             return slot.TryGetComponent<T>(out var component) ? component : slot.gameObject.AddComponent<T>();
         }
 
-        internal sealed class Assets
+        internal sealed class Assets : IDisposable
         {
+            private readonly ArcProjectileGeometry _arc = new();
             private const string Folder = "Projectile Forms/";
 
             internal readonly Material Metal = Resources.Load<Material>(Folder + "Ballistic Metals");
@@ -200,8 +384,32 @@ namespace Overtime
             internal readonly Mesh[] Forms =
             {
                 Load("Compliance"), Load("Termination"), Load("Deadline"), Load("Directive"), Load("Sentinel"),
-                Load("Drone"), Load("Blast"), Load("Slug"), Load("Knife Wave")
+                Load("Drone"), Load("Blast"), Load("Slug"), Load("Knife Wave"), Load("Blast"), Load("Deadline")
             };
+
+            private Material _courier;
+            internal Material Courier => _courier != null ? _courier : _courier = new Material(Resources.Load<Shader>(Folder + "Meridian Courier"))
+            {
+                name = "MERIDIAN / Ceramic courier",
+                hideFlags = HideFlags.HideAndDontSave
+            };
+
+            internal bool CanSculpt(Form form) => form is not (Form.KnifeWave or Form.Sentinel or Form.Drone or Form.ExecutorPulse or Form.ExecutorLance);
+
+            internal Mesh MeshFor(Form form, bool courier) => courier || (int)form >= Forms.Length ? _arc.Read(form) : Forms[(int)form];
+
+            internal void WarmCouriers()
+            {
+                _ = Courier;
+                foreach (Form form in Enum.GetValues(typeof(Form)))
+                    if (CanSculpt(form)) _arc.Read(form);
+            }
+
+            public void Dispose()
+            {
+                _arc.Dispose();
+                if (_courier != null) UnityEngine.Object.Destroy(_courier);
+            }
 
             private static Mesh Load(string name)
             {

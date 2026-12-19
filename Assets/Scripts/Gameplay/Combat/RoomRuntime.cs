@@ -16,6 +16,7 @@ namespace Overtime
         internal Transform Point => _point;
         internal Transform[] Patrol => _patrol;
         internal Vector3 FlightHalfExtents => _flightHalfExtents;
+        internal void SetDepartmentPatrolSpace(Vector3 halfExtents) => _flightHalfExtents = halfExtents;
         internal GameObject Warning => _warning;
     }
 
@@ -31,6 +32,7 @@ namespace Overtime
         [SerializeField] private TemporalActor[] _worldActors = Array.Empty<TemporalActor>();
 
         internal EncounterController Encounter => _encounter;
+        internal ClockPunch Punch { get; private set; }
         internal Transform Entry => _entry;
         internal Transform Exit => _exit;
         internal Vector2 SocketOpening => _socketOpening;
@@ -47,14 +49,15 @@ namespace Overtime
             return new Pose(socket.position - rotation * exposedOpening, rotation);
         }
 
-        internal Bounds ArenaBounds(Pose placement)
+        internal Bounds ArenaBounds(Pose placement, bool planningGallery=false)
         {
             var zone = _encounter.CombatZone;
             var center = transform.InverseTransformPoint(zone.transform.TransformPoint(zone.center));
             var extents = zone.size * 0.5f;
             var entry = transform.InverseTransformPoint(_entry.position);
             var exit = transform.InverseTransformPoint(_exit.position);
-            var minimum = new Vector3(center.x - extents.x - 0.62f, -0.78f, entry.z - 2.2f);
+            var margin = planningGallery || GetComponentInChildren<MeridianGallery>() != null ? MeridianGallery.Shelf : 0f;
+            var minimum = new Vector3(center.x - extents.x - 0.62f - margin, -0.78f, entry.z - 2.2f);
             var maximum = new Vector3(center.x + extents.x + 0.62f, center.y + extents.y + 0.72f, exit.z + 0.28f);
             var bounds = new Bounds(placement.position + placement.rotation * minimum, Vector3.zero);
             for (var corner = 1; corner < 8; corner++)
@@ -70,7 +73,8 @@ namespace Overtime
         {
             var point = transform.InverseTransformPoint(position);
             var arrival = _arrivalZone != null ? _arrivalZone : _encounter.CombatZone;
-            return point.z >= 3.75f && arrival.bounds.Contains(position);
+            return point.z >= 3.75f && arrival.bounds.Contains(position) &&
+                   (!TryGetComponent<DepartmentRoom>(out var generated) || generated.ContainsFootprint(position));
         }
 
         internal void SetArrivalSeal(bool closed)
@@ -78,14 +82,50 @@ namespace Overtime
             transform.Find("Architecture/Arrival Door").gameObject.SetActive(closed);
         }
 
-        internal TemporalActor[] Prepare(RouteNode node, TemporalDirector director, TemporalProjectileEmitter pool, int seed)
+        internal TemporalActor[] Prepare(RouteNode node, TemporalDirector director, TemporalProjectileEmitter pool, int seed,
+            SecurityEnemy crawler = null)
         {
+            _encounter.NameRoom(node.Title);
+            if (node.Room.Id == DeadAirArena.RoomId)
+            {
+                _encounter.DeadAir = DeadAirEncounter.Attach(this, director);
+                _encounter.DeadAir.Attacks.ScoreSeed = unchecked(seed ^ node.Id * 7919);
+                _encounter.AssignEnemies(Array.Empty<SecurityEnemy>());
+                _encounter.Prepare();
+                Physics.SyncTransforms();
+                return new TemporalActor[] { pool, _encounter.DeadAir.Attacks, _encounter.DeadAir.StageMoves, _encounter.DeadAir.Crowd };
+            }
+            MeridianPracticalLights.Install(this, node);
             var variant = node.Room.Variants[node.Variant];
+            if (node.Room.Id == "annex-registrar")
+            {
+                var registrar = MeridianRegistrar.Attach(this, director, node.Id * 10000 + 99, seed);
+                _encounter.Registrar = registrar;
+                MeridianBossScenery.InstallRegistrar(this);
+                Physics.SyncTransforms();
+                MeridianArenaResponse.Install(this, registrar);
+                _encounter.AssignEnemies(Array.Empty<SecurityEnemy>());
+                _encounter.Prepare();
+                return new TemporalActor[] { pool, registrar };
+            }
+            if (_encounter.Boss is { } boss)
+            {
+                boss.Bind(director, pool, node.Id * 10000 + 99, seed);
+                MeridianBossScenery.Install(boss.Arena);
+                MeridianArenaResponse.Install(boss);
+                _encounter.AssignEnemies(Array.Empty<SecurityEnemy>());
+                _encounter.Prepare();
+                return new TemporalActor[] { pool, boss };
+            }
+
             var markers = variant.Markers;
             var enemies = new SecurityEnemy[markers.Length];
             var signals = new GameObject[markers.Length];
             var reinforcement = gameObject.AddComponent<EncounterReinforcements>();
-            var actors = new TemporalActor[2 + markers.Length + _worldActors.Length];
+            if (!node.Room.IsQuiet && node.Room.Category != RoomCategory.Entry && HazardCount(variant.HazardMask) < 2 &&
+                TryGetComponent<MeridianHall>(out var hall)) Punch = hall.AddTimecard(node, seed);
+            var actors = new TemporalActor[2 + markers.Length + _worldActors.Length + (Punch != null ? 1 : 0)];
+            if (Punch != null) actors[actors.Length-1] = Punch;
             actors[0] = pool;
             actors[1] = reinforcement;
             _worldActors.CopyTo(actors, 2);
@@ -103,25 +143,61 @@ namespace Overtime
                 }
             }
 
+            bool reader = node.Deck == 2 && node.Room.Id is not ("annex-spool" or "annex-vault" or "annex-dispatch");
+            bool ward = node.Deck == 2 && node.Room.Id is not ("annex-index" or "annex-cold" or "annex-negative");
+            WallCrawlerRoster.TryPick(node,seed,_markers,crawler,transform,reader,ward,out var crawlerSlot,out var crawlerPose);
             for (var index = 0; index < markers.Length; index++)
             {
                 var markerIndex = markers[index];
                 var marker = _markers[markerIndex];
-                var enemy = Instantiate(marker.Enemy, marker.Point.position, marker.Point.rotation, transform);
+                var isCrawlerSlot = index == crawlerSlot;
+                var enemy = Instantiate(isCrawlerSlot ? crawler : marker.Enemy,
+                    isCrawlerSlot ? crawlerPose.position : marker.Point.position,
+                    isCrawlerSlot ? crawlerPose.rotation : marker.Point.rotation, transform);
                 var rewardId = node.Id * 10000 + node.Variant * 100 + markerIndex + 1;
-                enemy.BindEncounter(director, pool, rewardId, marker.Patrol, marker.FlightHalfExtents);
+                enemy.BindEncounter(director, pool, rewardId, isCrawlerSlot ? Array.Empty<Transform>() : marker.Patrol,
+                    isCrawlerSlot ? Vector3.zero : marker.FlightHalfExtents, seed);
+                if (isCrawlerSlot && marker.Warning != null && marker.Warning.transform != marker.Point)
+                    marker.Warning.transform.position += crawlerPose.position - marker.Point.position;
+                if (reader && enemy.Kind == SecurityEnemyKind.Auditor)
+                {
+                    enemy.ConfigureAnnex(index);
+                    reader = false;
+                }
+                if (ward && enemy.Kind == SecurityEnemyKind.Guard)
+                {
+                    enemy.ConfigureAnnex(index);
+                    ward = false;
+                }
                 enemies[index] = enemy;
                 signals[index] = marker.Warning;
                 actors[2 + _worldActors.Length + index] = enemy;
             }
 
-            var boss = _encounter.Boss;
-            if (boss != null)
+            SecurityEnemy.AssignAnnexSpecialist(node, seed, enemies, _worldActors);
+            SecurityEnemy.AssignPlant(node, seed, enemies, _worldActors);
+            if (node.Deck > 0 && node.Room.Category != RoomCategory.Entry)
             {
-                boss.Bind(director, pool, node.Id * 10000 + 99, seed);
+                int eligible = 0;
+                int initial = Mathf.Min(variant.InitialActive, enemies.Length);
+                for (int index = 0; index < initial; index++)
+                    if (enemies[index].Duty == AnnexDuty.None && FieldOrders.Eligible(enemies[index].Kind)) eligible++;
+                int slot = FieldOrders.Pick(seed, node.Id, node.Deck, eligible, out var order);
+                if (slot >= 0)
+                    for (int index = 0; index < initial; index++)
+                        if (enemies[index].Duty == AnnexDuty.None && FieldOrders.Eligible(enemies[index].Kind) && slot-- == 0)
+                        {
+                            enemies[index].ConfigureFieldOrder(order);
+                            break;
+                        }
+            }
+            foreach (var enemy in enemies)
+            {
+                enemy.ConfigureEscalation(node, seed);
             }
 
-            reinforcement.Configure(enemies, signals, variant, director, boss);
+            reinforcement.Configure(enemies, signals, variant, director, this,
+                unchecked(seed ^ node.Id * 7919 ^ node.Variant * 104729));
             _encounter.AssignEnemies(enemies);
             _encounter.SetReinforcements(reinforcement);
             _encounter.Prepare();
@@ -148,6 +224,7 @@ namespace Overtime
 
         internal void DisableHazards()
         {
+            if (Punch != null) Punch.Disarm();
             foreach (var actor in _worldActors)
             {
                 if (actor is ArenaHazard hazard)

@@ -21,7 +21,7 @@ namespace Overtime.Editor
             Create(ScenePath, false);
         }
 
-        internal static void Create(string path, bool security)
+        internal static void Create(string path, bool security, bool crawlerTrial = false)
         {
             if (AssetDatabase.LoadAssetAtPath<SceneAsset>(path) != null)
             {
@@ -33,7 +33,8 @@ namespace Overtime.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             SceneManager.SetActiveScene(scene);
             var art = new PlaygroundArt();
-            var room = art.BuildTemporalRoom(security ? "SECURITY DIVISION  /  LIVE TRIAL" : "COMBAT EVALUATION");
+            var title = crawlerTrial ? "WALLCRAWLER  /  LIVE TRIAL" : security ? "SECURITY DIVISION  /  LIVE TRIAL" : "COMBAT EVALUATION";
+            var room = art.BuildTemporalRoom(title);
             art.Root.name = security ? "MERIDIAN | Security Evaluation Facility" : "MERIDIAN | Combat Evaluation Facility";
             room.name = security ? "Security Evaluation Chamber" : "Combat Evaluation Chamber";
             PlaygroundSceneBuilder.AddLighting(art, AssetDatabase.LoadAssetAtPath<VolumeProfile>($"{GravityArt}/Facility Volume.asset"));
@@ -43,7 +44,7 @@ namespace Overtime.Editor
             var energy = control.AddComponent<ChronoEnergy>();
             var station = chamber.BuildStation();
             var encounter = security ? new SecurityPlaygroundBuilder(art, room) : null;
-            var actors = security ? encounter.Build(director) : new TemporalActor[]
+            var actors = security ? encounter.Build(director, crawlerTrial) : new TemporalActor[]
             {
                 chamber.BuildDummy("Training Dummy 01", 1, new Vector3(0f, 1.52f, 3.3f)),
                 chamber.BuildDummy("Training Dummy 02", 2, new Vector3(-2.65f, 1.52f, 7.4f)),
@@ -92,6 +93,8 @@ namespace Overtime.Editor
             var health = playerObject.AddComponent<CombatHealth>();
             var weapon = playerObject.AddComponent<CombatWeapon>();
             var combat = playerObject.AddComponent<PlayerCombat>();
+            var carbine = AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/Settings/Weapons/ARC-01 Compliance.asset");
+            PlaygroundSceneBuilder.Wire(weapon, "_primary", carbine);
             PlaygroundSceneBuilder.Wire(combat, "_health", health, "_weapon", weapon);
             PlaygroundSceneBuilder.Wire(player, "_combat", combat, "_temporalDirector", director);
             return player;

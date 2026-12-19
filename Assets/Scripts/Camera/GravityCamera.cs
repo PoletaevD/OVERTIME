@@ -28,6 +28,11 @@ namespace Overtime
         private Quaternion _reference = Quaternion.identity;
         private Quaternion _display = Quaternion.identity;
         private Quaternion _transitionStart = Quaternion.identity;
+        // Body and eye continue through the motor's original safe arc. On release,
+        // roll the image about the last world gaze instead of flinging it skyward.
+        private Quaternion? _releaseSight;
+        private Quaternion Sight => _releaseSight is { } start
+            ? Quaternion.Slerp(start, _reference, Mathf.SmoothStep(0f, 1f, _transition)) : _display;
         private float _transition = 1f;
         private float _yaw;
         private float _pitch;
@@ -39,6 +44,7 @@ namespace Overtime
         private float _verticalKick;
         private float _gravityKick;
         private float _fovOffset;
+        private double _phaseRailShotAt = double.NegativeInfinity;
         private bool _moving;
         private bool _simulationClock;
         private CombatWeapon _weapon;
@@ -62,12 +68,39 @@ namespace Overtime
         internal float Lateral => _lateral;
         internal bool ReducedMotion { get; set; }
         internal bool IsRewinding { get; private set; }
+        internal float PhaseRailLensScale { get; private set; } = 1f;
+        internal float PhaseRailShotWeight => _motionEffects && !ReducedMotion && !IsRewinding &&
+            _weapon?.HasBeatGun == true && Time.timeScale > 0f
+            ? PhaseRailShotEnvelope(Time.unscaledTimeAsDouble - _phaseRailShotAt) : 0f;
+
+        internal static float PhaseRailShotEnvelope(double age)
+        {
+            if (!(age >= 0d && age < .132d)) return 0f;
+            // Put most of the accent on the accepted shot's very first frame.
+            // A short shoulder reads as one punch before the return, not a second bounce.
+            if (age < .014d) return Mathf.SmoothStep(.84f, 1f, (float)(age / .014d));
+            if (age < .036d) return Mathf.SmoothStep(1f, .84f, (float)((age - .014d) / .022d));
+            return .84f * (1f - Mathf.SmoothStep(0f, 1f, (float)((age - .036d) / .096d)));
+        }
+
+        // Visual only: starts after the accepted ray is committed. Never stacks
+        // or enters aim, camera rewind snapshots or the encounter's DSP clock.
+        internal void PhaseRailShot()
+        {
+            if (!ReducedMotion && !IsRewinding) _phaseRailShotAt = Time.unscaledTimeAsDouble;
+        }
+
+        internal void ClearPhaseRailShot()
+        {
+            _phaseRailShotAt = double.NegativeInfinity;
+            PhaseRailLensScale = 1f;
+        }
         internal Vector3 AimUp => _display * Vector3.up;
         internal Ray AimRay
         {
             get
             {
-                var look = _display * LocalLook(_yaw, _pitch);
+                var look = Sight * LocalLook(_yaw, _pitch);
                 var eye = _motor.transform.position + _display * Vector3.up * _eyeHeight;
                 return new Ray(eye, look * Vector3.forward);
             }
@@ -85,6 +118,7 @@ namespace Overtime
             _motor.GravityChanged -= OnGravityChanged;
             _motor.Landed -= OnLanded;
             _motor.Jumped -= OnJumped;
+            ClearPhaseRailShot();
             KillTweens();
         }
 
@@ -97,6 +131,7 @@ namespace Overtime
 
         internal void ResetView(Quaternion rotation)
         {
+            ClearPhaseRailShot();
             KillTweens();
             ClearPreview();
             _yaw = 0f;
@@ -107,6 +142,7 @@ namespace Overtime
             _reference = rotation;
             _display = rotation;
             _transitionStart = rotation;
+            _releaseSight = null;
             _verticalKick = 0f;
             _gravityKick = 0f;
             _fovOffset = 0f;
@@ -129,10 +165,33 @@ namespace Overtime
             _recoilRemaining = Mathf.Max(_recoilRemaining, duration);
         }
 
+        // A radial target can be straight overhead. Heading remains a yaw-only tangent,
+        // never the horizontal projection of the pitched view, even at exactly 90 degrees.
+        private float PitchLimit => _motor != null && _motor.SurfaceLock != null ? 90f : 88f;
+
         private void ApplyLook(Vector2 degrees)
         {
             _yaw = Mathf.Repeat(_yaw + degrees.x, 360f);
-            _pitch = Mathf.Clamp(_pitch - degrees.y, -88f, 88f);
+            _pitch = Mathf.Clamp(_pitch - degrees.y, -PitchLimit, PitchLimit);
+        }
+
+        internal void BeginSurfaceFrame(Quaternion frame)
+        {
+            ClearPreview();
+            KillTweens();
+            _gravityKick = _verticalKick = _fovOffset = 0f;
+            _transitionStart = _display = Sight;
+            _releaseSight = null;
+            _transition = Quaternion.Angle(_transitionStart, frame) < .1f ? 1f : 0f;
+            FollowSurfaceFrame(frame);
+        }
+
+        internal void FollowSurfaceFrame(Quaternion frame)
+        {
+            // This is continuous transport, not a series of discrete magnet impacts.
+            // Keep yaw, pitch and recoil; don't restart a tween on every simulation step.
+            _reference = frame;
+            if (!GravityTransition) _transitionStart = _display = frame;
         }
 
         internal void UseSimulationClock()
@@ -150,19 +209,28 @@ namespace Overtime
                 _pendingRecoil -= applied;
                 ApplyLook(applied);
 
-                if (_pitch <= -88f && _pendingRecoil.y > 0f)
+                if (_pitch <= -PitchLimit && _pendingRecoil.y > 0f)
                 {
                     _pendingRecoil.y = 0f;
                 }
             }
 
-            _transition = Mathf.Min(1f, _transition + step / _gravitySmoothing);
+            float duration = _releaseSight.HasValue ? Mathf.Max(.315f, _gravitySmoothing) : _gravitySmoothing;
+            _transition = Mathf.Min(1f, _transition + step / duration);
+            if (_transition >= 1f) _releaseSight = null;
             _display = Quaternion.Slerp(_transitionStart, _reference, Mathf.SmoothStep(0f, 1f, _transition));
+        }
+
+        internal ArcPose ReadArcPose(Vector3 position, in Snapshot frame)
+        {
+            var up = frame.Display * Vector3.up;
+            var heading = frame.Sight * LocalLook(frame.Yaw, frame.Pitch) * Vector3.forward;
+            return new ArcPose(new Ray(position + up * _eyeHeight, heading), up);
         }
 
         internal Snapshot Capture()
         {
-            return new Snapshot(_reference, _display, _transitionStart, _transition, _yaw, _pitch, _pendingRecoil, _recoilRemaining);
+            return new Snapshot(_reference, _display, _transitionStart, _transition, _yaw, _pitch, _pendingRecoil, _recoilRemaining, _releaseSight);
         }
 
         internal void Restore(in Snapshot snapshot)
@@ -170,6 +238,7 @@ namespace Overtime
             _reference = snapshot.Reference;
             _display = snapshot.Display;
             _transitionStart = snapshot.TransitionStart;
+            _releaseSight = snapshot.ReleaseSight;
             _transition = snapshot.Transition;
             _yaw = snapshot.Yaw;
             _pitch = snapshot.Pitch;
@@ -181,6 +250,7 @@ namespace Overtime
         internal void SetPlayback(bool active)
         {
             IsRewinding = active;
+            if (active) ClearPhaseRailShot();
             ClearPreview();
             LookDelta = Vector2.zero;
             KillTweens();
@@ -201,6 +271,13 @@ namespace Overtime
             _previewPosition = Vector3.Lerp(_motor.transform.position, olderPosition, fraction) + _previewDisplay * Vector3.up * _eyeHeight;
             _previewYaw = Mathf.LerpAngle(_yaw, older.Yaw, fraction);
             _previewPitch = Mathf.Lerp(_pitch, older.Pitch, fraction);
+            if (_releaseSight.HasValue || older.ReleaseSight.HasValue)
+            {
+                var from = Sight * LocalLook(_yaw, _pitch);
+                var to = older.Sight * LocalLook(older.Yaw, older.Pitch);
+                _previewDisplay = Quaternion.Slerp(from, to, fraction)
+                    * Quaternion.Inverse(LocalLook(_previewYaw, _previewPitch));
+            }
         }
 
         internal void ClearPreview()
@@ -234,7 +311,7 @@ namespace Overtime
             _lateral = Mathf.Lerp(_lateral, lateral, blend);
 
             var position = _hasPreview ? _previewPosition : _motor.transform.position + _display * Vector3.up * _eyeHeight;
-            _gravityFrame.SetPositionAndRotation(position, _hasPreview ? _previewDisplay : _display);
+            _gravityFrame.SetPositionAndRotation(position, _hasPreview ? _previewDisplay : Sight);
             var yaw = _hasPreview ? _previewYaw : _yaw;
             var pitch = _hasPreview ? _previewPitch : _pitch;
             _yawPivot.localRotation = Quaternion.AngleAxis(yaw, Vector3.up);
@@ -259,8 +336,13 @@ namespace Overtime
 
             var lens = _cinemachineCamera.Lens;
             var aim = _weapon?.AimBlend ?? 0f;
-            var targetFov = _weapon?.ActiveDefinition?.Aim.FieldOfView(_weapon.ActiveType) ?? _fieldOfView;
-            lens.FieldOfView = Mathf.Lerp(_fieldOfView + _fovOffset * weight, targetFov, aim);
+            var targetFov = _weapon?.ActiveDefinition != null ? _weapon.AimProfile.FieldOfView : _fieldOfView;
+            var steadyFov = Mathf.Lerp(_fieldOfView + _fovOffset * weight, targetFov, aim);
+            var shot = PhaseRailShotWeight * Mathf.Lerp(3.05f, 1.86f, aim);
+            lens.FieldOfView = steadyFov + shot;
+            PhaseRailLensScale = shot > 0f
+                ? Mathf.Tan(lens.FieldOfView * Mathf.Deg2Rad * .5f) / Mathf.Tan(steadyFov * Mathf.Deg2Rad * .5f)
+                : 1f;
             _cinemachineCamera.Lens = lens;
         }
 
@@ -284,8 +366,24 @@ namespace Overtime
 
         private void OnGravityChanged(Quaternion transport)
         {
+            var before = Sight;
+            var ceiling = Vector3.Dot(_reference * Vector3.up, Vector3.down) > .98f;
             _transitionStart = _display;
             _reference = transport * _reference;
+            if (ceiling && _motor.CurrentTransitionReason is GravityMotor.TransitionReason.EdgeRelease or GravityMotor.TransitionReason.ManualRelease)
+            {
+                var look = before * LocalLook(_yaw, _pitch);
+                var local = Quaternion.Inverse(_reference) * (look * Vector3.forward);
+                _yaw = Mathf.Repeat(Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg, 360f);
+                _pitch = Mathf.Clamp(-Mathf.Asin(Mathf.Clamp(local.y, -1f, 1f)) * Mathf.Rad2Deg, -88f, 88f);
+                // Keep input live. No target lock, no world point tracking, no damping of new deltas.
+                _releaseSight = look * Quaternion.Inverse(LocalLook(_yaw, _pitch));
+            }
+            else if (_releaseSight.HasValue)
+            {
+                // A second surface can interrupt a roll before it has settled.
+                _releaseSight = before;
+            }
             _transition = 0f;
             _gravityTween?.Kill();
             _gravityTween = DOTween.Sequence().SetUpdate(true)
@@ -304,8 +402,11 @@ namespace Overtime
 
             internal readonly Vector2 PendingRecoil;
             internal readonly float RecoilRemaining;
+            internal readonly Quaternion? ReleaseSight;
+            internal Quaternion Sight => ReleaseSight is { } start
+                ? Quaternion.Slerp(start, Reference, Mathf.SmoothStep(0f, 1f, Transition)) : Display;
 
-            internal Snapshot(Quaternion reference, Quaternion display, Quaternion transitionStart, float transition, float yaw, float pitch, Vector2 pendingRecoil = default, float recoilRemaining = 0f)
+            internal Snapshot(Quaternion reference, Quaternion display, Quaternion transitionStart, float transition, float yaw, float pitch, Vector2 pendingRecoil = default, float recoilRemaining = 0f, Quaternion? releaseSight = null)
             {
                 Reference = reference;
                 Display = display;
@@ -315,6 +416,7 @@ namespace Overtime
                 Pitch = pitch;
                 PendingRecoil = pendingRecoil;
                 RecoilRemaining = recoilRemaining;
+                ReleaseSight = releaseSight;
             }
         }
 

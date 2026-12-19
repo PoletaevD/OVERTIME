@@ -14,7 +14,6 @@ namespace Overtime.Editor
         private const string ScenePath = "Assets/Scenes/Security Playground.unity";
         private const string ArtPath = "Assets/Art/Security Playground";
         private const string PrefabPath = "Assets/Prefabs/Security";
-        private readonly Vector3 _enforcerEmitter = new(0.61f, 0.50f, 0.99f);
         private const int SecurityLayer = 8;
         private static readonly string[] s_names = { "Security Unit", "Surveillance Drone", "Laser Auditor", "Compliance Enforcer" };
 
@@ -41,13 +40,23 @@ namespace Overtime.Editor
             CombatPlaygroundBuilder.Create(ScenePath, true);
         }
 
-        internal TemporalActor[] Build(TemporalDirector director)
+        internal TemporalActor[] Build(TemporalDirector director, bool crawlerTrial = false)
         {
             RegisterLayer();
             Directory.CreateDirectory(PrefabPath);
             AssetDatabase.Refresh();
 
-            BuildArena();
+            BuildArena(crawlerTrial);
+            if (crawlerTrial)
+            {
+                var crawler = PlaceEnemy(GetPrefab(SecurityEnemyKind.WallCrawler), "WallCrawler", 105,
+                    new Vector3(-2.2f, 7f - WallCrawlerNavigation.Clearance, 1.6f), director, null);
+                crawler.transform.localRotation = Quaternion.LookRotation(Vector3.back, Vector3.down);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(crawler.transform);
+                Enemies = new[] { crawler };
+                return new TemporalActor[] { crawler };
+            }
+
             var projectiles = BuildPool(director);
             var guard = GetPrefab(SecurityEnemyKind.Guard);
             var drone = GetPrefab(SecurityEnemyKind.Drone);
@@ -69,12 +78,12 @@ namespace Overtime.Editor
             return actors;
         }
 
-        private void BuildArena()
+        private void BuildArena(bool crawlerTrial)
         {
             var geometry = PlaygroundSceneBuilder.Child("Live Trial Structures", _room);
             var elevated = PlaygroundSceneBuilder.Child("Upper Gallery", geometry);
             var cover = PlaygroundSceneBuilder.Child("Floor Cover", geometry);
-            Barrier(cover, "Entry Blast Screen", 0f, -4.4f, 4.2f, 1.8f, 0.87f);
+            Barrier(cover, "Entry Blast Screen", 0f, -4.4f, 4.2f, crawlerTrial ? 4.6f : 1.8f, 0.87f);
             Barrier(cover, "West Load Rack", -1.55f, 0.55f, 1.65f, 2.28f, 1.1f);
             Barrier(cover, "East Checkpoint", 3.05f, -2.65f, 1.84f, 1.25f, 1.2f);
             Barrier(cover, "Central Inspection Pylon", -0.35f, 5.35f, 1.52f, 2.65f, 1.35f);
@@ -146,6 +155,11 @@ namespace Overtime.Editor
 
         internal GameObject GetPrefab(SecurityEnemyKind kind)
         {
+            if (kind == SecurityEnemyKind.WallCrawler)
+            {
+                return WallCrawlerAssets.GetPrefab();
+            }
+
             var name = s_names[(int)kind];
             var path = $"{PrefabPath}/{name}.prefab";
             var existing = AssetDatabase.LoadAssetAtPath<GameObject>(path);
@@ -156,9 +170,9 @@ namespace Overtime.Editor
 
             var root = new GameObject(name) { layer = SecurityLayer };
             var model = PlaygroundSceneBuilder.Child("Model", root.transform);
-            var aim = PlaygroundSceneBuilder.Child("Aim Pivot", model);
-            var recoil = PlaygroundSceneBuilder.Child("Recoil Pivot", aim);
-            var wreck = PlaygroundSceneBuilder.Child("Wreck", root.transform);
+            var aim = kind is SecurityEnemyKind.Guard or SecurityEnemyKind.Enforcer ? null : PlaygroundSceneBuilder.Child("Aim Pivot", model);
+            var recoil = aim == null ? null : PlaygroundSceneBuilder.Child("Recoil Pivot", aim);
+            var wreck = aim == null ? null : PlaygroundSceneBuilder.Child("Wreck", root.transform);
             var rupture = BuildRupture(root.transform);
             var health = root.AddComponent<CombatHealth>();
             var presentation = root.AddComponent<SecurityEnemyPresentation>();
@@ -167,207 +181,287 @@ namespace Overtime.Editor
             Collider weak = null;
             Collider shield = null;
             CombatShield shieldFeedback = null;
+            ComplianceEnforcerRig enforcer = null;
             Renderer shell;
             Renderer lens;
             var attackOrigin = kind == SecurityEnemyKind.Drone ? Vector3.zero : new Vector3(0f, 0.36f, 0f);
             if (kind == SecurityEnemyKind.Enforcer)
             {
-                attackOrigin = _enforcerEmitter;
+                attackOrigin = ComplianceEnforcerAssets.SightOrigin;
             }
 
-            aim.localPosition = attackOrigin;
+            if (aim != null)
+            {
+                aim.localPosition = attackOrigin;
+                BuildWreck(wreck);
+            }
             LineRenderer line = null;
+            SecurityGuardRig guard = null;
+            Configure(kind, enemy, presentation, health, attackOrigin);
 
             switch (kind)
             {
                 case SecurityEnemyKind.Guard:
                     body.size = new Vector3(0.98f, 1.76f, 0.86f);
-                    shell = BuildGuard(model, recoil, out lens);
+                    guard = BuildGuard(model, attackOrigin, out shell);
+                    lens = null;
                     break;
                 case SecurityEnemyKind.Drone:
-                    body.size = new Vector3(1.28f, 0.66f, 0.94f);
-                    shell = BuildDrone(model, recoil, out lens);
+                    shell = BuildDrone(model, recoil, wreck, body, enemy, out lens);
                     wreck.localPosition = new Vector3(0f, -0.68f, 0f);
                     break;
                 case SecurityEnemyKind.Enforcer:
                     body.center = new Vector3(0f, 0.04f, 0f);
                     body.size = new Vector3(1.18f, 1.95f, 0.94f);
-                    shell = BuildEnforcer(root.transform, model, recoil, out lens, out shield, out shieldFeedback, out weak);
+                    enforcer = ComplianceEnforcerAssets.Build(root.transform, model, out shell, out shield, out shieldFeedback, out weak);
+                    lens = null;
                     break;
                 default:
-                    body.center = new Vector3(0f, -0.13f, 0f);
-                    body.size = new Vector3(1.48f, 1.63f, 1.38f);
-                    shell = BuildAuditor(model, recoil, out lens);
-                    var core = Block(root.transform, "Exposed Rear Power Cell", 0f, -0.29f, -0.72f, 0.38f, 0.32f, 0.17f, _orange, true);
+                    // Keep the body bottom flush with the model plinth (-0.915); preserve the head clearance.
+                    body.center = new Vector3(0f, -0.115f, 0f);
+                    body.size = new Vector3(1.48f, 1.60f, 1.38f);
+                    var core = PlaygroundSceneBuilder.Child("Exposed Rear Power Cell", root.transform);
                     core.gameObject.layer = SecurityLayer;
-                    weak = core.GetComponent<Collider>();
-                    // Keep the visual cell on the collapsing model and the hitbox on the actor.
-                    var coreRenderer = core.GetComponent<MeshRenderer>();
-                    Object.DestroyImmediate(coreRenderer);
-                    Object.DestroyImmediate(core.GetComponent<MeshFilter>());
-                    Block(model, "Rear Power Cell", 0f, -0.29f, -0.72f, 0.38f, 0.32f, 0.17f, _orange);
+                    var rearCell = core.gameObject.AddComponent<BoxCollider>();
+                    weak = rearCell;
+                    var fixedBase = PlaygroundSceneBuilder.Child("Fixed Base", root.transform);
+                    shell = BuildAuditor(fixedBase, recoil, wreck, rearCell, out lens, out var beamMuzzleOffset);
+                    var laserPresentation = new SerializedObject(presentation);
+                    laserPresentation.FindProperty("_fixedBase").objectReferenceValue = fixedBase;
+                    laserPresentation.FindProperty("_beamMuzzleOffset").floatValue = beamMuzzleOffset;
+                    laserPresentation.ApplyModifiedPropertiesWithoutUndo();
                     line = AddLine(PlaygroundSceneBuilder.Child("Laser", root.transform).gameObject, 2);
+                    line.transform.SetAsFirstSibling();
                     break;
             }
 
-            BuildWreck(wreck);
-            PlaygroundSceneBuilder.Wire(presentation, "_model", model, "_aimPivot", aim, "_recoilPivot", recoil, "_wreck", wreck, "_rupture", rupture, "_shell", shell, "_lens", lens, "_beam", line);
-            PlaygroundSceneBuilder.Wire(enemy, "_health", health, "_body", body, "_weakPoint", weak, "_shield", shield, "_shieldFeedback", shieldFeedback, "_presentation", presentation);
-            Configure(kind, enemy, presentation, health, attackOrigin);
+            PlaygroundSceneBuilder.Wire(presentation, "_model", model, "_aimPivot", aim, "_recoilPivot", recoil, "_wreck", wreck, "_rupture", rupture, "_shell", shell, "_lens", lens, "_beam", line, "_guard", guard, "_enforcer", enforcer);
+            PlaygroundSceneBuilder.Wire(enemy, "_health", health, "_body", body, "_weakPoint", weak, "_shield", shield, "_shieldFeedback", shieldFeedback, "_presentation", presentation, "_enforcer", enforcer);
             var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
             Object.DestroyImmediate(root);
             return prefab != null ? prefab : throw new InvalidOperationException($"Failed to save {path}.");
         }
 
-        private Renderer BuildGuard(Transform model, Transform aim, out Renderer lens)
+        internal static SecurityGuardRig BuildGuard(Transform model, Vector3 attackOrigin, out Renderer shell)
         {
-            var shell = Armor(model, "Guard Chassis", new Vector3(0f, 0.02f, 0f), new Vector3(0.84f, 0.68f, 0.60f));
-            Block(model, "Waist Bearing", 0f, -0.39f, 0f, 0.48f, 0.18f, 0.45f, _graphite);
-            for (var side = -1; side <= 1; side += 2)
+            const string guardPath = "Assets/Models/Security Guard";
+            var actor = InstantiateModel($"{guardPath}/SecurityGuard.fbx", model);
+            actor.transform.localPosition = Vector3.down * 0.91f;
+            var animator = actor.GetComponent<Animator>();
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            shell = actor.GetComponentInChildren<SkinnedMeshRenderer>();
+            shell.sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>($"{guardPath}/M_SecurityGuard.mat");
+
+            var rig = model.gameObject.AddComponent<SecurityGuardRig>();
+            PlaygroundSceneBuilder.Wire(rig, "_animator", animator, "_idle", LoadClip("Rifle Idle"), "_run", LoadClip("Rifle Run"));
+            rig.SetLoadout(new[]
             {
-                Block(model, "Actuator", side * 0.27f, -0.58f, 0f, 0.27f, 0.43f, 0.31f, _graphite);
-                Block(model, "Shin Guard", side * 0.29f, -0.58f, 0.16f, 0.24f, 0.35f, 0.13f, _shell);
-                Block(model, "Traction Boot", side * 0.28f, -0.82f, 0.04f, 0.30f, 0.145f, 0.48f, _graphite);
+                BuildWeapon("ARC-01 Compliance", "MERIDIAN ARC-01/MERIDIAN ARC-01.fbx", "Muzzle_Point", "PowerCell", 0.85f, 0.66f, 0.16f),
+                BuildWeapon("ARC-00 Directive", "MERIDIAN Directive 20261127/MERIDIAN Directive 20261127.fbx", "Socket_Emitter", "PowerCell", 1.15f, 0.44f, 0.13f),
+                BuildWeapon("ARC-02 Termination", "MERIDIAN ARC-02/ARC02 Termination.fbx", "Emitter_Origin_Unity", "EnergyCell_Unity", 0.60f, 0.72f, 0.16f)
+            });
+            return rig;
+
+            static GameObject InstantiateModel(string path, Transform parent)
+            {
+                var asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                return (GameObject)PrefabUtility.InstantiatePrefab(asset, parent);
             }
 
-            Block(aim, "Sensor Head", -0.16f, 0.21f, 0.08f, 0.42f, 0.34f, 0.46f, _graphite);
-            Block(aim, "Sensor Brow", -0.16f, 0.36f, 0.065f, 0.47f, 0.10f, 0.51f, _shell);
-            lens = Block(aim, "Visor", -0.16f, 0.24f, 0.32f, 0.32f, 0.065f, 0.055f, _cyan).GetComponent<Renderer>();
-            Block(aim, "Weapon Housing", 0.28f, -0.12f, 0.24f, 0.38f, 0.31f, 0.56f, _graphite);
-            Block(aim, "Weapon Shroud", 0.28f, -0.08f, 0.49f, 0.32f, 0.22f, 0.34f, _shell);
-            Block(aim, "Muzzle", 0.28f, -0.08f, 0.675f, 0.19f, 0.15f, 0.06f, _orange);
-            return shell;
-        }
-
-        private Renderer BuildEnforcer(Transform root, Transform model, Transform aim, out Renderer lens, out Collider shield, out CombatShield feedback, out Collider weakPoint)
-        {
-            var shell = Block(model, "Containment Harness", 0f, 0.09f, 0f, 1.12f, 0.80f, 0.71f, _shell).GetComponent<Renderer>();
-            Block(model, "Gorget", 0f, 0.54f, 0.03f, 0.78f, 0.16f, 0.66f, _graphite);
-            Block(model, "Visor Housing", 0f, 0.76f, 0.06f, 0.62f, 0.42f, 0.55f, _graphite);
-            Block(model, "Visor Slit", 0f, 0.79f, 0.347f, 0.47f, 0.07f, 0.038f, _cyan);
-            lens = Lens(aim, "Containment Launcher", new Vector3(0f, 0f, -0.09f), 0.28f, _orange);
-
-            for (var side = -1; side <= 1; side += 2)
+            static AnimationClip LoadClip(string name)
             {
-                Block(model, "Load Bearing Shoulder", side * 0.51f, 0.34f, 0f, 0.32f, 0.32f, 0.58f, _graphite);
-                Block(model, "Armored Greave", side * 0.32f, -0.58f, 0.01f, 0.38f, 0.62f, 0.49f, _graphite);
-                Block(model, "Traction Boot", side * 0.32f, -0.91f, 0.12f, 0.42f, 0.17f, 0.62f, _shell);
+                return Array.Find(AssetDatabase.LoadAllAssetsAtPath($"{guardPath}/Animations/{name}.fbx"),
+                    asset => asset is AnimationClip && asset.name == name) as AnimationClip;
             }
 
-            var face = Block(root, "Front Shield", 0f, 0.08f, 0.65f, 1.94f, 2.16f, 0.28f, _graphite, true);
-            face.gameObject.layer = SecurityLayer;
-            shield = face.GetComponent<Collider>();
-            feedback = face.gameObject.AddComponent<CombatShield>();
-            PlaygroundSceneBuilder.Wire(feedback, "_surface", face.GetComponent<Renderer>());
-            DetailEnforcerShield(face);
-
-            Block(model, "Power Cell Housing", 0f, 0.37f, -0.45f, 0.67f, 0.51f, 0.22f, _graphite);
-            var core = Block(root, "Exposed Rear Power Cell", 0f, 0.38f, -0.57f, 0.45f, 0.34f, 0.18f, _orange, true);
-            core.gameObject.layer = SecurityLayer;
-            weakPoint = core.GetComponent<Collider>();
-            Object.DestroyImmediate(core.GetComponent<MeshRenderer>());
-            Object.DestroyImmediate(core.GetComponent<MeshFilter>());
-            Block(model, "Rear Power Cell", 0f, 0.38f, -0.57f, 0.45f, 0.34f, 0.18f, _orange);
-            return shell;
-        }
-
-        [MenuItem("OVERTIME/Update Compliance Enforcer Shield")]
-        public static void UpdateEnforcerShield()
-        {
-            var path = $"{PrefabPath}/Compliance Enforcer.prefab";
-            var root = PrefabUtility.LoadPrefabContents(path);
-            try
+            SecurityGuardRig.WeaponMount BuildWeapon(string definitionName, string modelPath, string muzzleName, string cellName, float scale, float reach, float cellTravel)
             {
-                var builder = new SecurityPlaygroundBuilder(new PlaygroundArt(false), root.transform);
-                var face = root.transform.Find("Front Shield");
-                face.localPosition = new Vector3(0f, 0.08f, 0.65f);
-                face.localScale = new Vector3(1.94f, 2.16f, 0.28f);
-                builder.DetailEnforcerShield(face);
-
-                var pivot = root.transform.Find("Model/Aim Pivot");
-                pivot.localPosition = builder._enforcerEmitter;
-                var recoil = pivot.Find("Recoil Pivot");
-                foreach (Transform child in recoil)
+                var definition = AssetDatabase.LoadAssetAtPath<WeaponDefinition>($"Assets/Settings/Weapons/{definitionName}.asset");
+                var mount = PlaygroundSceneBuilder.Child(definitionName, model);
+                var weapon = InstantiateModel($"Assets/Art/Weapons/{modelPath}", mount);
+                weapon.transform.localScale *= scale;
+                var sidearm = definition.Id == WeaponId.Directive;
+                if (sidearm)
                 {
-                    if (child.name == "Containment Launcher / Aperture")
+                    weapon.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                }
+                else if (definition.Id == WeaponId.Termination)
+                {
+                    var source = definition.Viewmodel.GetComponentsInChildren<MeshRenderer>(true);
+                    foreach (var renderer in weapon.GetComponentsInChildren<MeshRenderer>(true))
                     {
-                        child.localPosition = new Vector3(0f, 0f, -0.09f);
-                        child.localScale = new Vector3(0.378f, 0.11f, 0.378f);
-                        break;
+                        renderer.sharedMaterials = Array.Find(source, part => part.name == renderer.name).sharedMaterials;
                     }
                 }
-                var lens = recoil.Find("Containment Launcher");
-                lens.localPosition = new Vector3(0f, 0f, 0.007f);
-                lens.localScale = new Vector3(0.28f, 0.035f, 0.28f);
 
-                var actor = new SerializedObject(root.GetComponent<SecurityEnemy>());
-                actor.FindProperty("_attackOrigin").vector3Value = builder._enforcerEmitter;
-                actor.ApplyModifiedPropertiesWithoutUndo();
-                PrefabUtility.SaveAsPrefabAsset(root, path);
-            }
-            finally
-            {
-                PrefabUtility.UnloadPrefabContents(root);
+                var sockets = weapon.GetComponentsInChildren<Transform>(true);
+                var emitter = Part(muzzleName);
+                weapon.transform.localPosition += Vector3.forward * reach - InMount(emitter);
+                var muzzle = emitter;
+                if (definition.Id != WeaponId.Compliance)
+                {
+                    muzzle = PlaygroundSceneBuilder.Child("Muzzle_Point", mount);
+                    muzzle.localPosition = InMount(emitter);
+                }
+
+                var grip = definition.Id switch
+                {
+                    WeaponId.Directive => InMount(Part("Socket_Grip")) + new Vector3(0.05f, -0.069f, -0.086f),
+                    WeaponId.Termination => InMount(Part("Chassis_Unity")) + scale * new Vector3(0f, 0.13f, -0.28f) + new Vector3(0.06f, -0.052f, -0.088f),
+                    _ => InMount(Part("GripSocket")) + new Vector3(0.054f, -0.085f, -0.086f)
+                };
+                var supportGrip = definition.Id switch
+                {
+                    WeaponId.Directive => InMount(Part("Socket_Grip")) + new Vector3(-0.065f, -0.047f, -0.044f),
+                    WeaponId.Termination => InMount(Part("Chassis_Unity")) + scale * new Vector3(0f, 0.16f, 0.24f) + new Vector3(-0.084f, -0.034f, -0.133f),
+                    _ => InMount(Part("SupportHandSocket")) + new Vector3(-0.075f, -0.079f, -0.089f)
+                };
+                var trigger = Hand("Trigger Hand IK", grip, Vector3.left, new Vector3(0f, 0.42f, 0.91f));
+                var support = Hand("Support Hand IK", supportGrip,
+                    sidearm ? new Vector3(0.86f, 0.50f, 0f) : new Vector3(0.35f, 0.94f, 0f),
+                    sidearm ? new Vector3(0.25f, 0.25f, 0.93f) : new Vector3(0.48f, -0.18f, 0.86f));
+                var cell = Part(cellName);
+                var reload = Hand("Reload Hand IK", InMount(cell) + new Vector3(-0.063f, sidearm ? -0.029f : -0.061f, -0.045f),
+                    new Vector3(0.75f, 0.66f, 0f), new Vector3(0.35f, -0.33f, 0.88f));
+                mount.localPosition = attackOrigin + Vector3.right * SecurityGuardRig.BarrelSideOffset;
+                mount.gameObject.SetActive(definition.Id == WeaponId.Compliance);
+                return new SecurityGuardRig.WeaponMount(definition, mount, muzzle, trigger, support, reload, cell, cellTravel);
+
+                Transform Part(string name) => Array.Find(sockets, part => part.name == name);
+                Vector3 InMount(Transform part) => mount.InverseTransformPoint(part.position);
+                Transform Hand(string name, Vector3 position, Vector3 palm, Vector3 fingers)
+                {
+                    var target = PlaygroundSceneBuilder.Child(name, mount);
+                    target.SetLocalPositionAndRotation(position, Quaternion.LookRotation(palm, fingers));
+                    return target;
+                }
             }
         }
 
-        private void DetailEnforcerShield(Transform face)
+        private static Renderer BuildDrone(Transform model, Transform recoil, Transform wreck, BoxCollider body, SecurityEnemy enemy, out Renderer lens)
         {
-            ShieldDetail(face, "Shield Edge", new Vector3(0f, 0.47f, 0.54f), new Vector3(0.91f, 0.022f, 0.17f), _cyan);
-            ShieldDetail(face, "Seal Stripe", new Vector3(0f, -0.40f, 0.53f), new Vector3(0.78f, 0.04f, 0.11f), _orange);
-            ShieldDetail(face, "Left Reinforcement", new Vector3(-0.445f, 0f, 0.54f), new Vector3(0.072f, 0.85f, 0.2f), _shell);
-            ShieldDetail(face, "Right Reinforcement", new Vector3(0.445f, 0f, 0.54f), new Vector3(0.072f, 0.85f, 0.2f), _shell);
-            ShieldDetail(face, "Viewport Frame", new Vector3(0f, 0.342f, 0.55f), new Vector3(0.43f, 0.118f, 0.2f), _shell);
-            ShieldDetail(face, "Reinforced Viewport", new Vector3(0f, 0.345f, 0.66f), new Vector3(0.35f, 0.065f, 0.13f), _cyan);
-            ShieldDetail(face, "Emitter Mount", new Vector3(0.314f, 0.194f, 0.72f), new Vector3(0.22f, 0.19f, 0.55f), _shell);
-            for (var index = 0; index < 5; index++)
+            var path = $"{ArtPath}/Surveillance Drone.fbx";
+            var imported = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (imported == null)
             {
-                var stripe = ShieldDetail(face, $"Hazard Mark {index + 1}", new Vector3(-0.22f + 0.11f * index, -0.326f, 0.56f), new Vector3(0.027f, 0.065f, 0.12f), _orange);
-                stripe.localRotation = Quaternion.Euler(0f, 0f, -30f);
-            }
-        }
-
-        private Transform ShieldDetail(Transform parent, string name, Vector3 position, Vector3 size, Material material)
-        {
-            var part = parent.Find(name);
-            if (part == null)
-            {
-                return Block(parent, name, position.x, position.y, position.z, size.x, size.y, size.z, material);
+                throw new InvalidOperationException($"Missing drone model at {path}.");
             }
 
-            part.localPosition = position;
-            part.localScale = size;
-            return part;
-        }
-
-        private Renderer BuildDrone(Transform model, Transform aim, out Renderer lens)
-        {
-            var shell = Armor(model, "Drone Fuselage", Vector3.zero, new Vector3(1.02f, 0.59f, 0.88f));
-            for (var side = -1; side <= 1; side += 2)
+            var armor = imported.transform.Find("Marked Armor")?.GetComponent<MeshRenderer>();
+            var optic = imported.transform.Find("Active Optic")?.GetComponent<MeshRenderer>();
+            if (armor == null || optic == null || optic.bounds.center.z <= 0f)
             {
-                var fin = Block(model, "Stabilizer", side * 0.59f, -0.015f, -0.09f, 0.40f, 0.15f, 0.65f, _graphite);
-                fin.localRotation = Quaternion.Euler(0f, side * 21f, side * 16f);
-                Block(model, "Thrust Strip", side * 0.68f, -0.092f, -0.09f, 0.25f, 0.055f, 0.38f, _cyan);
+                throw new InvalidOperationException($"Missing drone armor or forward optic in {path}.");
             }
 
-            lens = Lens(aim, "Gimballed Optic", new Vector3(0f, 0f, 0.48f), 0.34f, _cyan);
-            Block(aim, "Rear Scan Stripe", 0f, 0.07f, -0.415f, 0.34f, 0.065f, 0.052f, _orange);
+            var armorMesh = armor.GetComponent<MeshFilter>().sharedMesh;
+            var fallenShell = wreck.Find("Fallen Shell").GetComponent<MeshFilter>();
+            fallenShell.sharedMesh = armorMesh;
+            fallenShell.GetComponent<MeshRenderer>().sharedMaterial = armor.sharedMaterial;
+            var armorSize = armorMesh.bounds.size;
+            fallenShell.transform.localScale = new Vector3(0.62f / armorSize.x, 0.24f / armorSize.y, 0.68f / armorSize.z);
+
+            var attackOrigin = optic.bounds.center;
+            recoil.parent.localPosition = attackOrigin;
+            Renderer shell = null;
+            lens = null;
+            var bounds = armor.bounds;
+            foreach (var part in imported.GetComponentsInChildren<MeshRenderer>())
+            {
+                var gimballed = part == optic || part.name == "Optic Glass";
+                var renderer = Object.Instantiate(part, gimballed ? recoil : model, false);
+                renderer.name = part.name;
+                if (gimballed)
+                {
+                    renderer.transform.localPosition -= attackOrigin;
+                }
+
+                if (part == armor)
+                {
+                    shell = renderer;
+                }
+
+                if (part == optic)
+                {
+                    lens = renderer;
+                }
+
+                if (part.name != "Antenna")
+                {
+                    bounds.Encapsulate(part.bounds);
+                }
+            }
+
+            var settings = new SerializedObject(enemy);
+            settings.FindProperty("_attackOrigin").vector3Value = attackOrigin;
+            settings.FindProperty("_projectileMuzzleOffset").floatValue = optic.bounds.max.z - attackOrigin.z;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            body.center = bounds.center;
+            body.size = bounds.size + Vector3.up * 0.15f;
             return shell;
         }
 
-        private Renderer BuildAuditor(Transform model, Transform aim, out Renderer lens)
+        private static Renderer BuildAuditor(Transform fixedBase, Transform recoil, Transform wreck, BoxCollider weakPoint, out Renderer lens, out float beamMuzzleOffset)
         {
-            Block(model, "Anchored Foot", 0f, -0.80f, 0f, 1.85f, 0.23f, 1.58f, _graphite);
-            Block(model, "Bearing Column", 0f, -0.38f, 0f, 1.28f, 0.78f, 1.14f, _graphite);
-            Block(model, "Column Stripe", 0f, -0.4f, 0.587f, 0.76f, 0.10f, 0.055f, _orange);
-            var shell = Armor(aim, "Auditor Mantle", new Vector3(0f, 0f, 0.12f), new Vector3(1.5f, 0.79f, 1.11f));
-            for (var side = -1; side <= 1; side += 2)
+            const float scale = 1.1f;
+            const float floorHeight = -0.915f;
+            var path = $"{ArtPath}/Laser Auditor/Laser Auditor.fbx";
+            var source = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (source == null)
             {
-                Block(aim, "Cooling Cheek", side * 0.45f, 0f, 0.42f, 0.21f, 0.48f, 0.55f, _graphite);
-                Block(aim, "Emitter Cheek Inlay", side * 0.44f, 0f, 0.707f, 0.11f, 0.36f, 0.04f, _orange);
+                throw new InvalidOperationException($"Missing turret model at {path}.");
             }
 
-            lens = Lens(aim, "Laser Emitter Lens", new Vector3(0f, 0f, 0.65f), 0.46f, _orange);
+            var plinth = source.transform.Find("Plinth")?.GetComponent<MeshRenderer>();
+            var aperture = source.transform.Find("Laser Emitter Lens")?.GetComponent<MeshRenderer>();
+            if (plinth == null || aperture == null)
+            {
+                throw new InvalidOperationException($"Missing turret plinth or emitter in {path}.");
+            }
+
+            fixedBase.localPosition = Vector3.up * floorHeight;
+            var floorOffset = Vector3.down * (plinth.bounds.min.y * scale);
+            var headOffset = Vector3.down * (aperture.bounds.center.y * scale);
+            beamMuzzleOffset = aperture.bounds.max.z * scale;
+
+            Renderer shell = null;
+            lens = null;
+            foreach (var part in source.GetComponentsInChildren<MeshRenderer>())
+            {
+                var fixedToBase = part.name is "Plinth" or "Pedestal" or "Rear Power Cell";
+                var renderer = Object.Instantiate(part, fixedToBase ? fixedBase : recoil, false);
+                renderer.name = part.name;
+                renderer.transform.localPosition = part.transform.localPosition * scale + (fixedToBase ? floorOffset : headOffset);
+                renderer.transform.localScale = part.transform.localScale * scale;
+
+                switch (part.name)
+                {
+                    case "Upper Ceramic Shell":
+                        shell = renderer;
+                        break;
+                    case "Laser Emitter Lens":
+                        lens = renderer;
+                        break;
+                    case "Rear Power Cell":
+                        weakPoint.transform.localPosition = fixedBase.localPosition + renderer.transform.localPosition;
+                        weakPoint.transform.localScale = Vector3.one;
+                        weakPoint.size = new Vector3(0.36f, 0.19f, 0.15f);
+                        break;
+                }
+            }
+
+            if (shell == null || lens == null)
+            {
+                throw new InvalidOperationException($"Missing turret shell or emitter in {path}.");
+            }
+
+            var fallenShell = wreck.Find("Fallen Shell");
+            wreck.localPosition = Vector3.up * (plinth.bounds.size.y * scale - 0.08f);
+            fallenShell.GetComponent<MeshFilter>().sharedMesh = shell.GetComponent<MeshFilter>().sharedMesh;
+            fallenShell.GetComponent<MeshRenderer>().sharedMaterial = shell.sharedMaterial;
+            fallenShell.localRotation *= shell.transform.localRotation;
+            fallenShell.localScale = Vector3.one * (scale * 0.66f);
             return shell;
         }
 
@@ -434,7 +528,7 @@ namespace Overtime.Editor
             data.FindProperty("_moveRadius").floatValue = heavy ? 0.62f : drone ? 0.80f : 0.48f;
             data.FindProperty("_moveSpeed").floatValue = heavy ? 2f : turret ? 0f : drone ? 4.5f : 3.5f;
             data.FindProperty("_detectionRange").floatValue = heavy ? 20f : turret ? 25f : drone ? 22f : 18f;
-            data.FindProperty("_yawSpeed").floatValue = heavy ? 72f : turret ? 500f : drone ? 420f : 320f;
+            data.FindProperty("_yawSpeed").floatValue = heavy ? ComplianceEnforcerAssets.YawSpeed : turret ? 500f : drone ? 420f : 320f;
             data.FindProperty("_pitchSpeed").floatValue = heavy ? 160f : turret ? 340f : drone ? 360f : 120f;
             data.FindProperty("_damage").intValue = heavy ? 18 : turret ? 30 : drone ? 13 : 8;
             data.FindProperty("_burstSize").intValue = drone || heavy ? 1 : 3;

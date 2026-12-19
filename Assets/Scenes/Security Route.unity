@@ -3960,7 +3960,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: E   OVERRIDE
+  m_text: 2   OVERRIDE
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -4368,7 +4368,7 @@ MonoBehaviour:
   _historySeconds: 4
   _playerForwardRate: 1
   _worldForwardRate: 1
-  _rewindRate: 2
+  _rewindRate: 1.3333334
   _overrideRate: 2
   _recallRate: 2
   _bulletTimeRate: 0.25
@@ -7225,7 +7225,7 @@ GameObject:
   - component: {fileID: 482787538}
   - component: {fileID: 482787537}
   m_Layer: 0
-  m_Name: E   OVERRIDE
+  m_Name: 2   OVERRIDE
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -11891,7 +11891,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: C   RECALL
+  m_text: 3   RECALL
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -13456,7 +13456,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: F  /  RECHARGE CHRONO ENERGY
+  m_text: E  /  RECHARGE CHRONO ENERGY
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -13548,7 +13548,7 @@ GameObject:
   - component: {fileID: 896467381}
   - component: {fileID: 896467380}
   m_Layer: 0
-  m_Name: Q   RESET
+  m_Name: 1   RESET
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -17463,6 +17463,9 @@ MonoBehaviour:
   _restart: {fileID: 561580884}
   _enemies: []
   _remainingLabel: {fileID: 0}
+  _damageArc: {fileID: 0}
+  _lootHint: {fileID: 0}
+  _ammoNotice: {fileID: 0}
 --- !u!114 &1008993731
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -19821,7 +19824,7 @@ GameObject:
   - component: {fileID: 1149723467}
   - component: {fileID: 1149723466}
   m_Layer: 0
-  m_Name: C   RECALL
+  m_Name: 3   RECALL
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -21908,7 +21911,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: Q   RESET
+  m_text: 1   RESET
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -32719,15 +32722,13 @@ PrefabInstance:
 
         SPACE  JUMP / GRAVITY   LMB  FIRE
 
-        R 
-        RELOAD   1 / 2 / WHEEL  SWAP
+        E  PICK UP   R  RELOAD   F  KNIFE
 
-        Q  RESET   E  OVERRIDE   C  RECALL
+        1  RESET   2  OVERRIDE   3  RECALL
 
-        SHIFT 
-        BULLET TIME   ESC  RELEASE
+        SHIFT  SLOW   Q  SWAP   ESC  RELEASE
 
-        TAB  BUILD   F4  MOTION   H  HINTS'
+        F5  RETRY   TAB  BUILD   F4  MOTION   H  HINTS'
       objectReference: {fileID: 0}
     - target: {fileID: 6325592728419057624, guid: 0751be155377d37418ba75f6f0275648, type: 3}
       propertyPath: m_fontColor32.rgba
@@ -38995,29 +38996,6 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!224 &2135648497
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2135648496}
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children:
-  - {fileID: 1464026271}
-  - {fileID: 1955702703}
-  - {fileID: 302751293}
-  - {fileID: 342775430}
-  m_Father: {fileID: 1806586155}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 1}
-  m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 40, y: -32}
-  m_SizeDelta: {x: 357, y: 113}
-  m_Pivot: {x: 0, y: 1}
 --- !u!114 &2135648498
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -39048,6 +39026,29 @@ MonoBehaviour:
   m_FillOrigin: 0
   m_UseSpriteMesh: 0
   m_PixelsPerUnitMultiplier: 1
+--- !u!224 &2135648497
+RectTransform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2135648496}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1464026271}
+  - {fileID: 1955702703}
+  - {fileID: 302751293}
+  - {fileID: 342775430}
+  m_Father: {fileID: 1806586155}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+  m_AnchorMin: {x: 0, y: 1}
+  m_AnchorMax: {x: 0, y: 1}
+  m_AnchoredPosition: {x: 40, y: -32}
+  m_SizeDelta: {x: 357, y: 113}
+  m_Pivot: {x: 0, y: 1}
 --- !u!222 &2135648499
 CanvasRenderer:
   m_ObjectHideFlags: 0

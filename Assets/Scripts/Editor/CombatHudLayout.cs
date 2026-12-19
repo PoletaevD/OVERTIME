@@ -63,8 +63,8 @@ namespace Overtime.Editor
                 : route.Current.RoomName;
             if (route.Generated)
             {
-                var hasSupervisor = route.Seamless && route.DebugHasSupervisor;
-                room.text = $"ROOM 01 / {RoutePlan.StandardRoomCount + (hasSupervisor ? 1 : 0):00}";
+                var hasExecutor = route.Seamless && route.DebugHasExecutor;
+                room.text = $"ROOM 01 / {RoutePlan.StandardRoomCount + (hasExecutor ? 1 : 0):00}";
             }
 
             title.text = roomTitle?.ToUpperInvariant() ?? string.Empty;
@@ -92,7 +92,7 @@ namespace Overtime.Editor
 
             var panel = hud.transform;
             var font = panel.Find("Playback Status").GetComponent<TMP_Text>().font;
-            var labels = new[] { "Q   RESET", "E   OVERRIDE", "C   RECALL", "SHIFT   SLOW" };
+            var labels = new[] { "1   RESET", "2   OVERRIDE", "3   RECALL", "SHIFT   SLOW" };
             var glyphs = new RawImage[labels.Length];
             for (var index = 0; index < glyphs.Length; index++)
             {

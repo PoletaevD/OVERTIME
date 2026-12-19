@@ -21,6 +21,7 @@ MonoBehaviour:
   _tuning:
     _roundsPerMinute: 600
     _postShotDelay: 0.55
+    _actionCycle: 0
     _magazine: 4
     _reserve: 16
     _magazinePerLevel: 1
@@ -58,8 +59,8 @@ MonoBehaviour:
     _movement: 0.81
     _spread: 0.51
     _recoil: 0.84
-    _frontSight: {x: 0, y: 0.107, z: 0.127}
-    _rearSight: {x: 0, y: 0.107, z: -0.048}
+    _frontSight: {x: 0, y: 0.14580001, z: 0.33089995}
+    _rearSight: {x: 0, y: 0.14579995, z: -0.027499974}
     _eyeRelief: 0.083
   _viewmodelRecoil:
     _positionStiffness: 820

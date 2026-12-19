@@ -16,8 +16,6 @@ namespace Overtime
         private InputAction _interact;
         private InputAction _melee;
         private InputAction _aim;
-        private InputAction _primaryWeapon;
-        private InputAction _secondaryWeapon;
         private InputAction _swapWeapon;
         private WeaponSlotInput _weaponSelection;
         private InputAction _combatRestart;
@@ -38,6 +36,17 @@ namespace Overtime
         private bool _rewardSelection;
         private bool _blockJumpHold;
         private bool _captureRequested;
+        private bool _padCaptureRequested;
+        private bool _padCaptured;
+        private bool _aimBlocked;
+        private bool _interactBlocked;
+        private bool _meleeBlocked;
+        private bool _interactRequested;
+        private bool _meleeRequested;
+        private Gamepad _activePad;
+        private bool _preferPad;
+
+        internal bool UsingGamepad => _preferPad && _activePad != null && _activePad.added;
         private bool _fireRequested;
         private bool _reloadRequested;
         private bool _restartRequested;
@@ -47,18 +56,81 @@ namespace Overtime
         internal bool JumpPressed => _captured && !_blockJumpHold && _jump.WasPressedThisFrame();
         internal bool JumpHeld => _captured && !_blockJumpHold && _jump.IsPressed();
         internal bool Focused => _focused;
+        internal bool PauseManaged { get; set; }
         internal bool FirePressed { get; private set; }
         internal bool FireHeld => _captured && !_blockFireHold && _attack.IsPressed();
         internal bool ResetPressed => _focused && (_combatBindings ? _restartRequested : Keyboard.current?.rKey.wasPressedThisFrame == true);
         internal WeaponSlotInput WeaponSelection => _captured && !_rewardSelection ? _weaponSelection : WeaponSlotInput.None;
         internal bool ReloadPressed => _captured && _reloadRequested;
-        internal bool InteractPressed => _captured && !_rewardSelection && _interact.WasPressedThisFrame();
-        internal bool MeleePressed => _captured && !_rewardSelection && _melee.WasPressedThisFrame();
-        internal bool AimHeld => _captured && !_rewardSelection && _aim.IsPressed();
+        internal bool InteractPressed => _captured && !_rewardSelection && !_interactBlocked && _interactRequested;
+        internal bool MeleePressed => _captured && !_rewardSelection && !_meleeBlocked && _meleeRequested;
+        internal bool AimHeld => _captured && !_rewardSelection && !_aimBlocked && _aim.IsPressed();
         internal bool RechargePressed => _captured && _rechargeRequested;
         internal bool DebugPressed => _focused && Keyboard.current?.f3Key.wasPressedThisFrame == true;
         internal bool HintsPressed => _focused && Keyboard.current?.hKey.wasPressedThisFrame == true;
         internal bool ReducedMotionPressed => _focused && Keyboard.current?.f4Key.wasPressedThisFrame == true;
+
+        internal string OrientationLabel(string name)
+        {
+            var action = name switch
+            {
+                "Move" => _move, "Jump" => _jump, "Attack" => _attack,
+                "Reload" => _reload, "Interact" => _interact, _ => null
+            };
+            if (action == null) return "?";
+            var prefix = UsingGamepad ? "<Gamepad>" : "<Keyboard>";
+            if (name == "Move" && !UsingGamepad)
+            {
+                string directions = "";
+                for (int i=0;i<action.bindings.Count;i++)
+                    if (action.bindings[i].isPartOfComposite && action.bindings[i].effectivePath != null &&
+                        action.bindings[i].effectivePath.StartsWith(prefix,System.StringComparison.OrdinalIgnoreCase))
+                        directions += (directions.Length==0 ? "" : "/")+action.GetBindingDisplayString(i);
+                if (directions.Length!=0) return directions;
+            }
+            for (int i=0;i<action.bindings.Count;i++)
+            {
+                var path=action.bindings[i].effectivePath;
+                if (string.IsNullOrEmpty(path)) continue;
+                if (path.StartsWith(prefix,System.StringComparison.OrdinalIgnoreCase) ||
+                    (!UsingGamepad && path.StartsWith("<Mouse>",System.StringComparison.OrdinalIgnoreCase)))
+                {
+                    var label = action.GetBindingDisplayString(i, InputBinding.DisplayStringOptions.DontIncludeInteractions);
+                    if (path.StartsWith("<Keyboard>/", System.StringComparison.OrdinalIgnoreCase) && path.Length == 12)
+                    {
+                        var physical = path.Substring(11).ToUpperInvariant();
+                        if (!string.Equals(physical,label,System.StringComparison.OrdinalIgnoreCase))
+                            label = physical + " / " + label;
+                    }
+                    return label;
+                }
+            }
+            return action.GetBindingDisplayString(InputBinding.DisplayStringOptions.DontIncludeInteractions);
+        }
+
+        internal string TemporalLabel(TemporalMode mode)
+        {
+            var binding = mode switch
+            {
+                TemporalMode.Reset => _rewind,
+                TemporalMode.Override => _override,
+                TemporalMode.Recall => _recall,
+                TemporalMode.BulletTime => _bulletTime,
+                _ => null
+            };
+            if (binding == null || binding.bindings.Count == 0) return "-";
+            var index = 0;
+            for (var i = 0; i < binding.bindings.Count; ++i)
+            {
+                var path = binding.bindings[i].effectivePath;
+                var layout = UsingGamepad ? "<Gamepad>" : "<Keyboard>";
+                if (string.IsNullOrEmpty(path) || !path.StartsWith(layout,System.StringComparison.OrdinalIgnoreCase)) continue;
+                index = i;
+                if (path.EndsWith("Shift",System.StringComparison.OrdinalIgnoreCase)) return "SHIFT";
+                break;
+            }
+            return binding.GetBindingDisplayString(index).ToUpperInvariant();
+        }
 
         private void Awake()
         {
@@ -72,8 +144,6 @@ namespace Overtime
             _interact = map.FindAction("Interact", true);
             _melee = map.FindAction("Melee", true);
             _aim = map.FindAction("Aim", true);
-            _primaryWeapon = map.FindAction("PrimaryWeapon", true);
-            _secondaryWeapon = map.FindAction("SecondaryWeapon", true);
             _swapWeapon = map.FindAction("SwapWeapon", true);
             _combatRestart = map.FindAction("CombatRestart", true);
             _rechargeChrono = map.FindAction("RechargeChrono", true);
@@ -82,6 +152,41 @@ namespace Overtime
             _override = map.FindAction("OverrideTime", true);
             _recall = map.FindAction("RecallTime", true);
             _bulletTime = map.FindAction("BulletTime", true);
+            // Replace only the authored Xbox-X attack slot, preserving explicit binding overrides.
+            var authoredPadAttack = false;
+            for (var i = 0; i < _attack.bindings.Count; i++)
+            {
+                var binding = _attack.bindings[i];
+                if (binding.path == "<Gamepad>/buttonWest")
+                {
+                    authoredPadAttack = true;
+                    if (binding.overridePath == null) _attack.ChangeBinding(i).WithPath("<Gamepad>/rightTrigger");
+                    break;
+                }
+            }
+            if (!authoredPadAttack) AddPad(_attack, "rightTrigger");
+            if (!HasPath(_attack, "<Gamepad>/buttonWest")) AddPad(_reload, "buttonWest");
+            AddPad(_aim, "leftTrigger");
+            AddPad(_melee, "buttonEast");
+            AddPad(_swapWeapon, "dpad/left");
+            AddPad(_rechargeChrono, "dpad/down");
+            AddPad(_rewind, "leftShoulder");
+            AddPad(_bulletTime, "rightShoulder");
+            AddPad(_recall, "dpad/up");
+            AddPad(_override, "dpad/right");
+        }
+
+        private static bool HasPath(InputAction action, string path)
+        {
+            foreach (var binding in action.bindings)
+                if (binding.effectivePath == path) return true;
+            return false;
+        }
+
+        private static void AddPad(InputAction action, string control)
+        {
+            var path = "<Gamepad>/" + control;
+            if (!HasPath(action, path)) action.AddBinding(path);
         }
 
         private void OnEnable()
@@ -115,7 +220,9 @@ namespace Overtime
             if (!focused)
             {
                 _focusBlockedButtons |= _temporalSelection.Held;
+                BlockHeldActions();
                 _temporalSelection = default;
+                FirePressed = false;
                 ClearCombatCommands();
                 SetCapture(false);
             }
@@ -144,12 +251,13 @@ namespace Overtime
             ClearCombatCommands();
             _blockFireHold = true;
             _blockJumpHold = true;
-            SetCapture(!active && _focused && !_gameOver);
+            BlockHeldActions();
+            SetCapture(!active && _focused && !_gameOver, UsingGamepad);
         }
 
         internal void ClearCombatCommands()
         {
-            _captureRequested = false;
+            _captureRequested = _padCaptureRequested = _interactRequested = _meleeRequested = false;
             _fireRequested = false;
             _reloadRequested = false;
             _weaponSelection = WeaponSlotInput.None;
@@ -172,6 +280,22 @@ namespace Overtime
             }
 
             var action = context.action;
+            if (context.performed && !_rewardSelection && !_gameOver)
+            {
+                if (context.control.device is Gamepad gamepad)
+                {
+                    _activePad = gamepad;
+                    _preferPad = true;
+                    _padCaptureRequested = true;
+                }
+                else if (context.control.device is Keyboard or Mouse)
+                {
+                    _preferPad = false;
+                }
+            }
+            // Interact keeps its historical immediate edge despite the action's Hold interaction.
+            _interactRequested |= context.started && action == _interact && !_rewardSelection && !_gameOver;
+
             if (_combatBindings && context.performed && action == _combatRestart)
             {
                 _restartRequested = true;
@@ -182,13 +306,11 @@ namespace Overtime
                 var attack = action == _attack;
                 _captureRequested |= attack && context.control.device is Mouse;
                 _fireRequested |= attack;
+
+                _meleeRequested |= action == _melee;
                 _reloadRequested |= action == _reload;
                 _rechargeRequested |= action == _rechargeChrono;
-                if (action == _primaryWeapon || action == _secondaryWeapon)
-                {
-                    _weaponSelection = action == _primaryWeapon ? WeaponSlotInput.Primary : WeaponSlotInput.Secondary;
-                }
-                else if (action == _swapWeapon && Mathf.Abs(context.ReadValue<float>()) > 0.01f)
+                if (action == _swapWeapon && Mathf.Abs(context.ReadValue<float>()) > 0.01f)
                 {
                     _weaponSelection = WeaponSlotInput.Toggle;
                 }
@@ -224,22 +346,43 @@ namespace Overtime
                 return;
             }
 
-            if (Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            // The shift menu runs before the player. Don't unlock again on the same Esc that resumed play.
+            if (!PauseManaged && Keyboard.current?.escapeKey.wasPressedThisFrame == true)
             {
                 SetCapture(false);
+                ClearCombatCommands();
+                return;
             }
+
+            ReleaseNeutralPowers();
 
             if (Cursor.lockState != CursorLockMode.Locked)
             {
-                _captured = false;
+                _captured = _padCaptured && _activePad != null && _activePad.added;
             }
 
-            if (!_captured && (_captureRequested || Mouse.current?.leftButton.wasPressedThisFrame == true))
+            if ((!_captured || _padCaptured) && (_captureRequested || Mouse.current?.leftButton.wasPressedThisFrame == true))
             {
                 SetCapture(true);
+                BlockHeldActions();
                 _blockFireHold = true;
+                ClearCombatCommands();
+                _temporalSelection = default;
                 return;
             }
+
+            if (!_captured && _padCaptureRequested && UsingGamepad)
+            {
+                SetCapture(true, gamepad: true);
+                BlockHeldActions();
+                _temporalSelection = default;
+                ClearCombatCommands();
+                return;
+            }
+
+            if (!_aim.IsPressed()) _aimBlocked = false;
+            if (!_interact.IsPressed() && !_interactRequested) _interactBlocked = false;
+            if (!_melee.IsPressed() && !_meleeRequested) _meleeBlocked = false;
 
             if (!_jump.IsPressed())
             {
@@ -259,6 +402,8 @@ namespace Overtime
             FirePressed = false;
         }
 
+        internal float LookMultiplier { get; set; } = 1f;
+
         internal Vector2 ReadLook(float deltaTime)
         {
             if (!_captured || _discardLook)
@@ -267,15 +412,40 @@ namespace Overtime
                 return Vector2.zero;
             }
 
-            var look = _look.ReadValue<Vector2>();
-            return _look.activeControl?.device is Gamepad ? look * (900f * deltaTime) : look;
+            var look = _look.ReadValue<Vector2>() * LookMultiplier;
+            if (_look.activeControl?.device is not Gamepad) return look;
+            // Input System supplies a radially dead-zoned stick. Keep full tilt speed, soften fine corrections.
+            var radius = Mathf.Clamp01(look.magnitude / Mathf.Max(0.001f, LookMultiplier));
+            return look * (Mathf.Lerp(0.48f, 1f, radius) * 900f * deltaTime);
         }
 
-        private void SetCapture(bool active)
+        private void BlockHeldActions()
+        {
+            _blockFireHold |= _attack.IsPressed();
+            _blockJumpHold |= _jump.IsPressed();
+            _aimBlocked |= _aim.IsPressed();
+            _interactBlocked |= _interact.IsPressed();
+            _meleeBlocked |= _melee.IsPressed();
+            if (_rewind.IsPressed()) _focusBlockedButtons |= 1 << (int)TemporalMode.Reset;
+            if (_override.IsPressed()) _focusBlockedButtons |= 1 << (int)TemporalMode.Override;
+            if (_recall.IsPressed()) _focusBlockedButtons |= 1 << (int)TemporalMode.Recall;
+            if (_bulletTime.IsPressed()) _focusBlockedButtons |= 1 << (int)TemporalMode.BulletTime;
+        }
+
+        private void ReleaseNeutralPowers()
+        {
+            if (!_rewind.IsPressed()) _focusBlockedButtons &= ~(1 << (int)TemporalMode.Reset);
+            if (!_override.IsPressed()) _focusBlockedButtons &= ~(1 << (int)TemporalMode.Override);
+            if (!_recall.IsPressed()) _focusBlockedButtons &= ~(1 << (int)TemporalMode.Recall);
+            if (!_bulletTime.IsPressed()) _focusBlockedButtons &= ~(1 << (int)TemporalMode.BulletTime);
+        }
+
+        private void SetCapture(bool active, bool gamepad = false)
         {
             _captured = active;
+            _padCaptured = active && gamepad;
             _discardLook = true;
-            Cursor.lockState = active ? CursorLockMode.Locked : CursorLockMode.None;
+            Cursor.lockState = active && !gamepad ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !active;
         }
     }

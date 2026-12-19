@@ -33,7 +33,7 @@ namespace Overtime.Tests
             var priorRun = _progression.Build;
             using (var keyboard = new SyntheticKeyboard())
             {
-                InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.Digit2, Key.C));
+                InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.Digit2, Key.Digit3));
                 yield return null;
                 yield return null;
                 Assert.That(_route.SelectingSecondary, Is.False);
@@ -63,6 +63,7 @@ namespace Overtime.Tests
             Assert.That(_progression.Build, Is.Not.SameAs(priorRun));
             Assert.That(_progression.Build.Revision, Is.Zero);
             Assert.That(_progression.PlayerEffects.State.Kinetic, Is.Zero);
+            Assert.That(_progression.Build.BonusPerks, Is.Empty);
             Assert.That(_director.Energy.Current, Is.EqualTo(100f));
             Assert.That(_director.RewardSelection, Is.True);
             Assert.That(_route.SelectingSecondary, Is.True);
@@ -72,31 +73,30 @@ namespace Overtime.Tests
             _director.Energy.Spend(60d);
             var before = _director.Energy.Current;
             _director.Energy.Reward(rewardId);
-            Assert.That(_director.Energy.Current, Is.EqualTo(before + 20f + _progression.Build.Bonus(UpgradeId.PerformanceBonus)));
+            Assert.That(_director.Energy.Current, Is.EqualTo(before + 20f));
         }
 
         [Test]
-        public void BatteryCreditsOnceAndPerformanceBonusSharesTheKillLedger()
+        public void CapacityRankCreditsOnceAndKillsStillShareTheNonRewoundLedger()
         {
             ConfirmStart();
             var energy = _director.Energy;
             energy.Spend(55d);
             var before = energy.Current;
             var maximum = energy.Maximum;
-            Assert.That(_progression.DebugGrant(Definition(UpgradeId.ExtendedBattery)), Is.True);
+            Assert.That(_progression.DebugGrant(Definition(UpgradeId.EnergyCapacity)), Is.True);
             Assert.That(energy.Maximum, Is.EqualTo(maximum + 25f));
             Assert.That(energy.Current, Is.EqualTo(before + 25f));
 
             _director.SealHistory();
             Assert.That(energy.Current, Is.EqualTo(before + 25f));
-            Grant(UpgradeId.PerformanceBonus);
             Tick(30);
             MoveTo(new Vector3(0f, 0.89f, 4f));
             Tick(21);
             var enemy = _route.Current.Enemies[0];
             before = energy.Current;
             Assert.That(_director.DamageTarget(enemy, enemy.Body, 500, out _).Killed, Is.True);
-            Assert.That(energy.Current, Is.EqualTo(before + 25f));
+            Assert.That(energy.Current, Is.EqualTo(before + (_route.Generated ? _route.KillEnergy(enemy.Kind) : 20f)));
             Tick(2);
             Tick(3, TemporalMode.Override);
             CompleteAbility();
@@ -107,148 +107,135 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void TemporalAssassinUsesRecallCostAndLeavesOneRewindableBlast()
+        public void RecallEfficiencyAndTheEndpointBlastStillRespectSolidCover()
         {
             ConfirmStart();
-            Grant(UpgradeId.BadTake, UpgradeId.EfficientRecall, UpgradeId.SafeReturn);
-            var echoOrigin = new Vector3(0f, 0.89f, 4f);
-            MoveTo(echoOrigin);
-            var exposed = _route.Current.Enemies[0];
+            Grant(UpgradeId.RewindBlast, UpgradeId.EnergyEfficiency);
+            var origin = new Vector3(0f, .89f, 4f);
+            MoveTo(origin);
+            var enemy = _route.Current.Enemies[0];
             var covered = _route.Current.Enemies[1];
-            exposed.transform.position = new Vector3(2f, 0.92f, 4f);
-            covered.transform.position = new Vector3(-2f, 0.92f, 4f);
+            enemy.transform.position = origin + Vector3.right * 1.70f;
+            covered.transform.position = origin - Vector3.right * 1.70f;
             var blocker = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            blocker.transform.position = new Vector3(-1.1f, 0.9f, 4f);
-            blocker.transform.localScale = new Vector3(0.2f, 1.8f, 2f);
+            blocker.transform.position = origin - Vector3.right * .85f;
+            blocker.transform.localScale = new Vector3(.20f, 2.1f, 2f);
             Physics.SyncTransforms();
-            _director.SealHistory();
-            Tick(65);
-
-            var enemyHealth = exposed.Health.Current;
-            var coveredHealth = covered.Health.Current;
-            Tick(1, TemporalMode.Recall);
-            CompleteAbility();
-            Assert.That(exposed.Health.Current, Is.EqualTo(enemyHealth));
-            Assert.That(_progression.Echo.Remaining, Is.Zero);
-            Assert.That(_progression.PlayerEffects.State.SafeReturn, Is.Zero);
-
-            var energy = _director.Energy.Current;
-            Assert.That(_director.Energy.Cost(TemporalMode.Recall), Is.EqualTo(19.5f));
-            Tick(18, TemporalMode.Recall);
-            var restoredHealth = _player.Combat.Health.Current;
-            CompleteAbility();
-            Assert.That(_director.Energy.Current, Is.EqualTo(energy - 19.5f * 0.3f).Within(0.001f));
-            Assert.That(_progression.Echo.Position, Is.EqualTo(echoOrigin).Using(Vector3Comparer(0.08f)));
-            Assert.That(exposed.Health.Current, Is.EqualTo(enemyHealth - 35));
-            Assert.That(covered.Health.Current, Is.EqualTo(coveredHealth));
-            Assert.That(_player.Combat.Health.Current, Is.EqualTo(restoredHealth));
-            Assert.That(_progression.PlayerEffects.State.SafeReturn, Is.EqualTo(1.5f));
-            Assert.That(_director.DamagePlayer(20), Is.True);
-            Assert.That(_player.Combat.Health.Current, Is.EqualTo(restoredHealth - 12));
-
-            Tick(12);
-            var earlierProtection = _progression.PlayerEffects.State.SafeReturn;
-            Tick(12);
-            var laterProtection = _progression.PlayerEffects.State.SafeReturn;
-            Tick(3, TemporalMode.Recall);
-            CompleteAbility();
-            Assert.That(_progression.PlayerEffects.State.SafeReturn, Is.InRange(laterProtection + 0.03f, earlierProtection));
-            Assert.That(exposed.Health.Current, Is.EqualTo(enemyHealth - 35));
-            Assert.That(_progression.Build.Level(UpgradeId.BadTake), Is.EqualTo(1));
-
-            Tick(25, TemporalMode.Override);
-            CompleteAbility();
-            Assert.That(exposed.Health.Current, Is.EqualTo(enemyHealth));
-            Assert.That(_progression.Echo.Remaining, Is.Zero);
+            try
+            {
+                if (enemy.EscalationShield > 0) _director.DamageTarget(enemy, enemy.Body, enemy.EscalationShield, out _);
+                _director.SealHistory();
+                Tick(65);
+                var exposedHp = enemy.Health.PreciseCurrent;
+                var coveredHp = covered.Health.PreciseCurrent;
+                var shield = covered.EscalationShield;
+                var cost = _director.Energy.Cost(TemporalMode.Recall);
+                Assert.That(cost, Is.EqualTo(20.8f).Within(.001f));
+                var energy = _director.Energy.Current;
+                Tick(18, TemporalMode.Recall);
+                Assert.That(_progression.Echo.Remaining, Is.Zero, "A travelling Recall must not explode.");
+                CompleteAbility();
+                Assert.That(_director.Energy.Current, Is.EqualTo(energy - cost * .3f).Within(.002f));
+                Assert.That(_progression.Echo.Position, Is.EqualTo(origin).Using(Vector3Comparer(.12f)));
+                Assert.That(enemy.Health.PreciseCurrent, Is.LessThan(exposedHp), "An exposed living target was in blast reach.");
+                Assert.That(covered.Health.PreciseCurrent, Is.EqualTo(coveredHp), "The nearer test wall blocks the other target.");
+                Assert.That(covered.EscalationShield, Is.EqualTo(shield));
+                var after = enemy.Health.PreciseCurrent;
+                CompleteAbility();
+                Assert.That(enemy.Health.PreciseCurrent, Is.EqualTo(after), "A rewind finish is a single event.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(blocker);
+            }
         }
 
         [Test]
-        public void ParadoxEngineerRestoresDebuffDurationAndCombinesDamageBonuses()
+        public void ResetAndOverridePreserveNewPerkRanksWithoutRetiredTimedDebuffs()
         {
             ConfirmStart();
-            Grant(UpgradeId.ResidualMemory, UpgradeId.ExploitWindow, UpgradeId.OverclockedReceiver);
-            MoveTo(new Vector3(0f, 0.89f, 4f));
+            Grant(UpgradeId.GeneralDamage);
+            MoveTo(new Vector3(0f, .89f, 4f));
             var enemy = _route.Current.Enemies[0];
             Tick(75);
             Tick(18, TemporalMode.Override);
             CompleteAbility();
-            Assert.That(enemy.InstabilityRemaining, Is.EqualTo(3f));
-            Assert.That(_progression.PlayerEffects.State.ExploitWindow, Is.EqualTo(1.5f));
-            Assert.That(_progression.PlayerEffects.ModifyShotDamage(12f * 1.2f), Is.EqualTo(18.72f).Within(0.001f));
-            Assert.That(_director.DamageTarget(enemy, enemy.Body, 20, out _).Amount, Is.EqualTo(27));
-
+            Assert.That(enemy.InstabilityRemaining, Is.Zero);
+            Assert.That(_progression.PlayerEffects.State.ExploitWindow, Is.Zero);
+            Assert.That(_progression.Echo.Remaining, Is.Zero);
             Tick(18);
-            var remaining = enemy.InstabilityRemaining;
             Tick(4, TemporalMode.Override);
             CompleteAbility();
-            Assert.That(enemy.InstabilityRemaining, Is.EqualTo(remaining + Step * 8).Within(0.001f));
-            Assert.That(_progression.PlayerEffects.State.ExploitWindow, Is.LessThan(1.5f));
-
+            Assert.That(enemy.InstabilityRemaining, Is.Zero);
+            Assert.That(_progression.PlayerEffects.State.ExploitWindow, Is.Zero);
             Tick(40, TemporalMode.Reset);
             CompleteAbility();
+            Assert.That(_progression.Build.Level(UpgradeId.GeneralDamage), Is.EqualTo(1));
+            Assert.That(_progression.Build.Level(UpgradeId.ResidualMemory), Is.Zero);
             Assert.That(enemy.InstabilityRemaining, Is.Zero);
-            Assert.That(_progression.Build.Level(UpgradeId.OverclockedReceiver), Is.EqualTo(1));
-            Assert.That(_progression.Build.Level(UpgradeId.ResidualMemory), Is.EqualTo(1));
         }
 
         [Test]
-        public void BulletStormKeepsTheBoltVelocityAndTheExistingCooldown()
+        public void SlowBallisticsKeepsBoltLaunchVelocityWithoutChangingTheFireCooldown()
         {
             ConfirmStart();
-            Grant(UpgradeId.AcceleratedProcessing, UpgradeId.Hypervelocity, UpgradeId.ExtendedMagazine);
+            Grant(UpgradeId.SlowBallistics, UpgradeId.MagazineSize);
             var gun = _player.Combat.Weapon;
-            Assert.That(gun.MagazineCapacity, Is.EqualTo(40));
-            Assert.That(gun.Magazine, Is.EqualTo(30));
-            Assert.That(gun.RoundsPerMinute(TemporalMode.Normal), Is.EqualTo(600f));
-            Assert.That(gun.RoundsPerMinute(TemporalMode.BulletTime), Is.EqualTo(810f));
+            var tuning = gun.Tuning(gun.ActiveSlot);
+            Assert.That(gun.MagazineCapacity, Is.EqualTo(tuning.Magazine + tuning.MagazinePerLevel));
+            Assert.That(gun.Magazine, Is.EqualTo(tuning.Magazine));
+            var roundsPerMinute = gun.RoundsPerMinute(TemporalMode.Normal);
+            Assert.That(gun.RoundsPerMinute(TemporalMode.BulletTime), Is.EqualTo(roundsPerMinute));
 
             Tick(1, TemporalMode.BulletTime, true);
-            Assert.That(gun.Magazine, Is.EqualTo(29));
+            Assert.That(gun.Magazine, Is.EqualTo(tuning.Magazine - 1));
             var cooldown = gun.Capture().Cooldown;
-            Assert.That(cooldown, Is.EqualTo(60d / 810d).Within(0.00001d));
-            var projectile = _director.PlayerProjectiles.transform.GetChild(0);
-            var start = projectile.position;
+            Assert.That(cooldown, Is.EqualTo(60d / roundsPerMinute).Within(.00001d));
+            var pool = _director.PlayerProjectiles;
+            Assert.That(pool.TryReadFlight(0, out var start, out var launchSpeed, out _), Is.True);
+            Assert.That(launchSpeed, Is.EqualTo(tuning.Speed * 1.30f).Within(.0001f));
             CompleteAbility();
             Assert.That(gun.Capture().Cooldown, Is.EqualTo(cooldown));
             Tick(1, fire: true);
-            Assert.That(gun.Magazine, Is.EqualTo(29));
-            Assert.That(Vector3.Distance(start, projectile.position), Is.EqualTo(67.5d * Step).Within(0.001d));
-            Assert.That(gun.ProjectileSpeed(TemporalMode.Normal), Is.EqualTo(45f));
+            Assert.That(gun.Magazine, Is.EqualTo(tuning.Magazine - 1));
+            Assert.That(pool.TryReadFlight(0, out var end, out var retainedSpeed, out _), Is.True);
+            Assert.That(retainedSpeed, Is.EqualTo(launchSpeed));
+            Assert.That(Vector3.Distance(start.origin, end.origin), Is.EqualTo(launchSpeed * Step).Within(.001d));
+            Assert.That(gun.ProjectileSpeed(TemporalMode.Normal), Is.EqualTo(tuning.Speed));
         }
 
         [TestCase(30)]
         [TestCase(60)]
         [TestCase(120)]
         [TestCase(144)]
-        public void ResetQualificationUsesRestoredHistoryAcrossRenderRates(int fps)
+        public void ResetQualificationTracksRealHistoryAcrossRefreshRatesWithoutOldShieldOrShotBuff(int fps)
         {
             ConfirmStart();
-            Grant(UpgradeId.SecondDraft, UpgradeId.QualityAssurance);
+            var reported = 0;
+            _director.AbilityCompleted += (mode, _) => { if (mode == TemporalMode.Reset) reported++; };
             FrameAdvance(fps, fps, TemporalMode.Normal);
-            FrameAdvance(fps, Mathf.RoundToInt(0.04f * fps), TemporalMode.Reset);
+            FrameAdvance(fps, Mathf.RoundToInt(.04f * fps), TemporalMode.Reset);
             CompleteAbility();
+            Assert.That(reported, Is.Zero, "A tap does not meet the deliberate ability qualification.");
             Assert.That(_progression.PlayerEffects.State.SecondDraft, Is.Zero);
 
-            FrameAdvance(fps, Mathf.RoundToInt(0.17f * fps), TemporalMode.Reset);
+            FrameAdvance(fps, Mathf.CeilToInt(.30f * fps), TemporalMode.Reset);
             CompleteAbility();
-            Assert.That(_progression.PlayerEffects.State.SecondDraft, Is.EqualTo(2f));
-            Assert.That(_progression.PlayerEffects.State.QualityAssurance, Is.EqualTo(1.5f));
-            Assert.That(_director.DamagePlayer(20), Is.True);
-            Assert.That(_player.Combat.Health.Current, Is.EqualTo(87));
-            var gun = _player.Combat.Weapon;
-            gun.Simulate(Step, true, false, false, _player.AimRay, _player.AimUp, _director.PlayerProjectiles);
-            Assert.That(_progression.PlayerEffects.State.SecondDraft, Is.EqualTo(2f));
-            Tick(1, fire: true);
+            Assert.That(reported, Is.EqualTo(1));
             Assert.That(_progression.PlayerEffects.State.SecondDraft, Is.Zero);
-            Assert.That(_progression.Build.Level(UpgradeId.QualityAssurance), Is.EqualTo(1));
+            Assert.That(_progression.PlayerEffects.State.QualityAssurance, Is.Zero);
+            var hp = _player.Combat.Health.Current;
+            Assert.That(_director.DamagePlayer(20), Is.True);
+            Assert.That(_player.Combat.Health.Current, Is.EqualTo(hp - 20));
         }
 
         [TestCase(false)]
         [TestCase(true)]
-        public void QualifiedOverrideCompletesAtAutomaticBoundaries(bool emptyEnergy)
+        public void OverrideStillQualifiesAtAutomaticBoundariesWithoutRetiredExploitBuff(bool emptyEnergy)
         {
             ConfirmStart();
-            Grant(UpgradeId.ExploitWindow);
+            var completed = 0;
+            _director.AbilityCompleted += (mode, _) => { if (mode == TemporalMode.Override) completed++; };
             Tick(38);
             if (emptyEnergy)
             {
@@ -258,34 +245,38 @@ namespace Overtime.Tests
 
             Tick(20, TemporalMode.Override);
             Assert.That(_director.Mode, Is.EqualTo(TemporalMode.Normal));
-            Assert.That(_director.Energy.Empty, Is.EqualTo(emptyEnergy));
-            Assert.That(_progression.PlayerEffects.State.ExploitWindow, Is.InRange(1.45f, 1.5f));
+            if (emptyEnergy) Assert.That(_director.Energy.Current, Is.Zero);
+            else Assert.That(_director.Energy.Empty, Is.False);
+            Assert.That(completed, Is.EqualTo(1));
+            Assert.That(_progression.PlayerEffects.State.ExploitWindow, Is.Zero);
         }
 
         [Test]
-        public void SwitchingRewindsAndSealingHistoryDoesNotDetonateRecall()
+        public void SwitchingRewindsAndSealingHistoryDoNotProduceARewindBlast()
         {
             ConfirmStart();
-            Grant(UpgradeId.BadTake, UpgradeId.SafeReturn);
+            Grant(UpgradeId.RewindBlast);
+            var count = 0;
+            _director.RewindEnded += (mode, _) => { if (mode == TemporalMode.Recall) count++; };
             Tick(70);
             Tick(19, TemporalMode.Recall);
             Tick(1, TemporalMode.Override);
+            Assert.That(count, Is.Zero, "Chaining into another rewind is not a settled endpoint.");
             Assert.That(_progression.Echo.Remaining, Is.Zero);
-            Assert.That(_progression.PlayerEffects.State.SafeReturn, Is.Zero);
             CompleteAbility();
 
             Tick(60);
             Tick(18, TemporalMode.Recall);
             _director.SealHistory();
+            Assert.That(count, Is.Zero, "Service sealing is not a player rewind finish.");
             Assert.That(_progression.Echo.Remaining, Is.Zero);
-            Assert.That(_progression.PlayerEffects.State.SafeReturn, Is.Zero);
         }
 
         [Test]
         public void WarmSchedulerAndEffectiveStatsStayAllocationFree()
         {
             ConfirmStart();
-            Grant(UpgradeId.OverclockedReceiver, UpgradeId.AcceleratedProcessing, UpgradeId.Hypervelocity);
+            Grant(UpgradeId.GeneralDamage, UpgradeId.EnergyEfficiency, UpgradeId.SlowBallistics);
             Tick(140);
             var gun = _player.Combat.Weapon;
             var energy = _director.Energy;
@@ -321,7 +312,7 @@ namespace Overtime.Tests
 
         private RunUpgradeDefinition Definition(UpgradeId id)
         {
-            return _progression.DebugDefinitions[(int)id];
+            return System.Array.Find(_progression.DebugDefinitions, definition => definition.Id == id);
         }
 
         private void Grant(params UpgradeId[] ids)

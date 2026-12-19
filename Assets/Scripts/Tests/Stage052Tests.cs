@@ -56,31 +56,97 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void SavedCatalogPreservesIdsAndIncludesEveryStage052Protocol()
+        public void SavedCatalogTombstonesOldIdsAndImportsAllNewRankedPerks()
         {
             var catalog = AssetDatabase.LoadAssetAtPath<RunUpgradeCatalog>("Assets/Settings/Run Upgrades.asset");
-            Assert.That(catalog.Definitions, Has.Length.EqualTo(38));
-            Assert.That((int)UpgradeId.LastWord, Is.EqualTo(25));
-            var build = new RunUpgradeState();
-            foreach (var definition in catalog.Definitions)
+            Assert.That(catalog.Definitions, Has.Length.EqualTo(26));
+            Assert.That((int)UpgradeId.LastWord, Is.EqualTo(25), "Do not reinterpret an old serialized ID.");
+            Assert.That((int)UpgradeId.Ricochet, Is.EqualTo(40));
+            Assert.That((int)UpgradeId.SwapShot, Is.EqualTo(65));
+            var build = new RunUpgradeState(catalog);
+            var expected = new (UpgradeId Id, UpgradeRarity Rarity, float[] Ranks)[]
             {
-                Assert.That(catalog.Definitions[(int)definition.Id], Is.SameAs(definition));
-                Assert.That(definition.Icon, Is.Not.Null, definition.Title);
-                Assert.That(build.Acquire(definition), Is.True);
+                (UpgradeId.Ricochet, UpgradeRarity.Common, new[] {1f, 2f, 3f}),
+                (UpgradeId.AdsPierce, UpgradeRarity.Common, new[] {1f, 2f, 3f}),
+                (UpgradeId.EnergyCapacity, UpgradeRarity.Common, new[] {25f, 50f, 75f}),
+                (UpgradeId.HealthCapacity, UpgradeRarity.Common, new[] {25f, 50f, 75f}),
+                (UpgradeId.MedkitChance, UpgradeRarity.Rare, new[] {.25f, .50f, .75f}),
+                (UpgradeId.EnergyOrbChance, UpgradeRarity.Rare, new[] {.25f, .50f, .75f}),
+                (UpgradeId.PickupMagnet, UpgradeRarity.Common, new[] {.25f, .50f, .75f}),
+                (UpgradeId.KnifePrimer, UpgradeRarity.Common, new[] {.10f, .20f, .30f}),
+                (UpgradeId.KnifeWave, UpgradeRarity.Rare, new[] {.35f, .50f, .75f}),
+                (UpgradeId.KnifeSiphon, UpgradeRarity.Common, new[] {8f, 16f, 24f}),
+                (UpgradeId.EnergyEfficiency, UpgradeRarity.Common, new[] {.20f, .30f, .50f}),
+                (UpgradeId.SlowBallistics, UpgradeRarity.Common, new[] {.30f, .50f, .65f}),
+                (UpgradeId.ShieldBreaker, UpgradeRarity.Common, new[] {.20f, .30f, .50f}),
+                (UpgradeId.LastRound, UpgradeRarity.Common, new[] {.30f, .40f, .50f}),
+                (UpgradeId.MagazineSize, UpgradeRarity.Common, new[] {1f, 2f}),
+                (UpgradeId.GeneralDamage, UpgradeRarity.Rare, new[] {.10f, .20f, .40f}),
+                (UpgradeId.CoinChance, UpgradeRarity.Common, new[] {.30f, .40f, .60f}),
+                (UpgradeId.RechargeShield, UpgradeRarity.Legendary, new[] {20f, 40f, 60f}),
+                (UpgradeId.FastReload, UpgradeRarity.Rare, new[] {.20f, .30f, .50f}),
+                (UpgradeId.GravityDamage, UpgradeRarity.Common, new[] {.10f, .15f, .20f}),
+                (UpgradeId.OrbMagazine, UpgradeRarity.Common, new[] {1f/3f, .5f, 1f}),
+                (UpgradeId.RewindBlast, UpgradeRarity.Common, new[] {1f, 2f, 3f}),
+                (UpgradeId.LandingBlast, UpgradeRarity.Common, new[] {1f, 2f, 3f}),
+                (UpgradeId.CoinValue, UpgradeRarity.Rare, new[] {.30f, .50f, .70f}),
+                (UpgradeId.LastResort, UpgradeRarity.Legendary, new[] {1f}),
+                (UpgradeId.SwapShot, UpgradeRarity.Rare, new[] {.20f, .30f, .40f})
+            };
+            for (var i = 0; i < (int)UpgradeId.Ricochet; i++)
+            {
+                var old = (UpgradeId)i;
+                Assert.That(catalog.Lookup(old), Is.Null, old.ToString());
+                Assert.That(build.Level(old), Is.Zero, old.ToString());
+                Assert.That(build.Bonus(old), Is.Zero, old.ToString());
             }
 
-            Assert.That(build.Bonus(UpgradeId.SurgicalStrike), Is.EqualTo(8));
-            Assert.That(build.Bonus(UpgradeId.BloodBattery), Is.EqualTo(10));
-            Assert.That(build.Definition(UpgradeId.ExtendedEdge).Radius, Is.EqualTo(5));
-            Assert.That(build.Definition(UpgradeId.TimeSever).Seconds, Is.EqualTo(3));
-            Assert.That(build.Bonus(UpgradeId.FocusProtocol), Is.EqualTo(0.30f));
-            Assert.That(build.Definition(UpgradeId.PrecisionLock).Seconds, Is.EqualTo(1));
-            Assert.That(build.Bonus(UpgradeId.SteadyProcessing), Is.EqualTo(0.25f));
-            Assert.That(build.Bonus(UpgradeId.Scavenger), Is.EqualTo(0.20f));
-            Assert.That(build.Bonus(UpgradeId.EmergencySupply), Is.EqualTo(5));
-            Assert.That(build.Bonus(UpgradeId.QuickChamber), Is.EqualTo(3));
-            Assert.That(build.Bonus(UpgradeId.BladeAndBullet), Is.EqualTo(0.50f));
-            Assert.That(build.Bonus(UpgradeId.MagneticExecution), Is.EqualTo(0.60f));
+            var unique = new System.Collections.Generic.HashSet<UpgradeId>();
+            foreach (var rankSpec in expected)
+            {
+                var def = catalog.Lookup(rankSpec.Id);
+                Assert.That(def, Is.Not.Null, rankSpec.Id.ToString());
+                Assert.That(unique.Add(def.Id), Is.True, rankSpec.Id.ToString());
+                Assert.That(def.Rarity, Is.EqualTo(rankSpec.Rarity), def.Title);
+                Assert.That(def.Icon, Is.Not.Null, def.Title);
+                Assert.That(def.Icon.name, Is.EqualTo(rankSpec.Id.ToString()));
+                Assert.That(def.MaxLevel, Is.EqualTo(rankSpec.Ranks.Length), def.Title);
+                Assert.That(build.Level(def.Id), Is.Zero);
+                foreach (var value in rankSpec.Ranks)
+                {
+                    Assert.That(build.Acquire(def), Is.True, def.Title);
+                    Assert.That(build.Bonus(def.Id), Is.EqualTo(value).Within(.0001f), def.Title);
+                }
+                Assert.That(build.Acquire(def), Is.False, def.Title);
+            }
+        }
+
+        [Test]
+        public void IndependentRecoveryPerksScaleRelativeChanceWithoutConvertingTheOtherDrop()
+        {
+            const int samples = 24000;
+            var random = new System.Random(55013);
+            foreach (var heavy in new[] {false,true})
+            foreach (var pair in new (float Orb, float Kit)[] {(0f,0f),(.25f,0f),(0f,.50f),(.75f,.75f)})
+            {
+                var baseChance = heavy ? .30f : .17f;
+                var expectedKits = baseChance * .44f * (1f + pair.Kit);
+                var expectedOrbs = baseChance * .56f * (1f + pair.Orb);
+                var kits = 0;
+                var orbs = 0;
+                for (var i = 0; i < samples; i++)
+                {
+                    if (!EncounterLoot.ResolveSupply(heavy, random.NextDouble(), random.NextDouble(), pair.Orb, pair.Kit, out var chrono)) continue;
+                    if (chrono) orbs++;
+                    else kits++;
+                }
+                Assert.That((kits + orbs) / (float)samples, Is.EqualTo(expectedKits + expectedOrbs).Within(.012f));
+                Assert.That(kits / (float)samples, Is.EqualTo(expectedKits).Within(.01f));
+                Assert.That(orbs / (float)samples, Is.EqualTo(expectedOrbs).Within(.01f));
+            }
+
+            Assert.That(EncounterLoot.CoinDropChance(0f), Is.EqualTo(.25f).Within(.0001f));
+            Assert.That(EncounterLoot.CoinDropChance(.60f), Is.EqualTo(.40f).Within(.0001f));
         }
 
         [Test]

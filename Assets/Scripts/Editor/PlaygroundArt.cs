@@ -184,6 +184,13 @@ namespace Overtime.Editor
 
         internal GameObject BuildWeapon(int layer)
         {
+            const string path = "Assets/Prefabs/ARC-01 Viewmodel.prefab";
+            var authored = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (authored != null && authored.GetComponentInChildren<WeaponViewmodel>(true) != null)
+            {
+                return authored;
+            }
+
             var root = new GameObject("MERIDIAN | ARC-01");
             var movement = PlaygroundSceneBuilder.Child("Movement Pivot", root.transform);
             var sway = PlaygroundSceneBuilder.Child("Sway Pivot", movement);
@@ -219,7 +226,7 @@ namespace Overtime.Editor
                 child.gameObject.layer = layer;
             }
 
-            var prefab = PrefabUtility.SaveAsPrefabAsset(root, "Assets/Prefabs/ARC-01 Viewmodel.prefab");
+            var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
             Object.DestroyImmediate(root);
             return prefab;
         }

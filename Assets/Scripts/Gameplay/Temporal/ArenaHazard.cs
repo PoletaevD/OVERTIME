@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Overtime
 {
@@ -37,6 +39,10 @@ namespace Overtime
         private EncounterController _encounter;
         private bool _selected;
         private Snapshot _state;
+        private static readonly int s_dispatchInk = Shader.PropertyToID("_DispatchInk");
+        private Mesh _film;
+        private Renderer _signal;
+        private MaterialPropertyBlock _ink;
 
         internal ArenaHazardKind Kind => _kind;
         internal HazardPhase Phase => _state.Phase;
@@ -47,6 +53,156 @@ namespace Overtime
             _director = director;
             _encounter = encounter;
             _selected = selected;
+            PrepareSignal();
+        }
+
+        // Draw the same field on a wall or a ceiling. Local Y is the open side of
+        // a panel; a curtain spans local XY. No new colliders, clocks or lights.
+        private void PrepareSignal()
+        {
+            if (!_selected || _signal != null)
+            {
+                return;
+            }
+
+            var material = Resources.Load<Material>("MERIDIAN Dispatch");
+            if (material == null || !material.shader.isSupported)
+            {
+                return; // Keep the prefab presentation on unsupported hardware.
+            }
+
+            _ink = new MaterialPropertyBlock();
+            if (_beam != null)
+            {
+                _signal = _beam;
+                var socket = _active.GetComponentInChildren<MeshRenderer>(true);
+                if (socket != null)
+                {
+                    _ink.SetColor("_BaseColor", MeridianPalette.Amber);
+                    _ink.SetColor("_EmissionColor", (Color)MeridianPalette.Hot * 1.65f);
+                    socket.SetPropertyBlock(_ink);
+                    _ink.Clear();
+                }
+            }
+            else
+            {
+                _film = BuildField();
+                gameObject.AddComponent<MeshFilter>().sharedMesh = _film;
+                _signal = gameObject.AddComponent<MeshRenderer>();
+                _signal.shadowCastingMode = ShadowCastingMode.Off;
+                _signal.receiveShadows = false;
+                _signal.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+                _signal.lightProbeUsage = LightProbeUsage.Off;
+                _signal.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                foreach (var strip in GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    if (strip.transform.IsChildOf(_warning.transform) || strip.transform.IsChildOf(_active.transform))
+                    {
+                        strip.enabled = false;
+                    }
+                }
+            }
+
+            _signal.sharedMaterial = material;
+            _signal.enabled = false;
+        }
+
+        private Mesh BuildField()
+        {
+            // One batch per field. UV.z selects the face, so the two boundary
+            // stamps and the side view agree with the capsule's contact planes.
+            var vertices = new List<Vector3>(36);
+            var uv = new List<Vector3>(36);
+            var indices = new List<int>(54);
+
+            void Face(Vector3 center, Vector3 u, Vector3 v, float layer)
+            {
+                var i = vertices.Count;
+                vertices.Add(center - u - v);
+                vertices.Add(center - u + v);
+                vertices.Add(center + u + v);
+                vertices.Add(center + u - v);
+                uv.Add(new Vector3(0, 0, layer));
+                uv.Add(new Vector3(0, 1, layer));
+                uv.Add(new Vector3(1, 1, layer));
+                uv.Add(new Vector3(1, 0, layer));
+                indices.Add(i);
+                indices.Add(i + 1);
+                indices.Add(i + 2);
+                indices.Add(i);
+                indices.Add(i + 2);
+                indices.Add(i + 3);
+            }
+
+            var x = Vector3.right * _halfExtents.x;
+            var y = Vector3.up * _halfExtents.y;
+            var z = Vector3.forward * _halfExtents.z;
+            if (_kind == ArenaHazardKind.ElectricalPanel)
+            {
+                // Inverted cable trays and the Dynamo drum project up to 47 cm
+                // out of the architecture. Register the foil above those, but
+                // still inside the live field. Ground strips stay close to the deck.
+                var deck = Vector3.Dot(transform.up, Vector3.up) > .9f;
+                var surface = Vector3.up * Mathf.Min(deck ? .045f : .376f, _halfExtents.y);
+                var foot = Vector3.down * .135f;
+                for (var side = -1; side <= 1; side += 2)
+                {
+                    var rail = (surface + y) * .5f;
+                    var edge = (y - surface) * .5f;
+                    Face(rail + z * side, x, edge, 1);
+                    Face(rail + x * side, z, edge, 1);
+                    var baseLine = (surface + foot) * .5f;
+                    var lip = (surface - foot) * .5f;
+                    Face(baseLine + z * side, x, lip, 2);
+                    Face(baseLine + x * side, z, lip, 2);
+                }
+
+                Face(surface, x, z, 0);
+            }
+            else
+            {
+                Face(Vector3.zero, x, y, 0);
+                for (var side = -1; side <= 1; side += 2)
+                {
+                    Face(z * side, x, y, 1);
+                    Face(x * side, y, z, 2);
+                    Face(y * side, x, z, 2);
+                }
+            }
+
+            var mesh = new Mesh { name = "MERIDIAN / live register" };
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uv);
+            mesh.SetTriangles(indices, 0);
+            return mesh;
+        }
+
+        private void OnDestroy()
+        {
+            if (_film != null)
+            {
+                Destroy(_film);
+            }
+        }
+
+        internal override void Present(TemporalTimeline timeline, TemporalMode mode, bool showTraces)
+        {
+            PrintSignal(!showTraces);
+        }
+
+        private void PrintSignal(bool reducedMotion)
+        {
+            if (_signal == null || !_signal.enabled)
+            {
+                return;
+            }
+
+            var live = _state.Phase == HazardPhase.Active;
+            var seconds = live ? _activeSeconds : _warningSeconds;
+            var progress = Mathf.Clamp01(1f - _state.Remaining / seconds);
+            var role = _beam != null ? 5 : _kind == ArenaHazardKind.ElectricalPanel ? 3 : 4;
+            _ink.SetVector(s_dispatchInk, new Vector4(role, progress, live ? 1f : 0f, reducedMotion ? 1f : 0f));
+            _signal.SetPropertyBlock(_ink);
         }
 
         internal override void ResetState()
@@ -63,7 +219,7 @@ namespace Overtime
 
         internal override void Simulate(float step)
         {
-            if (!_state.Armed || _encounter.State != EncounterState.Active || _encounter.Boss is { Phase: SupervisorPhase.SecurityAssessment })
+            if (!_state.Armed || _encounter.State != EncounterState.Active)
             {
                 return;
             }
@@ -119,14 +275,24 @@ namespace Overtime
         private void UpdateBeam()
         {
             var direction = BeamDirection();
+            _state.BeamLength = Physics.Raycast(transform.position, direction, out var wall, _length, 1, QueryTriggerInteraction.Ignore) ? wall.distance : _length;
+            DrawBeam(direction);
+        }
+
+        private void DrawBeam(Vector3 direction)
+        {
             if (_state.Phase == HazardPhase.Warning)
             {
                 var charge = Mathf.Clamp01(1f - _state.Remaining / _warningSeconds);
                 _beam.widthMultiplier = Mathf.Lerp(0.032f, 0.095f, charge * charge);
                 _beam.startColor = _beam.endColor = Color.Lerp(new Color(1f, 0.66f, 0.16f), new Color(1f, 0.26f, 0.08f), charge);
             }
+            else
+            {
+                _beam.widthMultiplier = .115f;
+                _beam.startColor = _beam.endColor = new Color(1f, .16f, .06f);
+            }
 
-            _state.BeamLength = Physics.Raycast(transform.position, direction, out var wall, _length, 1, QueryTriggerInteraction.Ignore) ? wall.distance : _length;
             _beam.SetPosition(0, transform.position);
             _beam.SetPosition(1, transform.position + direction * _state.BeamLength);
         }
@@ -189,13 +355,20 @@ namespace Overtime
             var active = _state.Phase == HazardPhase.Active;
             _warning.SetActive(warning);
             _active.SetActive(active);
+            if (_signal != null)
+            {
+                _signal.enabled = warning || active;
+                PrintSignal(_director.ReducedMotion);
+            }
+
             if (_beam != null)
             {
                 _beam.enabled = warning || active;
-                _beam.startColor = _beam.endColor = active ? new Color(1f, 0.16f, 0.06f) : new Color(1f, 0.62f, 0.18f, 0.65f);
-                _beam.widthMultiplier = active ? 0.115f : 0.04f;
-                _beam.SetPosition(0, transform.position);
-                _beam.SetPosition(1, transform.position + BeamDirection() * _state.BeamLength);
+                if (_beam.enabled)
+                {
+                    // Restored warning width and tip must match the captured tick.
+                    DrawBeam(BeamDirection());
+                }
             }
         }
 

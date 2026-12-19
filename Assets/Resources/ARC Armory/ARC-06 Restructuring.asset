@@ -1,0 +1,78 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d91308995dcfa6d4d94c08448f4af948, type: 3}
+  m_Name: ARC-06 Restructuring
+  m_EditorClassIdentifier: Overtime.Runtime::Overtime.WeaponDefinition
+  _id: 6
+  _type: 3
+  _displayName: ARC-06  /  Restructuring
+  _description: Arcing charge. Detonates on enemies or after a short fuse. Walls and shields stop the blast.
+  _icon: {fileID: 0}
+  _viewmodel: {fileID: 0}
+  _tuning:
+    _roundsPerMinute: 130
+    _postShotDelay: 0.455
+    _actionCycle: 0
+    _magazine: 5
+    _reserve: 18
+    _magazinePerLevel: 1
+    _roomReserve: 3
+    _damage: 72
+    _reload: 1.88
+    _speed: 22
+    _radius: 0.138
+    _lifetime: 1.18
+    _range: 37
+    _pellets: 1
+    _spread: 0
+    _charge: 0
+    _targets: 1
+    _penetrationRetention: 0.74
+    _muzzle: {x: 0.31, y: -0.25, z: 1.18}
+  _cameraRecoil:
+    _vertical: 0.8
+    _horizontal: 0.24
+    _verticalVariation: 0.08
+    _duration: 0.041
+    _sustainedPerShot: 0.021
+    _maximumMultiplier: 1.34
+    _pattern:
+    - {x: -0.11, y: -0.2}
+    - {x: 0.17, y: 0.6}
+    - {x: -0.28, y: 0.2}
+    - {x: -0.12, y: -0.4}
+    - {x: 0.32, y: 0.1}
+  _aim:
+    _position: {x: -0.31, y: 0.19, z: -0.04}
+    _rotation: {x: 0, y: 0, z: 0}
+    _fieldOfView: 59
+    _transition: 0.19
+    _sensitivity: 0.72
+    _movement: 0.81
+    _spread: 0.6
+    _recoil: 0.84
+    _frontSight: {x: 0, y: 0.158, z: 0.245}
+    _rearSight: {x: 0, y: 0.158, z: 0.104}
+    _eyeRelief: 0.258
+  _viewmodelRecoil:
+    _positionStiffness: 860
+    _positionDamping: 36
+    _rotationStiffness: 685
+    _rotationDamping: 30
+    _positionImpulse: {x: 0.29, y: 0.88, z: -4.6}
+    _rotationImpulse: {x: -264, y: 44, z: 70}
+    _maxPosition: 0.18
+    _maxRotation: 21
+    _shotVariation: 0.12
+  _shot: {fileID: 0}
+  _reload: {fileID: 0}
+  _charge: {fileID: 0}

@@ -66,6 +66,35 @@ namespace Overtime.Tests
             }
         }
 
+        [Test]
+        public void ProceduralYawUsesBothSidesEvenWithBurstIndexResetAndReducedKeepsItsDirection()
+        {
+            var profile = new CameraRecoil { DebugHorizontal = .65f };
+            var previous = Vector2.zero;
+            var differsByWeapon = false;
+            for (uint group = 0; group < 8; group++)
+            {
+                var left = 0;
+                for (uint i = 0; i < 4; i++)
+                {
+                    uint serial = group * 4 + i;
+                    var actual = profile.Impulse(0, serial, 23u, 1f, false, out var side);
+                    if (side < 0f) left++;
+                    Assert.That(Mathf.Sign(actual.x), Is.EqualTo(Mathf.Sign(side)));
+                    Assert.That(Mathf.Abs(actual.x), Is.InRange(.17f, .90f));
+                    Assert.That(actual, Is.EqualTo(profile.Impulse(0, serial, 23u, 1f, false, out _)));
+                    var reduced = profile.Impulse(0, serial, 23u, 1f, true, out _);
+                    Assert.That(reduced.x, Is.EqualTo(actual.x * .45f).Within(.00001f));
+                    Assert.That(reduced.y, Is.EqualTo(actual.y));
+                    if (serial != 0u) Assert.That(actual.y, Is.EqualTo(previous.y));
+                    previous = actual;
+                    differsByWeapon |= actual.x != profile.Impulse(0, serial, 24u, 1f, false, out _).x;
+                }
+                Assert.That(left, Is.EqualTo(2));
+            }
+            Assert.That(differsByWeapon, Is.True);
+        }
+
         [TestCase(30)]
         [TestCase(60)]
         [TestCase(144)]

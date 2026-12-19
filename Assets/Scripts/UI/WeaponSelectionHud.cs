@@ -19,7 +19,7 @@ namespace Overtime
             for (var index = 0; index < _buttons.Length; index++)
             {
                 var choice = index;
-                _buttons[index].onClick.AddListener(() => Choose(choice));
+                _buttons[index].onClick.AddListener(() => { if (_director.ControlledPlayer.Input.Focused) Choose(choice); });
             }
 
             _overlay.gameObject.SetActive(false);
@@ -54,6 +54,7 @@ namespace Overtime
                 return;
             }
 
+            if (!_director.ControlledPlayer.Input.Focused) return;
             var keyboard = Keyboard.current;
             if (keyboard == null)
             {

@@ -26,6 +26,8 @@ namespace Overtime
         private EncounterController _lastRoom;
         private EncounterState _state;
         private int _living = -1;
+        private int _pending = -1;
+        private bool _retrying;
         private bool _finished;
 
         private void OnDestroy()
@@ -49,8 +51,9 @@ namespace Overtime
             if (roomChanged || _state != room.State)
             {
                 _state = room.State;
-                _living = -1;
-                _exitArrow.gameObject.SetActive(_state == EncounterState.Cleared);
+                _living = _pending = -1;
+                _retrying = false;
+                if (_state != EncounterState.Cleared) _exitArrow.gameObject.SetActive(false);
                 if (_state == EncounterState.Cleared)
                 {
                     var reward = _route.CurrentNode?.Reward ?? RoomReward.None;
@@ -72,24 +75,37 @@ namespace Overtime
                 }
                 else if (_state == EncounterState.Active)
                 {
-                    Announce(room.Boss != null ? "THE SUPERVISOR" : _roomTitle.text);
+                    if (room.Boss == null) Announce(_roomTitle.text);
                 }
             }
 
-            if (_state == EncounterState.Active && room.LivingEnemies != _living)
+            if (_state == EncounterState.Active && (room.ActiveEnemies != _living ||
+                room.PendingReinforcements != _pending || room.RetryingDeployment != _retrying))
             {
-                _living = room.LivingEnemies;
-                _status.SetText("HOSTILES  {0:00}", _living);
+                _living = room.ActiveEnemies;
+                _pending = room.PendingReinforcements;
+                _retrying = room.RetryingDeployment;
+                if (room.Boss != null) _status.SetText("CONTAINMENT ACTIVE");
+                else if (_retrying && _living == 0) _status.SetText("DEPLOYMENT BLOCKED  /  REROUTING");
+                else if (_pending > 0) _status.SetText("HOSTILES  {0:00}   /   INBOUND  {1:00}", _living, _pending);
+                else _status.SetText("HOSTILES  {0:00}", _living);
             }
 
             if (_state == EncounterState.Cleared)
             {
-                var bearing = _view.transform.InverseTransformPoint(room.Exit);
-                var angle = Mathf.Atan2(-bearing.x, bearing.z) * Mathf.Rad2Deg;
-                _exitArrow.rectTransform.localRotation = Quaternion.Euler(0f, 0f, angle);
+                // Once through the gate, the corridor's lit chevrons own the turn.
+                // Never point back to the room just cleared. Walking back in restores the cue.
+                var show = !_route.InPassage || _route.Passage.transform.InverseTransformPoint(_player.transform.position).z < 0f;
+                if (_exitArrow.gameObject.activeSelf != show) _exitArrow.gameObject.SetActive(show);
+                if (show)
+                {
+                    var bearing = _view.transform.InverseTransformPoint(room.Exit);
+                    var angle = Mathf.Atan2(-bearing.x, bearing.z) * Mathf.Rad2Deg;
+                    _exitArrow.rectTransform.localRotation = Quaternion.Euler(0f, 0f, angle);
+                }
             }
 
-            if (_route.Finished && !_finished)
+            if (_route.Finished && !_finished && !_route.UsesTerminalResults)
             {
                 ShowSuccess();
             }

@@ -1,0 +1,301 @@
+#if UNITY_EDITOR
+using System.Collections;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Overtime.Tests
+{
+    public sealed class ShiftEconomyPlayTests
+    {
+        private TemporalDirector _director;
+        private SectorRoute _route;
+        private PlaygroundPlayer _player;
+
+        [UnitySetUp]
+        public IEnumerator StartShift()
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.TitleScene);
+            yield return null;
+            var shell = Object.FindAnyObjectByType<MeridianShell>();
+            Assert.That(shell.Selection, Is.Zero);
+            shell.Accept();
+            var timeout = Time.realtimeSinceStartup + 25f;
+            while (shell != null && Time.realtimeSinceStartup < timeout) yield return null;
+            yield return null;
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(MeridianShell.RunScene));
+            _route = Object.FindAnyObjectByType<SectorRoute>();
+            _player = Object.FindAnyObjectByType<PlaygroundPlayer>();
+            _director = Object.FindAnyObjectByType<TemporalDirector>();
+            _player.enabled = false;
+            _player.CameraRig.ReducedMotion = true;
+            Assert.That(_route.Orientation, Is.Null);
+            Assert.That(_route.Current.Enemies.Length, Is.Positive);
+            Assert.That(_route.RoomIndex, Is.Zero);
+            Assert.That(_route.Weapon.InfiniteReserve, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator OnlyExitOffersDraftAndAReleaseIsNotAClick()
+        {
+            Grant(UpgradeId.EnergyCapacity);
+            _director.Energy.Spend(110);
+            Place(_route.ActiveRoom.transform.TransformPoint(new Vector3(0f, .89f, 4.15f)));
+            var earnedOnClear = _route.Current.Enemies.Where(enemy => enemy.Health.Alive)
+                .Sum(enemy => _route.KillEnergy(enemy.Kind));
+            var selectedCache = _route.CurrentNode.Reward == RoomReward.ChronoCache ? 35f : 0f;
+            var expectedCharge = _director.Energy.Current + earnedOnClear + selectedCache;
+            Assert.That(expectedCharge, Is.LessThan(_director.Energy.Maximum), "Fixture must distinguish earned credits from a free refill.");
+            Assert.That(_route.DebugClearRoom(), Is.True);
+            Assert.That(_director.Energy.Current, Is.EqualTo(expectedCharge));
+            Assert.That(_route.Passage, Is.Not.Null);
+            Assert.That(_director.RewardSelection, Is.False);
+            Assert.That(_route.Progression.Selection.Count, Is.Zero);
+            // These transform-only prefab sockets are reused to position health and chrono drops.
+            // No renderer, collider or behaviour may turn this old marker group into an ammo pickup.
+            var ammoMarkers = _route.ActiveRoom.transform.Find("Ammunition Sockets");
+            if (ammoMarkers != null)
+                Assert.That(ammoMarkers.GetComponentsInChildren<Component>(true).All(component => component is Transform), Is.True);
+            Assert.That(_route.ActiveRoom.GetComponentsInChildren<Transform>(true).Count(t =>
+                t.name.StartsWith("Ammunition") && t != ammoMarkers && (ammoMarkers == null || !t.IsChildOf(ammoMarkers))), Is.Zero);
+            Place(_route.Passage.transform.TransformPoint(new Vector3(0f, .89f, 1f)));
+            Assert.That(_director.RewardSelection, Is.True);
+            Assert.That(_route.Progression.Selection.Count, Is.EqualTo(3));
+            yield return null;
+            var hud = Object.FindAnyObjectByType<UpgradeRewardHud>();
+            var button = Object.FindObjectsByType<ProtocolCard>(FindObjectsSortMode.None)[0].Button;
+            var open = Time.unscaledTime;
+            var prior = Mouse.current;
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var idleMouse = InputSystem.AddDevice<Mouse>();
+            try
+            {
+                Assert.That(button.IsInteractable(), Is.False);
+                hud.TickPointerGate(open, () => false);
+                Assert.That(button.IsInteractable(), Is.False, "Opening cooldown applies even to a neutral pointer.");
+
+                // Run the two-device hardware adapter check without yielding: an Editor focus
+                // change between frames is allowed to reset this synthetic device.
+                var point = new Vector2(Screen.width * .5f, Screen.height * .5f);
+                var held = new MouseState { position = point }.WithButton(MouseButton.Left);
+                InputSystem.QueueStateEvent(mouse, held);
+                InputSystem.Update();
+                Assert.That(mouse.leftButton.isPressed, Is.True, "The synthetic fire button must be held for the adapter check.");
+                idleMouse.MakeCurrent();
+                hud.TickPointerGate(open + .75f);
+                Assert.That(button.IsInteractable(), Is.False, "Another device becoming current does not release the firing mouse.");
+                var pressed = true;
+                var releasing = false;
+                bool Busy() => pressed || releasing;
+                hud.TickPointerGate(open + .8f, Busy);
+                Assert.That(button.IsInteractable(), Is.False);
+                pressed = false;
+                releasing = true;
+                hud.TickPointerGate(open + .9f, Busy);
+                Assert.That(button.IsInteractable(), Is.False, "The release frame must not arm the overlay.");
+                button.onClick.Invoke();
+                Assert.That(_route.Progression.Build.Revision, Is.EqualTo(1));
+                Assert.That(_director.RewardSelection, Is.True);
+                releasing = false;
+                hud.TickPointerGate(open + 1f, Busy);
+                Assert.That(button.IsInteractable(), Is.True);
+                button.onClick.Invoke();
+                Assert.That(_route.Progression.Build.Revision, Is.EqualTo(2));
+                Assert.That(_director.RewardSelection, Is.False);
+                _director.Advance(0d, default);
+                Assert.That(_route.Progression.Selection.Count, Is.Zero);
+                Assert.That(_route.ConfirmUpgrade(0), Is.False);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(mouse);
+                InputSystem.RemoveDevice(idleMouse);
+                if (prior != null) prior.MakeCurrent();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CorridorWayfindingNeverPointsBackAtTheClearedRoom()
+        {
+            Place(_route.ActiveRoom.transform.TransformPoint(new Vector3(0f, .89f, 4.15f)));
+            Assert.That(_route.DebugClearRoom(), Is.True);
+            yield return null;
+            var arrow = _player.GetComponentInChildren<PlaygroundHud>().transform.Find("Exit Direction").gameObject;
+            Assert.That(arrow.activeInHierarchy, Is.True);
+            var passage = _route.Passage.transform;
+            Place(passage.TransformPoint(new Vector3(0f, .89f, 1f)));
+            Assert.That(_route.ConfirmUpgrade(0), Is.True);
+            yield return null;
+            Assert.That(arrow.activeInHierarchy, Is.False);
+            Place(passage.TransformPoint(new Vector3(0f, .89f, -1.2f)));
+            yield return null;
+            Assert.That(arrow.activeInHierarchy, Is.True);
+            Place(passage.TransformPoint(new Vector3(0f, .89f, 2f)));
+            yield return null;
+            Assert.That(arrow.activeInHierarchy || _director.RewardSelection, Is.False);
+        }
+
+        [Test]
+        public void HealingCapsAndUnusedDropsWaitForMissingResources()
+        {
+            var health = _player.Combat.Health;
+            var kit = Spawn(false);
+            PlaceAtDrop(kit);
+            Assert.That(kit.gameObject.activeSelf, Is.True);
+            health.Restore(health.Maximum - 11);
+            _director.Advance(0d, default);
+            Assert.That(health.Current, Is.EqualTo(health.Maximum));
+            Assert.That(kit.gameObject.activeSelf, Is.False);
+            health.Restore(42);
+            _director.Advance(0d, default);
+            Assert.That(health.Current, Is.EqualTo(42));
+        }
+
+        [TestCase(0, 15f)]
+        [TestCase(1, 15f)]
+        [TestCase(3, 15f)]
+        public void OrbYieldIsIndependentOfTheDropChancePerk(int ranks, float expected)
+        {
+            for (var i = 0; i < ranks; ++i) Grant(UpgradeId.EnergyOrbChance);
+            _director.Energy.Spend(_director.Energy.Maximum);
+            PlaceAtDrop(Spawn(true));
+            Assert.That(_director.Energy.Current, Is.EqualTo(expected));
+        }
+
+        [UnityTest]
+        public IEnumerator BothFightsShareOneUnlabelledPhaseBar()
+        {
+            var hud = Object.FindAnyObjectByType<ExecutorBossHud>();
+            Assert.That(_route.DebugTravelToExecutor(), Is.True);
+            while (_route.Transferring) yield return null;
+            var boss = _route.Current.Boss;
+            boss.DebugPhase(ExecutorPhase.Lockdown);
+            yield return null;
+            var path = hud.Panel.transform.parent.Find("Phase health");
+            Assert.That(path.gameObject.activeInHierarchy, Is.True);
+            Assert.That(path.GetComponentsInChildren<TMPro.TMP_Text>(true), Is.Empty);
+            Assert.That(hud.Segments.All(segment => !segment.gameObject.activeInHierarchy), Is.True);
+            var fill = (RectTransform)path.Find("Remaining");
+            Assert.That(fill.anchorMax.x, Is.EqualTo(1f).Within(.0001f));
+            boss.DebugHealth((1f + boss.Tuning.PursuitThreshold) * .5f * boss.Health.Maximum);
+            yield return null;
+            Assert.That(fill.anchorMax.x, Is.EqualTo(.5f).Within(.001f));
+            boss.DebugPhase(ExecutorPhase.Pursuit);
+            yield return null;
+            Assert.That(fill.gameObject.activeSelf, Is.False, "Outgoing phase must visibly empty before refill.");
+            yield return new WaitForSeconds(.47f);
+            Assert.That(fill.anchorMax.x, Is.EqualTo(1f).Within(.0001f));
+            Assert.That(_route.DebugTravelCampaign(_route.RoomCount-1, 0), Is.True);
+            while (_route.Transferring) yield return null;
+            DeadAirWalkIn.FromRoomEntry(_director, _route, _player);
+            yield return null;
+            Assert.That(hud.Panel.transform.parent.Find("Phase health"), Is.SameAs(path));
+            Assert.That(path.gameObject.activeInHierarchy && fill.gameObject.activeInHierarchy, Is.True);
+            Assert.That(fill.anchorMax.x, Is.EqualTo(1f).Within(.0001f));
+        }
+
+        [TestCase(1, 1f / 3f)]
+        [TestCase(2, .5f)]
+        [TestCase(3, 1f)]
+        public void OrbRefillsByActualMagazineCapacityAndPaysOnlyOnce(int ranks, float fraction)
+        {
+            for (var i = 0; i < ranks; ++i) Grant(UpgradeId.OrbMagazine);
+            var gun = _route.Weapon;
+            var state = gun.Capture();
+            state.Primary.Magazine = 1;
+            gun.Restore(state);
+            _player.Combat.Health.Restore(44);
+            _director.Energy.Spend(_director.Energy.Maximum);
+            var orb = Spawn(true);
+            PlaceAtDrop(orb);
+            var expected = Mathf.Min(gun.MagazineCapacity, 1 + Mathf.CeilToInt(gun.MagazineCapacity * fraction));
+            Assert.That(_director.Energy.Current, Is.EqualTo(15f).Within(.0001f));
+            Assert.That(_player.Combat.Health.Current, Is.EqualTo(44), "An orb is not a medkit.");
+            Assert.That(gun.Magazine, Is.EqualTo(expected));
+            Assert.That(orb.gameObject.activeSelf, Is.False);
+            _director.Advance(0d, default);
+            Assert.That(_director.Energy.Current, Is.EqualTo(15f).Within(.0001f));
+            Assert.That(gun.Magazine, Is.EqualTo(expected));
+        }
+
+        [UnityTest]
+        public IEnumerator BothBossLedgersSurviveHealthRestoration()
+        {
+            Assert.That(_route.DebugTravelToExecutor(), Is.True);
+            while (_route.Transferring) yield return null;
+            var boss = _route.Current.Boss;
+            Assert.That(boss.Health.Maximum, Is.EqualTo(2444));
+            ExerciseDrops(boss.Health);
+            _director.Energy.Spend(45);
+            var phaseCharge = _director.Energy.Current;
+            boss.DebugPhase(ExecutorPhase.Pursuit);
+            Assert.That(_director.Energy.Current, Is.EqualTo(phaseCharge));
+            _director.Energy.Spend(30);
+            boss.DebugPhase(ExecutorPhase.Pursuit);
+            Assert.That(_director.Energy.Current, Is.EqualTo(phaseCharge - 30f));
+            boss.DebugPhase(ExecutorPhase.Overdrive);
+            Assert.That(_director.Energy.Current, Is.EqualTo(phaseCharge - 30f));
+            Assert.That(_route.DebugTravelRegistrar(), Is.True);
+            while (_route.Transferring) yield return null;
+            var registrar = _route.Current.Registrar;
+            _director.Energy.Spend(45);
+            var beforeThreshold = _director.Energy.Current;
+            ExerciseDrops(registrar.Health);
+            Assert.That(_director.Energy.Current, Is.EqualTo(beforeThreshold));
+            _director.Energy.Spend(30);
+            var afterSpend = _director.Energy.Current;
+            registrar.Health.ApplyFractionalDamage(25f);
+            Assert.That(_director.Energy.Current, Is.EqualTo(afterSpend));
+        }
+
+        private void ExerciseDrops(CombatHealth health)
+        {
+            var initial = health.PreciseCurrent;
+            Assert.That(initial, Is.EqualTo(health.Maximum));
+            health.ApplyFractionalDamage(initial * .20f);
+            Assert.That(ActiveOrbs(), Is.Zero, "A fresh boss must take meaningful damage before the first orb.");
+            health.ApplyFractionalDamage(initial * .10f);
+            Assert.That(ActiveOrbs(), Is.EqualTo(1), "Recovery starts by 30% damage.");
+            health.ApplyFractionalDamage(initial * .15f);
+            var count = ActiveOrbs();
+            Assert.That(count, Is.InRange(1, 2));
+            health.RestorePrecise(initial);
+            _director.Advance(0d, default);
+            Assert.That(ActiveOrbs(), Is.Zero);
+            health.ApplyFractionalDamage(initial * .45f);
+            _director.Advance(0d, default);
+            Assert.That(ActiveOrbs(), Is.EqualTo(count));
+        }
+
+        private int ActiveOrbs() => _route.ActiveRoom.transform.Cast<Transform>().Count(t => t.name == "Chrono Orb" && t.gameObject.activeSelf);
+
+        private Transform Spawn(bool chrono)
+        {
+            Assert.That(_route.DebugLootRecovery(chrono), Is.True);
+            return _route.ActiveRoom.transform.Cast<Transform>().Last(t => t.name == (chrono ? "Chrono Orb" : "Medkit"));
+        }
+
+        private void Grant(UpgradeId id)
+        {
+            Assert.That(_route.Progression.DebugGrant(System.Array.Find(_route.Progression.DebugDefinitions, definition => definition.Id == id)), Is.True);
+        }
+
+        private void PlaceAtDrop(Transform drop)
+        {
+            var p = drop.position;
+            Place(new Vector3(p.x, .89f, p.z));
+        }
+
+        private void Place(Vector3 position)
+        {
+            _player.PlaceAt(position, Quaternion.identity);
+            Physics.SyncTransforms();
+            _director.Advance(0d, default);
+        }
+    }
+}
+#endif

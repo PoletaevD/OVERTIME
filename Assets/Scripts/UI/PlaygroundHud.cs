@@ -5,6 +5,7 @@ using UnityEngine.UI;
 
 namespace Overtime
 {
+    [DefaultExecutionOrder(20)]
     internal sealed class PlaygroundHud : MonoBehaviour
     {
         [SerializeField] private PlaygroundInput _input;
@@ -14,7 +15,6 @@ namespace Overtime
         [SerializeField] private RectTransform[] _reticleArms;
         [SerializeField] private RectTransform _chargeReticle;
         [SerializeField] private DeadlineScope _deadlineScope;
-        [SerializeField] private Image[] _chargeTicks;
         [SerializeField] private Image _gravityIndicator;
         [SerializeField] private Image _speedFill;
         [SerializeField] private TMP_Text _speed;
@@ -28,7 +28,6 @@ namespace Overtime
         [Header("Motion")]
         [SerializeField, Min(0f)] private float _swayIntensity = 1.9f;
         [SerializeField, Min(0f)] private float _bobIntensity = 3.1f;
-        [SerializeField, Min(0f)] private float _crosshairMovement = 6f;
         [SerializeField, Min(0f)] private float _crosshairJump = 4f;
         [SerializeField, Min(0f)] private float _crosshairRecoil = 5f;
         [SerializeField, Min(0f)] private float _landingFeedback = 6f;
@@ -37,8 +36,7 @@ namespace Overtime
         [SerializeField] private bool _reducedMotion;
 
         private Canvas _canvas;
-        private Camera _aimView;
-        private Transform _reticle;
+        private PlaygroundPlayer _player;
         private Vector2 _panelOrigin;
         private RectTransform _vitals;
         private Vector2 _vitalsRest;
@@ -48,7 +46,6 @@ namespace Overtime
         private float _gravityPulse;
         private float _shot;
         private float _jump;
-        private float _gap = 8f;
         private float _nextReadout;
         private float _fillAmount;
         private Tween _landingTween;
@@ -60,16 +57,33 @@ namespace Overtime
         private Tween _hintsTween;
         private bool _showHints;
 
+        internal void ApplyReducedMotion(bool reduced)
+        {
+            _reducedMotion = reduced;
+            _cameraRig.ReducedMotion = reduced;
+        }
+
         private void Awake()
         {
             _canvas = GetComponent<Canvas>();
-            _reticle = _reticleArms[0].parent;
+            // Hide legacy serialized markers in existing scenes; newly built
+            // HUDs do not instantiate them. Weapon optics remain in-world.
+            if (_reticleArms != null)
+            {
+                foreach (var arm in _reticleArms)
+                {
+                    if (arm == null) continue;
+                    arm.gameObject.SetActive(false);
+                    var group = arm.parent;
+                    if (group != null && group.name == "Reticle") group.gameObject.SetActive(false);
+                }
+            }
+            if (_chargeReticle != null) _chargeReticle.gameObject.SetActive(false);
             _panelOrigin = _movementPanel.anchoredPosition;
             _cameraRig.ReducedMotion = _reducedMotion;
-            var player = GetComponentInParent<PlaygroundPlayer>();
-            _weapon = player?.Combat?.Weapon;
-            _health = player?.Combat?.Health;
-            _aimView = player?.GetComponentInChildren<Camera>();
+            _player = GetComponentInParent<PlaygroundPlayer>();
+            _weapon = _player?.Combat?.Weapon;
+            _health = _player?.Combat?.Health;
             _vitals = transform.Find("Combat Vitals") as RectTransform;
             if (_vitals != null)
             {
@@ -146,7 +160,7 @@ namespace Overtime
                 _vitals.anchoredPosition = _vitalsRest + motion * (0.64f * _sway + Vector2.up * (bob - _landing + _jump + _shot - _gravityPulse * 3f - _damageKick));
             }
 
-            PresentReticle(motion, blend);
+            PresentScopeHousing();
 
             var color = _motor.Magnetic ? new Color(0.27f, 0.88f, 0.90f) : new Color(1f, 0.42f, 0.17f);
             _gravityIndicator.color = Color.Lerp(color, Color.white, Mathf.Max(_gravityPulse * _gravityFeedback, _shot * 0.05f) * (0.35f + 0.65f * motion));
@@ -158,77 +172,10 @@ namespace Overtime
             }
         }
 
-        private void PresentReticle(float motion, float blend)
+        private void PresentScopeHousing()
         {
-            var type = _weapon?.ActiveType ?? WeaponType.Carbine;
-            var blendIntoSight = _weapon?.AimBlend ?? 0f;
-            var aiming = _weapon?.Aiming == true || blendIntoSight > 0.08f;
-            var scope = _weapon?.ActiveDefinition?.Id == WeaponId.Deadline ? DeadlineScope.Blend(blendIntoSight) : 0f;
-            _deadlineScope?.Present(scope, _weapon?.ChargeProgress ?? 0f);
-            var charged = !aiming && type == WeaponType.Charged && _chargeReticle != null;
-            var showHipArms = !aiming && !charged;
-            if (_reticle.gameObject.activeSelf == aiming)
-            {
-                _reticle.gameObject.SetActive(!aiming);
-            }
-
-            var gap = type == WeaponType.Scatter ? SpreadGap() : type == WeaponType.SemiAutomatic ? 5f : 8f;
-            var armLength = type == WeaponType.SemiAutomatic ? 5f : type == WeaponType.Scatter ? 12f : 9f;
-            for (var index = 0; index < _reticleArms.Length; index++)
-            {
-                var thickness = 2.5f + _shot * motion * 0.3f;
-                _reticleArms[index].sizeDelta = index < 2 ? new Vector2(armLength, thickness) : new Vector2(thickness, armLength);
-            }
-            if (_weapon == null)
-            {
-                gap += motion * (_motor.SpeedRatio * _crosshairMovement + _jump + _shot);
-            }
-
-            _gap = Mathf.Lerp(_gap, gap, blend);
-            _reticleArms[0].anchoredPosition = Vector2.left * _gap;
-            _reticleArms[1].anchoredPosition = Vector2.right * _gap;
-            _reticleArms[2].anchoredPosition = Vector2.up * _gap;
-            _reticleArms[3].anchoredPosition = Vector2.down * _gap;
-            foreach (var arm in _reticleArms)
-            {
-                if (arm.gameObject.activeSelf != showHipArms)
-                {
-                    arm.gameObject.SetActive(showHipArms);
-                }
-            }
-
-            if (_chargeReticle == null)
-            {
-                return;
-            }
-
-            if (_chargeReticle.gameObject.activeSelf != charged)
-            {
-                _chargeReticle.gameObject.SetActive(charged);
-            }
-
-            if (charged)
-            {
-                var filled = Mathf.CeilToInt(_weapon.ChargeProgress * _chargeTicks.Length);
-                for (var index = 0; index < _chargeTicks.Length; index++)
-                {
-                    _chargeTicks[index].color = index < filled ? new Color(0.27f, 0.88f, 0.90f) : new Color(0.57f, 0.76f, 0.82f, 0.25f);
-                }
-            }
-        }
-
-        private float SpreadGap()
-        {
-            var slug = _weapon.Instance(_weapon.ActiveSlot)?.Modifier(WeaponModifier.SlugConversion) ?? 0f;
-            var spread = slug > 0f ? 0f : _weapon.Tuning(_weapon.ActiveSlot).Spread * _weapon.AimSpread;
-            if (_aimView == null)
-            {
-                return Mathf.Max(8f, spread * 8.5f);
-            }
-
-            var verticalScale = 0.5f * Screen.height / Mathf.Tan(_aimView.fieldOfView * 0.5f * Mathf.Deg2Rad);
-            var reticleScale = Mathf.Max(0.01f, _canvas.scaleFactor * _reticle.localScale.y);
-            return Mathf.Max(8f, verticalScale * Mathf.Tan(spread * Mathf.Deg2Rad) / reticleScale);
+            var scope = _weapon?.AimProfile.Fullscreen == true ? DeadlineScope.Blend(_weapon.AimBlend) : 0f;
+            _deadlineScope?.Present(scope, _weapon?.ChargeProgress ?? 0f, _player?.WeaponView?.ScopeAimOffset ?? Vector2.zero);
         }
 
         private void UpdatePanelScale()
@@ -244,7 +191,6 @@ namespace Overtime
             _movementPanel.localScale = localScale;
             _hints.transform.localScale = localScale;
             _debugPanel.transform.localScale = localScale;
-            _reticle.localScale = localScale;
         }
 
         private void ProcessInput()
@@ -271,10 +217,14 @@ namespace Overtime
                 _hintsTween = DOTween.To(() => _hints.alpha, value => _hints.alpha = value, _showHints ? 1f : 0f, 0.22f).SetUpdate(true);
             }
 
-            if (_input.ReducedMotionPressed)
+            if (_input.ReducedMotionPressed && (_player == null || !_player.Suspended))
             {
-                _reducedMotion = !_reducedMotion;
-                _cameraRig.ReducedMotion = _reducedMotion;
+                ApplyReducedMotion(!_reducedMotion);
+                if (gameObject.scene.name == MeridianShell.RunScene)
+                {
+                    ShiftSettings.ReduceMotion = _reducedMotion;
+                    ShiftSettings.Save();
+                }
             }
         }
 

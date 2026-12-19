@@ -60,9 +60,9 @@ MonoBehaviour:
     _movement: 0.81
     _spread: 0.51
     _recoil: 0.84
-    _frontSight: {x: 0, y: 0.132, z: 0.361}
-    _rearSight: {x: 0, y: 0.131, z: 0.033}
-    _eyeRelief: 0.23
+    _frontSight: {x: 5.049117e-15, y: 0.12265997, z: 0.17037493}
+    _rearSight: {x: 2.2406965e-15, y: 0.12265994, z: -0.027250066}
+    _eyeRelief: 0.15767498
   _viewmodelRecoil:
     _positionStiffness: 720
     _positionDamping: 37

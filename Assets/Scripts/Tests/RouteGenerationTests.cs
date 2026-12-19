@@ -14,7 +14,7 @@ namespace Overtime.Tests
         public void LoadLibrary()
         {
             const string folder = "Assets/Prefabs/Security Route/Rooms";
-            _library = AssetDatabase.FindAssets("t:RoomDefinition", new[] { folder }).Select(guid => AssetDatabase.LoadAssetAtPath<RoomDefinition>(AssetDatabase.GUIDToAssetPath(guid))).Where(room => room.Category != RoomCategory.Supervisor).OrderBy(room => room.Id).ToArray();
+            _library = AssetDatabase.FindAssets("t:RoomDefinition", new[] { folder }).Select(guid => AssetDatabase.LoadAssetAtPath<RoomDefinition>(AssetDatabase.GUIDToAssetPath(guid))).Where(room => room.Category != RoomCategory.Executor).OrderBy(room => room.Id).ToArray();
             Assert.That(_library, Has.Length.EqualTo(16));
         }
 
@@ -64,7 +64,7 @@ namespace Overtime.Tests
                         Assert.That(marker.Enemy, Is.Not.Null, room.Title);
                         Assert.That(marker.Enemy.Body, Is.Not.Null);
                         Assert.That(marker.Point.IsChildOf(prefab.transform), Is.True);
-                        if (marker.Enemy.Kind == SecurityEnemyKind.Auditor)
+                        if (marker.Enemy.Kind is SecurityEnemyKind.Auditor or SecurityEnemyKind.WallCrawler)
                         {
                             Assert.That(marker.Patrol, Is.Empty);
                         }
@@ -108,6 +108,12 @@ namespace Overtime.Tests
             var second = new RouteGenerator(seed, _library).Generate();
             Assert.That(Signature(second), Is.EqualTo(Signature(first)));
             Assert.That(first.At(0)[0].Room.Id, Is.EqualTo("checkpoint"));
+            var checkpoint = first.At(0)[0].Room;
+            foreach (var variant in checkpoint.Variants)
+            {
+                Assert.That(variant.Markers.Take(variant.InitialActive).Count(index =>
+                    checkpoint.Prefab.Markers[index].Enemy.Kind == SecurityEnemyKind.WallCrawler), Is.EqualTo(1), variant.Title);
+            }
             Assert.That(first.At(4)[0].Room.Id, Is.EqualTo("containment"));
             Assert.That(first.At(1).Count, Is.EqualTo(2));
             Assert.That(first.At(3).Count, Is.EqualTo(2));

@@ -1624,7 +1624,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: E   OVERRIDE
+  m_text: 2   OVERRIDE
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -3969,7 +3969,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: C   RECALL
+  m_text: 3   RECALL
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -5843,7 +5843,7 @@ GameObject:
   - component: {fileID: 534530794}
   - component: {fileID: 534530793}
   m_Layer: 0
-  m_Name: C   RECALL
+  m_Name: 3   RECALL
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -6452,6 +6452,7 @@ GameObject:
   m_Component:
   - component: {fileID: 617090571}
   - component: {fileID: 617090572}
+  - component: {fileID: 617090573}
   m_Layer: 0
   m_Name: Arena Fill
   m_TagString: Untagged
@@ -6539,6 +6540,35 @@ Light:
   m_LightUnit: 1
   m_LuxAtDistance: 1
   m_EnableSpotReflector: 1
+--- !u!114 &617090573
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 617090570}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 474bcb49853aa07438625e644c072ee6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.UniversalAdditionalLightData
+  m_UsePipelineSettings: 1
+  m_AdditionalLightsShadowResolutionTier: 2
+  m_CustomShadowLayers: 0
+  m_LightCookieSize: {x: 1, y: 1}
+  m_LightCookieOffset: {x: 0, y: 0}
+  m_SoftShadowQuality: 0
+  m_RenderingLayersMask:
+    serializedVersion: 0
+    m_Bits: 1
+  m_ShadowRenderingLayersMask:
+    serializedVersion: 0
+    m_Bits: 1
+  m_Version: 4
+  m_LightLayerMask: 1
+  m_ShadowLayerMask: 1
+  m_RenderingLayers: 1
+  m_ShadowRenderingLayers: 1
 --- !u!1 &629352061
 GameObject:
   m_ObjectHideFlags: 0
@@ -6551,7 +6581,7 @@ GameObject:
   - component: {fileID: 629352064}
   - component: {fileID: 629352063}
   m_Layer: 0
-  m_Name: Q   RESET
+  m_Name: 1   RESET
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -8320,7 +8350,7 @@ GameObject:
   - component: {fileID: 843381712}
   - component: {fileID: 843381711}
   m_Layer: 0
-  m_Name: E   OVERRIDE
+  m_Name: 2   OVERRIDE
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -13911,7 +13941,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: Q   RESET
+  m_text: 1   RESET
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -14799,7 +14829,6 @@ MonoBehaviour:
   _impactLayers:
     serializedVersion: 2
     m_Bits: 1
-  _droneBolt: {fileID: 2100000, guid: 9e03e0d6788e4a64486c1504e6257913, type: 2}
 --- !u!1 &1542698437
 GameObject:
   m_ObjectHideFlags: 0
@@ -17516,7 +17545,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: F  /  RECHARGE CHRONO ENERGY
+  m_text: E  /  RECHARGE CHRONO ENERGY
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -18056,16 +18085,18 @@ MonoBehaviour:
   _historySeconds: 4
   _playerForwardRate: 1
   _worldForwardRate: 1
-  _rewindRate: 2
+  _rewindRate: 1.3333334
   _overrideRate: 2
   _recallRate: 2
   _bulletTimeRate: 0.25
+  _minimumRestoredHistory: 0.25
   _worldActors:
   - {fileID: 1532206339}
   - {fileID: 687927373}
   - {fileID: 2144447041}
   - {fileID: 723204589}
   - {fileID: 1063013720}
+  _sector: {fileID: 0}
   _testTarget: {fileID: 0}
   _energy: {fileID: 1860128829}
   _rechargeStation: {fileID: 1278670660}
@@ -18952,7 +18983,7 @@ PrefabInstance:
       objectReference: {fileID: 1860128827}
     - target: {fileID: 1298434421105299218, guid: 0751be155377d37418ba75f6f0275648, type: 3}
       propertyPath: field of view
-      value: 40
+      value: 75
       objectReference: {fileID: 0}
     - target: {fileID: 1298434421105299218, guid: 0751be155377d37418ba75f6f0275648, type: 3}
       propertyPath: far clip plane
@@ -18997,6 +19028,10 @@ PrefabInstance:
     - target: {fileID: 3261585983856211728, guid: 0751be155377d37418ba75f6f0275648, type: 3}
       propertyPath: m_SizeDelta.y
       value: 398
+      objectReference: {fileID: 0}
+    - target: {fileID: 3312576020678972146, guid: 0751be155377d37418ba75f6f0275648, type: 3}
+      propertyPath: Lens.FieldOfView
+      value: 75
       objectReference: {fileID: 0}
     - target: {fileID: 3312576020678972146, guid: 0751be155377d37418ba75f6f0275648, type: 3}
       propertyPath: m_StreamingVersion
@@ -19072,15 +19107,13 @@ PrefabInstance:
 
         SPACE  JUMP / GRAVITY   LMB  FIRE
 
-        R 
-        RELOAD   F  CHARGE   F5  RESTART
+        E  CHARGE   R  RELOAD   F  KNIFE
 
-        Q  RESET   E  OVERRIDE   C  RECALL
+        1  RESET   2  OVERRIDE   3  RECALL
 
-        SHIFT 
-        BULLET TIME   ESC  RELEASE
+        SHIFT  SLOW   Q  SWAP   ESC  RELEASE
 
-        F3  DEBUG   F4  MOTION   H  HINTS'
+        F5  RESTART   F3  DEBUG   F4  MOTION   H  HINTS'
       objectReference: {fileID: 0}
     - target: {fileID: 6325592728419057624, guid: 0751be155377d37418ba75f6f0275648, type: 3}
       propertyPath: m_fontColor32.rgba
@@ -19213,6 +19246,12 @@ MonoBehaviour:
   _health: {fileID: 1953185481}
   _weapon: {fileID: 1953185480}
   _recoverySeconds: 2
+  _knifeTuning:
+    _damage: 45
+    _reach: 2.2
+    _angle: 100
+    _windup: 0.08
+    _recovery: 0.45
 --- !u!114 &1953185480
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -19225,15 +19264,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c7cf8334bc9d2a34b9f9977fa81aa09d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Overtime.Runtime::Overtime.CombatWeapon
-  _roundsPerMinute: 600
-  _magazineSize: 30
-  _startingReserve: 180
-  _damage: 12
-  _reloadSeconds: 1.5
-  _range: 80
+  _primary: {fileID: 11400000, guid: a91122bc750a48046bbd8157b537abde, type: 2}
   _hitLayers:
     serializedVersion: 2
     m_Bits: 4294967291
+  _projectileCapacity: 48
+  _switchSeconds: 0.3
 --- !u!114 &1953185481
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -19281,6 +19317,9 @@ MonoBehaviour:
   - {fileID: 723204589}
   - {fileID: 1063013720}
   _remainingLabel: {fileID: 717594272}
+  _damageArc: {fileID: 0}
+  _lootHint: {fileID: 0}
+  _ammoNotice: {fileID: 0}
 --- !u!114 &1953185483
 MonoBehaviour:
   m_ObjectHideFlags: 0

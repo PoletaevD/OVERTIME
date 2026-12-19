@@ -7,6 +7,25 @@ namespace Overtime.Tests
     public sealed class TemporalCameraTests
     {
         [Test]
+        public void PhaseRailLensImpulseHasOneFastCappedPeakAndFullySettles()
+        {
+            Assert.That(GravityCamera.PhaseRailShotEnvelope(double.PositiveInfinity), Is.Zero);
+            Assert.That(GravityCamera.PhaseRailShotEnvelope(-.001d), Is.Zero);
+            Assert.That(GravityCamera.PhaseRailShotEnvelope(0d), Is.EqualTo(.84f));
+            Assert.That(GravityCamera.PhaseRailShotEnvelope(.014d), Is.EqualTo(1f));
+            Assert.That(GravityCamera.PhaseRailShotEnvelope(.036d), Is.EqualTo(.84f));
+            Assert.That(GravityCamera.PhaseRailShotEnvelope(.10d), Is.LessThan(.25f));
+            var previous = 1f;
+            for (var i = 15; i <= 133; i++)
+            {
+                var current = GravityCamera.PhaseRailShotEnvelope(i / 1000d);
+                Assert.That(current, Is.InRange(0f, previous));
+                previous = current;
+            }
+            Assert.That(GravityCamera.PhaseRailShotEnvelope(.132d), Is.Zero);
+        }
+
+        [Test]
         public void RestoresYawPitchAndContinuesTheExactGravityTransition()
         {
             var host = new GameObject("Snapshot camera");

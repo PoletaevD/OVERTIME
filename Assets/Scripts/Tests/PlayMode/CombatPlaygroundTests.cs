@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
+using System.Linq;
 using NUnit.Framework;
+using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
@@ -92,6 +94,55 @@ namespace Overtime.Tests
             Assert.That(_weapon.Reserve, Is.EqualTo(150));
             Assert.That(_weapon.IsReloading, Is.False);
             Assert.That(presentation.ConfirmedShots, Is.EqualTo(remaining + 1));
+        }
+
+        [UnityTest]
+        public IEnumerator ComplianceUsesItsOpticAndAnimatesFireAndReload()
+        {
+            var presentation = _player.GetComponentInChildren<WeaponPresentation>();
+            var model = presentation.GetComponentInChildren<WeaponViewmodel>();
+            var view = presentation.GetComponentInParent<Camera>();
+            var parts = model.GetComponentsInChildren<Transform>();
+            var slide = parts.Single(part => part.name == "SlideMechanism");
+            var cell = parts.Single(part => part.name == "PowerCell");
+            var cover = parts.Single(part => part.name == "VentCoverVisual");
+            var slideRest = slide.localPosition;
+            var cellRest = cell.localPosition;
+            var coverRest = cover.localRotation;
+            var recoil = model.transform.parent;
+
+            _weapon.AdvanceAim(1f, true, false);
+            yield return null;
+            foreach (var name in new[] { "ADS Rear", "ADS Front" })
+            {
+                var point = view.WorldToViewportPoint(parts.Single(part => part.name == name).position);
+                Assert.That(Vector2.Distance(point, new Vector2(0.5f, 0.5f)), Is.LessThan(0.012f), name);
+            }
+
+            Tick(1, Input(fire: true));
+            model.AdvanceSlide(0.025f);
+            var stroke = slide.parent.TransformVector(slide.localPosition - slideRest);
+            Assert.That(Vector3.Dot(stroke, -model.transform.forward), Is.EqualTo(0.0702f * 0.85f).Within(0.002f));
+            yield return null;
+            var flash = presentation.GetComponentsInChildren<Transform>().Single(part => part.name == "Player Muzzle Flash VFX");
+            Assert.That(flash.Find("Flash Core").GetComponent<Renderer>().enabled, Is.True);
+            Assert.That(Vector3.Distance(flash.position, model.Flash.position), Is.LessThan(0.001f));
+
+            yield return new WaitForSecondsRealtime(0.15f);
+            Assert.That(Vector3.Distance(slide.localPosition, slideRest), Is.LessThan(0.0001f));
+            Tick(1, Input(reload: true));
+            Tick(81);
+            yield return null;
+            Assert.That(_weapon.IsReloading, Is.True);
+            Assert.That(recoil.localPosition.y, Is.LessThan(-0.06f));
+            Assert.That(Vector3.Dot(cell.parent.TransformVector(cell.localPosition - cellRest), -model.transform.up), Is.GreaterThan(0.1f));
+            Assert.That(Quaternion.Angle(coverRest, cover.localRotation), Is.GreaterThan(30f));
+
+            Tick(180);
+            yield return null;
+            Assert.That(_weapon.IsReloading, Is.False);
+            Assert.That(Vector3.Distance(cell.localPosition, cellRest), Is.LessThan(0.0001f));
+            Assert.That(Quaternion.Angle(coverRest, cover.localRotation), Is.LessThan(0.25f));
         }
 
         [TestCase(false)]
@@ -278,7 +329,7 @@ namespace Overtime.Tests
             Tick(1);
 
             var world = _director.WorldTimeline.Cursor;
-            Tick(50, Input((TemporalMode)modeValue));
+            Tick((TemporalMode)modeValue == TemporalMode.Reset ? 75 : 50, Input((TemporalMode)modeValue));
             Assert.That(_combat.Health.Current, Is.EqualTo(health));
             Assert.That(_weapon.Magazine, Is.EqualTo(magazine));
             Assert.That(_dummy.Health.Current, Is.EqualTo(targetHealth));
@@ -354,7 +405,7 @@ namespace Overtime.Tests
             Assert.That(_combat.Health.Current, Is.EqualTo(100));
             Assert.That(_director.PlayerProjectiles.ActiveCount, Is.Zero);
 
-            Tick(2, Input(TemporalMode.Recall));
+            Tick(3, Input(TemporalMode.Recall));
             Assert.That(_weapon.Magazine, Is.EqualTo(30));
             Tick(30);
             Assert.That(_director.PlayerProjectiles.ActiveCount, Is.Zero);
@@ -399,17 +450,19 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void BulletTimeAndNormalUseTheSameProjectileSpeedWithoutADuplicateStep()
+        public void BulletTimeScalesFlightWithoutChangingLaunchSpeedOrDuplicatingTheStep()
         {
             Tick(1, Input(fire: true));
             var pool = _director.PlayerProjectiles;
-            var bolt = pool.transform.GetChild(0);
-            var start = bolt.position;
+            Assert.That(pool.TryReadFlight(0, out var start, out var launchSpeed, out _), Is.True);
             Tick(4, Input(TemporalMode.BulletTime));
-            Assert.That(Vector3.Distance(start, bolt.position), Is.EqualTo(1.5f).Within(0.001f));
-            var middle = bolt.position;
+            Assert.That(pool.TryReadFlight(0, out var middle, out var slowedSpeed, out _), Is.True);
+            Assert.That(slowedSpeed, Is.EqualTo(launchSpeed));
+            Assert.That(Vector3.Distance(start.origin, middle.origin), Is.EqualTo(1.5f * 0.625f).Within(0.001f));
             Tick(4);
-            Assert.That(Vector3.Distance(middle, bolt.position), Is.EqualTo(1.5f).Within(0.001f));
+            Assert.That(pool.TryReadFlight(0, out var end, out var normalSpeed, out _), Is.True);
+            Assert.That(normalSpeed, Is.EqualTo(launchSpeed));
+            Assert.That(Vector3.Distance(middle.origin, end.origin), Is.EqualTo(1.5f).Within(0.001f));
             Assert.That(pool.Generation, Is.EqualTo(1));
         }
 
@@ -459,6 +512,48 @@ namespace Overtime.Tests
             {
                 Object.DestroyImmediate(wall);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator AdsShotUsesTheMovingSightsAndConvergesFromTheMuzzle()
+        {
+            var presentation = _player.WeaponView;
+            var model = presentation.GetComponentInChildren<WeaponViewmodel>();
+            var view = presentation.GetComponentInParent<Camera>();
+            var world = view.transform.parent.GetComponentInParent<Camera>();
+            _player.CameraRig.ReducedMotion = false;
+
+            var move = Vector2.right;
+            var walk = new TemporalInput(move, default, false, false, false, default, aimHeld: true);
+            for (var frame = 0; frame < 12; frame++)
+            {
+                Tick(4, walk);
+                yield return new WaitForSecondsRealtime(0.02f);
+            }
+
+            Assert.That(_weapon.AimBlend, Is.EqualTo(1f));
+            presentation.SightPoints(_weapon.ActiveDefinition.Aim, out var rear, out var front);
+            var worldRear = world.ViewportToWorldPoint(view.WorldToViewportPoint(rear));
+            var worldFront = world.ViewportToWorldPoint(view.WorldToViewportPoint(front));
+            var worldMuzzle = world.ViewportToWorldPoint(view.WorldToViewportPoint(model.Flash.position));
+            var sightDirection = (worldFront - worldRear).normalized;
+            var before = _player.AimRay;
+            var beforeRotation = Quaternion.LookRotation(before.direction, _player.AimUp);
+            Assert.That(Vector3.Distance(before.direction, sightDirection), Is.GreaterThan(0.00025f));
+
+            Tick(1, new TemporalInput(move, new Vector2(7f, -4f), false, false, true, default, aimHeld: true));
+            var after = _player.AimRay;
+            var rotation = Quaternion.LookRotation(after.direction, _player.AimUp) * Quaternion.Inverse(beforeRotation);
+            var projectiles = _director.PlayerProjectiles;
+            var visual = projectiles.transform.GetChild(0);
+            Assert.That(projectiles.TryReadFlight(0, out var shot, out _, out _), Is.True);
+            Assert.That(Vector3.Distance(shot.direction, rotation * sightDirection), Is.LessThan(0.0003f));
+            Assert.That(Vector3.Cross(after.origin + rotation * (worldRear - before.origin) - shot.origin, shot.direction).magnitude, Is.LessThan(0.001f));
+            Assert.That(Vector3.Distance(visual.position, after.origin + rotation * (worldMuzzle - before.origin)), Is.LessThan(0.001f));
+
+            Tick(10, walk);
+            Assert.That(projectiles.TryReadFlight(0, out var flight, out _, out _), Is.True);
+            Assert.That(Vector3.Distance(visual.position, flight.origin), Is.LessThan(0.001f));
         }
 
         [Test]
@@ -523,7 +618,7 @@ namespace Overtime.Tests
             Assert.That(_combat.Health.Current, Is.EqualTo(85));
         }
 
-        [TestCase((int)TemporalMode.Reset, 18f)]
+        [TestCase((int)TemporalMode.Reset, 12f)]
         [TestCase((int)TemporalMode.Override, 20f)]
         [TestCase((int)TemporalMode.Recall, 26f)]
         [TestCase((int)TemporalMode.BulletTime, 8f)]
@@ -627,10 +722,140 @@ namespace Overtime.Tests
             Assert.That(_player.transform.position, Is.EqualTo(deathPosition));
             Assert.That(_combat.Health.Current, Is.Zero);
 
-            Tick(9, Input((TemporalMode)modeValue));
+            Tick((TemporalMode)modeValue == TemporalMode.Reset ? 14 : 9, Input((TemporalMode)modeValue));
             Assert.That(_combat.Health.Current, Is.EqualTo(100));
             Assert.That(_combat.RecoveryRemaining, Is.Zero);
             Assert.That(_combat.GameOver, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator RecoveryReadoutFollowsAffordableHistoryAndDisappearsOnRescue()
+        {
+            Tick(30);
+            Assert.That(_director.DamagePlayer(100), Is.True);
+            Tick(12);
+            yield return null;
+
+            var frame = (RectTransform)_player.GetComponentInChildren<CombatHud>().transform.Find("Recovery Screen");
+            var group = frame.GetComponent<CanvasGroup>();
+            var message = frame.Find("Recovery Instructions").GetComponent<TMP_Text>();
+            var clock = frame.Find("Recovery Deadline").GetComponent<TMP_Text>();
+            var rule = frame.Find("Recovery Window");
+            Assert.That(group.alpha, Is.EqualTo(1f), "The deadline starts immediately, not after a fade.");
+            Assert.That(group.blocksRaycasts, Is.False);
+            AssertRecoveryInk(frame);
+            Assert.That(frame.anchoredPosition.y, Is.GreaterThan(40f));
+            Assert.That(message.text, Does.Contain("HOLD"));
+            Assert.That(message.text, Does.Contain("RESET"));
+            Assert.That(message.text, Does.Contain("RECALL"));
+            Assert.That(message.text, Does.Contain("[" + _player.Input.TemporalLabel(TemporalMode.Reset) + "]"));
+            Assert.That(clock.text, Is.Not.Empty);
+            var initial = clock.text;
+
+            // 24 historical ticks cost 3.60 for RESET but 5.20 for RECALL.
+            Tick(12);
+            _director.Energy.Spend(_director.Energy.Current - 4.25d);
+            Assert.That(_director.CanRecover(TemporalMode.Reset), Is.True);
+            Assert.That(_director.CanRecover(TemporalMode.Recall), Is.False);
+            yield return null;
+            Assert.That(message.text, Does.Contain("RESET"));
+            Assert.That(message.text, Does.Not.Contain("RECALL"));
+            Assert.That(clock.text, Is.Not.EqualTo(initial));
+            Assert.That(rule.localScale.x, Is.InRange(0.9f, 0.99f));
+
+            Tick(20, Input(TemporalMode.Reset));
+            yield return null;
+            Assert.That(_combat.Alive, Is.True);
+            Assert.That(group.alpha, Is.Zero);
+            Assert.That(group.blocksRaycasts, Is.False);
+            Assert.That(message.text, Is.Empty);
+            Assert.That(clock.text, Is.Empty);
+        }
+
+        [Test]
+        public void RecoveryReadoutSwitchesDevicesAndLeavesOnlyTheDrillRetryClickable()
+        {
+            Tick(30);
+            Assert.That(_director.DamagePlayer(100), Is.True);
+            Tick(3);
+            var hud = _player.GetComponentInChildren<CombatHud>();
+            var frame = hud.transform.Find("Recovery Screen");
+            var group = frame.GetComponent<CanvasGroup>();
+            var message = frame.Find("Recovery Instructions").GetComponent<TMP_Text>();
+            var retry = frame.Find("Retry Button").GetComponent<Button>();
+            var input = _player.Input;
+            var focused = input.Focused;
+            var pad = InputSystem.AddDevice<Gamepad>();
+            try
+            {
+                input.SendMessage("OnApplicationFocus", true);
+                InputState.Change(pad, new GamepadState { leftStick = Vector2.right }, InputUpdateType.Dynamic);
+                Assert.That(input.UsingGamepad, Is.True);
+                hud.SendMessage("LateUpdate");
+                Canvas.ForceUpdateCanvases();
+                message.ForceMeshUpdate();
+                Assert.That(message.text, Does.Contain("[" + input.TemporalLabel(TemporalMode.Reset) + "]"));
+                Assert.That(message.text, Does.Contain("[" + input.TemporalLabel(TemporalMode.Recall) + "]"));
+                Assert.That(message.textInfo.lineCount, Is.EqualTo(1));
+                Assert.That(message.textBounds.size.x, Is.LessThanOrEqualTo(message.rectTransform.rect.width + 2f));
+                AssertRecoveryInk((RectTransform)frame);
+                Assert.That(retry.gameObject.activeSelf, Is.False);
+                Assert.That(frame.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(pad);
+                input.SendMessage("OnApplicationFocus", focused);
+            }
+
+            hud.SendMessage("LateUpdate");
+            Assert.That(input.UsingGamepad, Is.False);
+            Assert.That(message.text, Does.Contain("[" + input.TemporalLabel(TemporalMode.Recall) + "]"));
+            hud.enabled = false;
+            Assert.That(group.alpha, Is.Zero);
+            Assert.That(message.text, Is.Empty);
+            hud.enabled = true;
+            _director.Advance(2.1d, Input());
+            hud.SendMessage("LateUpdate");
+            Assert.That(message.text, Does.Not.Contain("HOLD"));
+            Assert.That(group.blocksRaycasts && retry.gameObject.activeSelf, Is.True);
+            retry.onClick.Invoke();
+            Tick(1);
+            hud.SendMessage("LateUpdate");
+            Assert.That(group.alpha, Is.Zero);
+            Assert.That(group.blocksRaycasts || retry.gameObject.activeSelf, Is.False);
+        }
+
+        private static void AssertRecoveryInk(RectTransform frame)
+        {
+            Canvas.ForceUpdateCanvases();
+            var ink = frame.GetComponentInChildren<ShiftPrint>();
+            Assert.That(ink.color, Is.EqualTo(ProtocolInk.Inset));
+            Assert.That(ink.transform.GetSiblingIndex(), Is.Zero, "Draw the ink below every line.");
+            var dimensions = frame.rect.size;
+            var bounds = ink.rectTransform.rect;
+            // The Badge mesh is drawn from (0, 0) to (width, height), with a
+            // chamfer in the bottom-right. Compare that actual mesh footprint
+            // rather than just comparing two RectTransforms' centers.
+            var inkLower = frame.InverseTransformPoint(ink.rectTransform.TransformPoint(Vector3.zero));
+            var inkUpper = frame.InverseTransformPoint(ink.rectTransform.TransformPoint(bounds.size));
+            Assert.That(inkLower.x, Is.EqualTo(frame.rect.xMin).Within(.01f));
+            Assert.That(inkLower.y, Is.EqualTo(frame.rect.yMin).Within(.01f));
+            Assert.That(inkUpper.x, Is.EqualTo(frame.rect.xMax).Within(.01f));
+            Assert.That(inkUpper.y, Is.EqualTo(frame.rect.yMax).Within(.01f));
+            Assert.That(bounds.width, Is.EqualTo(dimensions.x).Within(.01f));
+            foreach (var label in frame.GetComponentsInChildren<TMP_Text>())
+            {
+                if (!label.isActiveAndEnabled) continue;
+                label.ForceMeshUpdate();
+                var text = label.textBounds;
+                var lower = frame.InverseTransformPoint(label.rectTransform.TransformPoint(text.min));
+                var upper = frame.InverseTransformPoint(label.rectTransform.TransformPoint(text.max));
+                Assert.That(lower.x, Is.GreaterThanOrEqualTo(inkLower.x), label.name);
+                Assert.That(lower.y, Is.GreaterThanOrEqualTo(inkLower.y), label.name);
+                Assert.That(upper.x, Is.LessThanOrEqualTo(inkUpper.x - 15f), label.name);
+                Assert.That(upper.y, Is.LessThanOrEqualTo(inkUpper.y), label.name);
+            }
         }
 
         [TestCase(false)]
@@ -748,6 +973,19 @@ namespace Overtime.Tests
         private void ResetDrill()
         {
             _director.Advance(0d, new TemporalInput(default, default, false, false, false, default(TemporalSelection), debugReset: true));
+        }
+
+        [Test]
+        public void WaitingNeverPaysChronoAndExplicitCreditsStillCap()
+        {
+            _director.Energy.Spend(10d);
+            Tick(120);
+            Assert.That(_director.Energy.Current, Is.EqualTo(90f));
+            _director.Energy.AddEnergy(8.5f);
+            Tick(120);
+            Assert.That(_director.Energy.Current, Is.EqualTo(98.5f));
+            _director.Energy.AddEnergy(3f);
+            Assert.That(_director.Energy.Current, Is.EqualTo(100f));
         }
 
         private void Tick(int ticks, TemporalInput input = default)

@@ -17,5 +17,5 @@ Use bold italic TMP numerals for the primary reading, small upright capitals for
 
 - The [HUD concept](HUD%20Direction.png) establishes the relative prominence of vitals, chronology and weapon data. The playable HUD uses an italic TMP display face, a gridded chronology and separate optics.
 - The generated print and temporal glyphs live in Assets/Resources. The four door reward pictograms share MERIDIAN Reward Icons.png and its existing two-by-two quadrant mapping. The weapon comparison plates are rendered from the attachment meshes.
-- Editable Blender scenes for the four ARC weapons, the four security archetypes and the Supervisor live in [ArtSource](../ArtSource). The modular sources include armor, weapon attachments and projectile forms.
+- Editable Blender scenes for the four ARC weapons, the four security archetypes live in [ArtSource](../ArtSource). The modular sources include armor, weapon attachments and projectile forms. [Executor EX-01](../Executor_EX01.blend) is the source for the three-phase encounter.
 - The [audio source notes](Audio%20Sources.md) cover the original WAVs and the mixer.

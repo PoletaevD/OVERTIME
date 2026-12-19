@@ -39,11 +39,39 @@ namespace Overtime
         PrecisionLock = 31,
         SteadyProcessing = 32,
         Scavenger = 33,
-        EmergencySupply = 34,
-        QuickChamber = 35,
+        Hourglass = 34,
+        FeedbackLoop = 35,
         BladeAndBullet = 36,
         MagneticExecution = 37,
-        Count = 38
+        MagneticField = 38,
+        Clockwork = 39,
+        Ricochet = 40,
+        AdsPierce = 41,
+        EnergyCapacity = 42,
+        HealthCapacity = 43,
+        MedkitChance = 44,
+        EnergyOrbChance = 45,
+        PickupMagnet = 46,
+        KnifePrimer = 47,
+        KnifeWave = 48,
+        KnifeSiphon = 49,
+        EnergyEfficiency = 50,
+        SlowBallistics = 51,
+        ShieldBreaker = 52,
+        LastRound = 53,
+        MagazineSize = 54,
+        GeneralDamage = 55,
+        CoinChance = 56,
+        RechargeShield = 57,
+        FastReload = 58,
+        GravityDamage = 59,
+        OrbMagazine = 60,
+        RewindBlast = 61,
+        LandingBlast = 62,
+        CoinValue = 63,
+        LastResort = 64,
+        SwapShot = 65,
+        Count = 66
     }
 
     internal enum UpgradeCategory
@@ -64,7 +92,9 @@ namespace Overtime
     {
         Common,
         Uncommon,
-        Rare
+        Rare,
+        Epic,
+        Legendary
     }
 
     [Serializable]
@@ -82,6 +112,35 @@ namespace Overtime
         [SerializeField, Min(0f)] private float _radius;
         [SerializeField, Min(0f)] private float _limit;
         [SerializeField] private Sprite _icon;
+        [SerializeField] private float[] _rankValues;
+        [SerializeField] private int _unit;
+        internal float ValueAt(int rank)
+        {
+            if (rank <= 0 || _rankValues == null || _rankValues.Length == 0) return 0f;
+            return _rankValues[Mathf.Min(rank, _rankValues.Length) - 1];
+        }
+        internal string ValueTextAt(int rank)
+        {
+            if (rank <= 0) return "—";
+            var n = ValueAt(rank);
+            var pct = Mathf.RoundToInt(n * 100f);
+            rank = Mathf.Min(rank, MaxLevel);
+            return _unit switch
+            {
+                1 => n == 1 ? "1 bounce" : $"{n:0} bounces",
+                2 => n == 1 ? "1 extra enemy" : $"{n:0} extra enemies",
+                3 => $"+{n:0} chrono",
+                4 => $"+{n:0} HP",
+                5 => $"{pct}% of knife damage",
+                6 => $"−{pct}% cost",
+                7 => rank == 1 ? "+1 weapon magazine increment" : "+2 weapon magazine increments",
+                8 => $"{n:0} shield HP",
+                9 => rank == 1 ? "1/3 magazine" : rank == 2 ? "1/2 magazine" : "full magazine",
+                10 => rank == 1 ? "Directive shot / 2.2 m" : rank == 2 ? "Termination shell / 2.6 m" : "Severance Mk II shot / 3.2 m",
+                11 => "1 revive • 50% HP • 60 shield",
+                _ => $"+{pct}%"
+            };
+        }
 
         internal UpgradeId Id => _id;
         internal string Title => _title;
@@ -94,22 +153,34 @@ namespace Overtime
         internal float Seconds => Mathf.Max(0f, _seconds);
         internal float Radius => Mathf.Max(0f, _radius);
         internal float Limit => Mathf.Max(0f, _limit);
-        internal Sprite Icon => _icon;
+        internal Sprite Icon => _icon != null ? _icon : _icon = Resources.Load<Sprite>("PerkIcons/" + _id);
     }
 
     internal sealed class RunUpgradeCatalog : ScriptableObject
     {
         [SerializeField] private RunUpgradeDefinition[] _definitions;
         [SerializeField] private Vector3 _rarityWeights = new(55f, 35f, 10f);
+        [SerializeField] private Vector2 _premiumWeights = new(6f, 2f);
         [SerializeField, Min(1f)] private float _synergyWeight = 1.35f;
         [SerializeField, Min(1f)] private float _maxSynergyWeight = 1.5f;
 
         internal RunUpgradeDefinition[] Definitions => _definitions;
+        internal RunUpgradeDefinition Lookup(UpgradeId id)
+        {
+            if (_definitions != null)
+                foreach (var def in _definitions) if (def != null && def.Id == id) return def;
+            return null;
+        }
         internal float SynergyWeight => Mathf.Clamp(_synergyWeight, 1f, Mathf.Max(1f, _maxSynergyWeight));
 
         internal float RarityWeight(UpgradeRarity rarity)
         {
-            return Mathf.Max(0f, _rarityWeights[(int)rarity]);
+            return Mathf.Max(0f, rarity switch
+            {
+                UpgradeRarity.Epic => _premiumWeights.x,
+                UpgradeRarity.Legendary => _premiumWeights.y,
+                _ => _rarityWeights[(int)rarity]
+            });
         }
     }
 }

@@ -145,12 +145,12 @@ namespace Overtime.Editor
                 Undo.RecordObject(effects, "Wire Recall Path Trace");
                 PlaygroundSceneBuilder.Wire(effects, "_playerTrace", trace);
 
-                SetDemoLabel(room, "Airlock 02A", "E  /  REWIND THE AIRLOCK", TemporalMode.Override);
+                SetDemoLabel(room, "Airlock 02A", "2  /  REWIND THE AIRLOCK", TemporalMode.Override);
                 var projectileHint = SetDemoLabel(room, "Projectile Lane Emitter", "SHIFT  /  SLOW PROJECTILES", TemporalMode.BulletTime);
                 Undo.RecordObject(projectileHint.transform, "Position Projectile Hint");
                 projectileHint.transform.localPosition += Vector3.right * 0.7f;
-                SetDemoLabel(room, "Destructible Test Target", "LMB  TEST SHOT  /  Q  RESTORE", TemporalMode.Reset);
-                var recallHint = PlaygroundArt.Label(room, "C  /  RECALL YOUR WALL RUN", new Vector3(4.35f, 4.36f, 3.68f), 0.24f, warm);
+                SetDemoLabel(room, "Destructible Test Target", "LMB  TEST SHOT  /  1  RESTORE", TemporalMode.Reset);
+                var recallHint = PlaygroundArt.Label(room, "3  /  RECALL YOUR WALL RUN", new Vector3(4.35f, 4.36f, 3.68f), 0.24f, warm);
                 Undo.RegisterCreatedObjectUndo(recallHint.gameObject, "Add Recall Route Hint");
             }
 

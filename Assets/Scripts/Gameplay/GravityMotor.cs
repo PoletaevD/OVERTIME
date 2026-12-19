@@ -19,6 +19,9 @@ namespace Overtime
         }
 
         private const float ContactProbeDistance = 0.12f;
+        private const float MinimumGroundDot = 0.69f;
+        private const float GroundBias = 2.4f;
+        private const float ShoveSpeed = 23f;
 
         [Header("Movement")]
         [SerializeField, Min(0.1f)] private float _walkSpeed = 9f;
@@ -68,10 +71,35 @@ namespace Overtime
         private bool _magnetic;
         private bool _holdingMagneticJump;
         private bool _waitForNewPress;
+        private bool _attachmentLockedUntilLanding;
+        private bool _encounterAttachmentLock;
+        private Vector3 _shoveRemaining;
+        private Transform _shoveSource;
 
         private RunUpgradeState _upgrades;
+        private DeadAirIngress _deadAirIngress;
+        internal void BindDeadAirIngress(DeadAirIngress ingress) => _deadAirIngress = ingress;
 
         internal Vector3 Velocity { get; private set; }
+        internal DeadAirSurfaceLock SurfaceLock { get; private set; }
+
+        internal void AddImpulse(Vector3 impulse)
+        {
+            Velocity += SurfaceLock == null ? impulse : Vector3.ProjectOnPlane(impulse, Up);
+        }
+
+        internal bool TryStartShove(Vector3 direction, float distance, Transform source)
+        {
+            if (SurfaceLock != null) return false;
+            if (_collision.Cast(_center, _orientation * Vector3.up, direction, distance, out _, source))
+            {
+                return false;
+            }
+
+            _shoveRemaining = direction * distance;
+            _shoveSource = source;
+            return true;
+        }
         internal Vector3 Up { get; private set; } = Vector3.up;
         internal Vector3 ContactNormal { get; private set; }
         internal Collider Surface { get; private set; }
@@ -82,9 +110,12 @@ namespace Overtime
         internal TransitionReason CurrentTransitionReason { get; private set; }
         internal bool Grounded => Surface != null;
         internal bool Magnetic => _magnetic;
+        internal bool AttachmentLockedUntilLanding => _attachmentLockedUntilLanding;
+        internal bool EncounterAttachmentLocked => SurfaceLock != null || _encounterAttachmentLock;
+        internal void SetEncounterAttachmentLock(bool locked) => _encounterAttachmentLock = locked;
         internal bool Transitioning => _rotationProgress < 1f;
         internal bool Obstructed { get; private set; }
-        internal float Speed => Vector3.ProjectOnPlane(Velocity, Up).magnitude;
+        internal float Speed => Vector3.ProjectOnPlane(Velocity, Grounded ? ContactNormal : Up).magnitude;
         private float MagneticSpeedMultiplier => _magnetic ? 1f + (_upgrades?.Bonus(UpgradeId.MagneticAcceleration) ?? 0f) : 1f;
         internal float MovementSpeed => _walkSpeed * MagneticSpeedMultiplier;
         internal float SpeedRatio => Mathf.Clamp01(Speed / MovementSpeed);
@@ -106,16 +137,51 @@ namespace Overtime
             ResetAt(transform.position, transform.rotation);
         }
 
+        private void OnDestroy() => DetachFromSurface();
+
+        internal void DetachFromSurface()
+        {
+            SurfaceLock?.ReleaseHull();
+            SurfaceLock = null;
+        }
+
+        internal void AttachToSurface(DeadAirSurfaceLock surface, bool seamless)
+        {
+            var inward = (surface.Center - _center).normalized;
+            if (inward == Vector3.zero) inward = Up;
+            var forward = _orientation * Vector3.forward;
+            var turn = GravityFrame.Transport(_orientation * Vector3.up, inward, forward);
+            var frame = Quaternion.LookRotation(GravityFrame.Tangent(turn * forward, inward), inward);
+            var tangent = Vector3.ProjectOnPlane(Velocity, inward);
+            var radius = Vector3.Distance(_center, surface.Center);
+            // The authored plate keeps the capsule a few millimetres INSIDE the analytic
+            // radius. Keep its exact position at hand-off; tiny settling follows in motion.
+            var position = seamless && radius <= surface.BodyRadius + .0005f
+                ? _center : surface.Center - inward * surface.BodyRadius;
+            ResetAt(position, frame);
+            SurfaceLock = surface;
+            _magnetic = true;
+            Surface = surface.Hull;
+            ContactNormal = Up;
+            _timeWithoutGround = 0f;
+            Velocity = tangent;
+        }
+
         internal void ResetAt(Vector3 position, Quaternion orientation)
         {
+            DetachFromSurface();
             _center = position;
             _orientation = orientation;
             Up = orientation * Vector3.up;
             Velocity = Vector3.zero;
+            _shoveRemaining = Vector3.zero;
+            _shoveSource = null;
             Surface = null;
             ContactNormal = Vector3.zero;
             Obstructed = false;
             _magnetic = false;
+            _attachmentLockedUntilLanding = false;
+            _encounterAttachmentLock = false;
             ClearMagneticHold();
             _waitForNewPress = false;
             JumpInFlight = false;
@@ -145,10 +211,13 @@ namespace Overtime
             _probe.TemporalCollision = collision;
         }
 
-        internal void Restore(in Snapshot snapshot)
+        internal bool Restore(in Snapshot snapshot)
         {
+            // A stale rewind must not enter, leave, or re-enter a different boss encounter.
+            if (snapshot.Lock != SurfaceLock) return false;
             snapshot.ApplyTo(this);
             transform.SetPositionAndRotation(_center, _orientation);
+            return true;
         }
 
         internal readonly struct Snapshot
@@ -171,8 +240,11 @@ namespace Overtime
             private readonly float _magneticHoldTime;
             private readonly bool _magnetic;
             private readonly bool _holdingMagneticJump;
+            private readonly bool _attachmentLockedUntilLanding;
             private readonly bool _waitForNewPress;
             private readonly Vector3 _velocity;
+            private readonly Vector3 _shoveRemaining;
+            private readonly Transform _shoveSource;
             private readonly Vector3 _up;
             private readonly Vector3 _contactNormal;
             private readonly Collider _surface;
@@ -182,9 +254,11 @@ namespace Overtime
             private readonly bool _obstructed;
 
             internal Vector3 Position { get; }
+            internal DeadAirSurfaceLock Lock { get; }
 
             internal Snapshot(GravityMotor motor)
             {
+                Lock = motor.SurfaceLock;
                 Position = motor._center;
                 _orientation = motor._orientation;
                 _rotationStart = motor._rotationStart;
@@ -204,8 +278,11 @@ namespace Overtime
                 _magneticHoldTime = motor._magneticHoldTime;
                 _magnetic = motor._magnetic;
                 _holdingMagneticJump = motor._holdingMagneticJump;
+                _attachmentLockedUntilLanding = motor._attachmentLockedUntilLanding;
                 _waitForNewPress = motor._waitForNewPress;
                 _velocity = motor.Velocity;
+                _shoveRemaining = motor._shoveRemaining;
+                _shoveSource = motor._shoveSource;
                 _up = motor.Up;
                 _contactNormal = motor.ContactNormal;
                 _surface = motor.Surface;
@@ -236,8 +313,11 @@ namespace Overtime
                 motor._magneticHoldTime = _magneticHoldTime;
                 motor._magnetic = _magnetic;
                 motor._holdingMagneticJump = _holdingMagneticJump;
+                motor._attachmentLockedUntilLanding = _attachmentLockedUntilLanding;
                 motor._waitForNewPress = _waitForNewPress;
                 motor.Velocity = _velocity;
+                motor._shoveRemaining = _shoveRemaining;
+                motor._shoveSource = _shoveSource;
                 motor.Up = _up;
                 motor.ContactNormal = _contactNormal;
                 motor.Surface = _surface;
@@ -248,16 +328,34 @@ namespace Overtime
             }
         }
 
+        internal bool DropFromMagneticSurface(Vector3 heading)
+        {
+            if (SurfaceLock != null) return false;
+            if (Vector3.Dot(Up, Vector3.up) > .95f) return false;
+            ChangeGravity(Vector3.up, heading, Vector3.zero, TransitionReason.ManualRelease);
+            Velocity += Vector3.down * 2f;
+            _attachmentLockedUntilLanding = true;
+            return true;
+        }
+
         internal void QueueJump()
         {
+            _jumpRemaining = _jumpBuffer;
+            if (SurfaceLock != null) return;
             _waitForNewPress = false;
             ClearMagneticHold();
             _holdingMagneticJump = _magnetic;
-            _jumpRemaining = _jumpBuffer;
         }
 
         internal void Step(Vector2 input, Vector3 heading, bool jumpHeld, float deltaTime)
         {
+            if (SurfaceLock is { } surface)
+            {
+                StepSurfaceLock(surface, input, heading, deltaTime);
+                return;
+            }
+
+            var shove = StepShove(deltaTime);
             _cornerReverseDelay = Mathf.Max(0f, _cornerReverseDelay - deltaTime);
             _reattachRemaining = Mathf.Max(0f, _reattachRemaining - deltaTime);
             if (!Transitioning)
@@ -306,6 +404,12 @@ namespace Overtime
                 _jumpRemaining = 0f;
                 hasSupport = false;
             }
+            else if (_magnetic && !JumpInFlight && !Transitioning && hasSupport && _cornerReverseDelay <= 0f &&
+                     support.collider.TryGetComponent<ExecutorGravityEnvelope>(out var envelope) && envelope.IsAdjacentFacet(Up, support.normal))
+            {
+                wish = ChangeGravity(support.normal, heading, wish, TransitionReason.InnerCorner);
+                hasSupport = false;
+            }
             else if (_magnetic && !JumpInFlight)
             {
                 hasSupport = FollowSurface(heading, ref wish, hasSupport, out coastPastEdge);
@@ -323,7 +427,14 @@ namespace Overtime
             }
 
             UpdateCapsuleRotation(deltaTime);
-            var velocity = Accelerate(wish, hasSupport, coastPastEdge, deltaTime);
+            var followSlope = hasSupport && !Transitioning && !coastPastEdge && Vector3.Dot(support.normal, Up) < 0.99999f;
+            var velocity = followSlope
+                ? AccelerateOnSlope(wish, support.normal, deltaTime)
+                : Accelerate(wish, hasSupport, coastPastEdge, deltaTime);
+            if (shove != Vector3.zero)
+            {
+                velocity -= shove * Mathf.Min(0f, Vector3.Dot(velocity, shove));
+            }
             if (liftOff)
             {
                 velocity = Vector3.ProjectOnPlane(velocity, Up) + Up * _jumpSpeed;
@@ -333,20 +444,107 @@ namespace Overtime
             var downwardSpeed = Mathf.Max(0f, Vector3.Dot(-Up, velocity));
             Obstructed = _collision.Move(ref _center, _orientation * Vector3.up, ref velocity, deltaTime);
             Velocity = velocity;
-            UpdateContact(downwardSpeed);
+            UpdateContact(downwardSpeed, followSlope, deltaTime);
             transform.SetPositionAndRotation(_center, _orientation);
+        }
+
+        private void StepSurfaceLock(DeadAirSurfaceLock surface, Vector2 input, Vector3 heading, float deltaTime)
+        {
+            if (deltaTime <= 0f) return;
+
+            var bodyRadius = surface.BodyRadius;
+            var orbit = Mathf.Min(bodyRadius, Vector3.Distance(_center, surface.Center));
+            var liftOff = Grounded && !JumpInFlight && _jumpRemaining > 0f;
+            var radialSpeed = JumpInFlight ? Vector3.Dot(Velocity, Up) : 0f;
+            if (liftOff)
+            {
+                // Up points into the arena, including at the ceiling. Keep the analytic
+                // frame well away from its singularity even with an unusually small arena.
+                var maxLift = Mathf.Max(0f, orbit - bodyRadius * .5f);
+                radialSpeed = Mathf.Min(_jumpSpeed, Mathf.Sqrt(2f * _gravityForce * maxLift));
+                JumpInFlight = true;
+                CurrentTransitionReason = TransitionReason.Jump;
+                _timeWithoutGround = float.PositiveInfinity;
+                _jumpRemaining = 0f;
+                Surface = null;
+                ContactNormal = Vector3.zero;
+            }
+
+            _jumpRemaining = Mathf.Max(0f, _jumpRemaining - deltaTime);
+            var airborne = JumpInFlight;
+            var direction = GravityFrame.MoveDirection(input, heading, Up);
+            var tangent = airborne
+                ? Vector3.ProjectOnPlane(Accelerate(direction, false, false, deltaTime), Up)
+                : AccelerateOnSlope(direction, Up, deltaTime);
+
+            var nextOrbit = Mathf.MoveTowards(orbit, bodyRadius, .22f * deltaTime);
+            var landed = false;
+            if (airborne)
+            {
+                var gravity = radialSpeed > 0f ? _gravityForce : _attachmentAcceleration;
+                radialSpeed = Mathf.Max(-35f, radialSpeed - gravity * deltaTime);
+                nextOrbit = Mathf.Max(bodyRadius * .5f, orbit - radialSpeed * deltaTime);
+                landed = radialSpeed <= 0f && nextOrbit >= bodyRadius;
+                if (landed)
+                {
+                    nextOrbit = bodyRadius;
+                    JumpInFlight = false;
+                    Surface = surface.Hull;
+                    _timeWithoutGround = 0f;
+                }
+            }
+
+            var travelRadius = airborne ? (orbit + nextOrbit) * .5f : bodyRadius;
+            _orientation = surface.Travel(_orientation, ref tangent, travelRadius, deltaTime);
+            Up = _orientation * Vector3.up;
+            ContactNormal = Grounded ? Up : Vector3.zero;
+            _center = surface.Center - Up * nextOrbit;
+            Velocity = tangent + (landed ? Vector3.zero : radialSpeed * Up);
+            transform.SetPositionAndRotation(_center, _orientation);
+
+            if (liftOff) Jumped?.Invoke();
+            if (landed && -radialSpeed > 1.8f) Landed?.Invoke(Mathf.Clamp01(-radialSpeed / 12f));
+        }
+
+        private Vector3 StepShove(float deltaTime)
+        {
+            if (_shoveRemaining == Vector3.zero)
+            {
+                return Vector3.zero;
+            }
+
+            var direction = _shoveRemaining.normalized;
+            var displacement = Vector3.ClampMagnitude(_shoveRemaining, ShoveSpeed * deltaTime);
+            _shoveRemaining -= displacement;
+            _collision.Move(ref _center, _orientation * Vector3.up, ref displacement, 1f, _shoveSource);
+            if (_shoveRemaining.sqrMagnitude < .000001f)
+            {
+                _shoveRemaining = Vector3.zero;
+                _shoveSource = null;
+            }
+            return direction;
         }
 
         private bool UpdateManualCandidate(Vector3 wish, Vector3 heading, bool jumpHeld, float deltaTime)
         {
-            var aim = wish.sqrMagnitude > 0.01f ? wish.normalized : GravityFrame.Tangent(heading, Up);
-            if (!jumpHeld || _magnetic || _waitForNewPress || Transitioning || _reattachRemaining > 0f || !_probe.FindManual(_center, Up, aim, _detectionDistance, _transitionSensitivity, _normalHysteresis, out var candidate))
+            var aim = GravityFrame.Tangent(heading, Up);
+            if (!jumpHeld || _attachmentLockedUntilLanding || _encounterAttachmentLock || _magnetic || _waitForNewPress ||
+                Transitioning || _reattachRemaining > 0f || _deadAirIngress != null && _deadAirIngress.BlocksSurfaceGesture(_center))
             {
                 ClearManualCandidate();
                 return false;
             }
 
-            if (_manualCandidate.collider != candidate.collider || Vector3.Dot(_manualCandidate.normal, candidate.normal) < 0.99f)
+            // A walkable ramp shouldn't consume Jump as a wall-attachment gesture.
+            var attachmentDot = Mathf.Min(MinimumGroundDot, _normalHysteresis);
+            if (!_probe.FindManual(_center, Up, aim, _detectionDistance, _transitionSensitivity, attachmentDot, out var candidate) &&
+                (wish.sqrMagnitude <= .01f || !_probe.FindManual(_center, Up, wish.normalized, _detectionDistance, _transitionSensitivity, attachmentDot, out candidate)))
+            {
+                ClearManualCandidate();
+                return false;
+            }
+
+            if (!GravitySurfaceProbe.SamePlane(_manualCandidate, candidate))
             {
                 _holdTime = 0f;
             }
@@ -365,7 +563,8 @@ namespace Overtime
         private bool FollowSurface(Vector3 heading, ref Vector3 wish, bool hasSupport, out bool coastPastEdge)
         {
             coastPastEdge = false;
-            if (FindAutomaticCorner(wish, Vector3.ProjectOnPlane(Velocity, Up), out var next, out var outer))
+            if (FindAutomaticCorner(wish, Vector3.ProjectOnPlane(Velocity, Up), out var next, out var outer) ||
+                hasSupport && !Transitioning && FindBlockedInnerCorner(wish, out next, out outer))
             {
                 AutomaticCandidate = next.collider;
                 coastPastEdge = !HasCornerClearance(next, outer);
@@ -441,6 +640,28 @@ namespace Overtime
             }
 
             var hasFooting = _probe.HasFooting(_center, Up, _lastSupport.point, _normalHysteresis);
+            return TryFindCorner(travel, desired, hasFooting, out next, out outer);
+        }
+
+        private bool FindBlockedInnerCorner(Vector3 wish, out RaycastHit next, out bool outer)
+        {
+            next = default;
+            outer = false;
+            if (_lastSupport.collider == null || !Obstructed || wish.sqrMagnitude <= .001f)
+            {
+                return false;
+            }
+
+            // A real obstruction can remove all approach speed before the automatic
+            // turn has enough momentum. Recover only onto the connected blocking face.
+            var travel = wish.normalized;
+            return _collision.Cast(_center, _orientation * Vector3.up, travel, ContactProbeDistance, out var obstruction) &&
+                TryFindCorner(travel, travel, true, out next, out outer) &&
+                obstruction.collider == next.collider && Vector3.Dot(obstruction.normal, next.normal) >= _normalHysteresis;
+        }
+
+        private bool TryFindCorner(Vector3 travel, Vector3 desired, bool hasFooting, out RaycastHit next, out bool outer)
+        {
             if (!_probe.FindCorner(_center, Up, travel, desired, _lastSupport.point, _automaticCornerDetectionDistance, _normalHysteresis, hasFooting, out next, out outer))
             {
                 return false;
@@ -466,6 +687,17 @@ namespace Overtime
             return transportedWish;
         }
 
+        private Vector3 AccelerateOnSlope(Vector3 wish, Vector3 normal, float deltaTime)
+        {
+            // Raise only the local vertical component: ordinary projection would steer diagonal input
+            // across the hill. Preserve analog magnitude and accelerate in metres along the surface.
+            var tangent = wish - Up * (Vector3.Dot(wish, normal) / Vector3.Dot(Up, normal));
+            var goal = tangent.normalized * (MovementSpeed * wish.magnitude);
+            var current = Vector3.ProjectOnPlane(Velocity, normal);
+            var rate = wish.sqrMagnitude > 0.001f ? _acceleration : _deceleration;
+            return Vector3.ClampMagnitude(Vector3.MoveTowards(current, goal, rate * deltaTime), _maximumSpeed * MagneticSpeedMultiplier);
+        }
+
         private Vector3 Accelerate(Vector3 wish, bool hasSupport, bool coastPastEdge, float deltaTime)
         {
             var vertical = Vector3.Dot(Velocity, Up);
@@ -474,7 +706,11 @@ namespace Overtime
             if (wish.sqrMagnitude > 0.001f || hasSupport)
             {
                 var rate = wish.sqrMagnitude > 0.001f ? _acceleration : _deceleration;
-                horizontal = Vector3.MoveTowards(horizontal, target, rate * (hasSupport ? 1f : _airControl) * deltaTime);
+                var control = hasSupport ? 1f : _airControl;
+                // Let deliberate counter-steering brake a jump sooner without adding air top speed.
+                if (!hasSupport && control > 0f && Vector3.Dot(horizontal, wish) < -.25f)
+                    control = Mathf.Min(1f, control * 1.5f);
+                horizontal = Vector3.MoveTowards(horizontal, target, rate * control * deltaTime);
             }
 
             var gravity = _magnetic && vertical <= 0f ? _attachmentAcceleration : _gravityForce;
@@ -484,7 +720,7 @@ namespace Overtime
             }
             else
             {
-                vertical = hasSupport ? -2.4f : Mathf.Max(-35f, vertical - gravity * deltaTime);
+                vertical = hasSupport ? -GroundBias : Mathf.Max(-35f, vertical - gravity * deltaTime);
             }
 
             return Vector3.ClampMagnitude(horizontal, _maximumSpeed * MagneticSpeedMultiplier) + Up * vertical;
@@ -494,7 +730,7 @@ namespace Overtime
         {
             var axis = _orientation * Vector3.up;
             hit = default;
-            return (!JumpInFlight || Vector3.Dot(Velocity, Up) <= 0f) && _collision.Cast(_center, axis, -Up, ContactProbeDistance, out hit) && Vector3.Dot(hit.normal, Up) > 0.69f;
+            return (!JumpInFlight || Vector3.Dot(Velocity, Up) <= 0f) && _collision.Cast(_center, axis, -Up, ContactProbeDistance, out hit, minimumOpposition: MinimumGroundDot);
         }
 
         private void RememberSupport(RaycastHit support)
@@ -506,7 +742,7 @@ namespace Overtime
             }
         }
 
-        private void UpdateContact(float downwardSpeed)
+        private void UpdateContact(float downwardSpeed, bool followSlope, float deltaTime)
         {
             var wasGrounded = Grounded;
             if (!FindSupport(out var ground))
@@ -516,8 +752,17 @@ namespace Overtime
                 return;
             }
 
+            // Keep adhesion separate from velocity. Feeding the floor bias into the collision
+            // projection each tick cancels uphill acceleration and makes an idle capsule slide.
+            if (followSlope)
+            {
+                var gap = Mathf.Max(0f, ground.distance - CapsuleCollision.Skin);
+                _center -= Up * Mathf.Min(gap, GroundBias * deltaTime);
+            }
+
             Surface = ground.collider;
             ContactNormal = ground.normal;
+            if (Vector3.Dot(ground.normal, Vector3.up) > .72f) _attachmentLockedUntilLanding = false;
             RememberSupport(ground);
             JumpInFlight = false;
             if (!wasGrounded && downwardSpeed > 1.8f)

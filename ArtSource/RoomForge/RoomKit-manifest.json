@@ -1,0 +1,1497 @@
+{
+  "version": 1,
+  "units": "metres",
+  "coordinates": "Unity xyz. Wall front = +Z; floor contact local y=0; wall back at z=0. Props centred at ground. Decorative meshes only. Generator owns collision. Floors/caps can be scaled by the client.",
+  "families": [
+    "Workfloor",
+    "Boardroom",
+    "Dispatch",
+    "TapeArchive",
+    "Relay",
+    "Coolant"
+  ],
+  "models": [
+    {
+      "family": "Workfloor",
+      "module": "WallA",
+      "meaning": "WallA",
+      "resource": "RoomKits/Workfloor/WallA",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.08
+      ],
+      "vertices": 96,
+      "triangles": 144,
+      "sha256": "efb843842c8a5bef4b5d235c20c7b30d94b8c4397dab63533ab9929607c7575e"
+    },
+    {
+      "family": "Workfloor",
+      "module": "WallB",
+      "meaning": "WallB",
+      "resource": "RoomKits/Workfloor/WallB",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.065
+      ],
+      "vertices": 128,
+      "triangles": 192,
+      "sha256": "0c81482722dff1f85486c938bbef58e6f4504c70cc7a2a6dce0106c3cf81cca7"
+    },
+    {
+      "family": "Workfloor",
+      "module": "Floor",
+      "meaning": "Floor",
+      "resource": "RoomKits/Workfloor/Floor",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.001,
+        2.0
+      ],
+      "vertices": 56,
+      "triangles": 84,
+      "sha256": "d4fbbb404be58cfae63c9e5935cbeb46b34d07953cfcaa880812816dd5e64943"
+    },
+    {
+      "family": "Workfloor",
+      "module": "FloorB",
+      "meaning": "FloorB",
+      "resource": "RoomKits/Workfloor/FloorB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.001,
+        2.0
+      ],
+      "vertices": 56,
+      "triangles": 84,
+      "sha256": "6ffc833c07c907e96cb2be2aa253688a9ba5924a52776d287fb4ac27803ae1bd"
+    },
+    {
+      "family": "Workfloor",
+      "module": "Ceiling",
+      "meaning": "Ceiling",
+      "resource": "RoomKits/Workfloor/Ceiling",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.15,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 88,
+      "triangles": 132,
+      "sha256": "2d29a9d314b248313ee3c8d14bd4b54c1e647bcb6f714607ce78b2d34dda968e"
+    },
+    {
+      "family": "Workfloor",
+      "module": "CeilingB",
+      "meaning": "CeilingB",
+      "resource": "RoomKits/Workfloor/CeilingB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.213,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 120,
+      "triangles": 188,
+      "sha256": "eafe611fdc319c012574daac7dbdd66f02f560c8444df0f4a932e18c5aef5ec9"
+    },
+    {
+      "family": "Workfloor",
+      "module": "Portal",
+      "meaning": "Portal",
+      "resource": "RoomKits/Workfloor/Portal",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.135
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.187
+      ],
+      "vertices": 96,
+      "triangles": 156,
+      "sha256": "2cdde24213839170bc34cd7b4e07b411cad5bd0b476e08c9a9927ec9d68cab07"
+    },
+    {
+      "family": "Workfloor",
+      "module": "Divider",
+      "meaning": "Divider",
+      "resource": "RoomKits/Workfloor/Divider",
+      "unityMinimumXYZ": [
+        -1.74,
+        0.0,
+        -0.19
+      ],
+      "unityMaximumXYZ": [
+        1.74,
+        1.81,
+        0.19
+      ],
+      "vertices": 96,
+      "triangles": 164,
+      "sha256": "f9c6f0bb32b55a5a6370ff603bf0387160a166e040281522427bfa129be9b600"
+    },
+    {
+      "family": "Workfloor",
+      "module": "Light",
+      "meaning": "Light",
+      "resource": "RoomKits/Workfloor/Light",
+      "unityMinimumXYZ": [
+        -1.15,
+        -0.2435,
+        -0.28
+      ],
+      "unityMaximumXYZ": [
+        1.15,
+        0.0,
+        0.28
+      ],
+      "vertices": 64,
+      "triangles": 112,
+      "sha256": "50f496f1facb0e371357ca071c80ce883d46b56bfac272a0b28bbc9f24e33660"
+    },
+    {
+      "family": "Workfloor",
+      "module": "AnchorA",
+      "meaning": "paired clerical workstation",
+      "resource": "RoomKits/Workfloor/AnchorA",
+      "unityMinimumXYZ": [
+        -1.5286,
+        0.0,
+        -0.7092
+      ],
+      "unityMaximumXYZ": [
+        1.5286,
+        1.5,
+        0.7092
+      ],
+      "vertices": 1316,
+      "triangles": 2292,
+      "sha256": "be8cf3ea2f640c048ec758afe135f59dbd1843cae06e5acfdf40a657e38b3bf7"
+    },
+    {
+      "family": "Workfloor",
+      "module": "AnchorB",
+      "meaning": "file credenza and plant",
+      "resource": "RoomKits/Workfloor/AnchorB",
+      "unityMinimumXYZ": [
+        -0.8619,
+        0.0,
+        -0.3341
+      ],
+      "unityMaximumXYZ": [
+        0.8619,
+        1.25,
+        0.3341
+      ],
+      "vertices": 514,
+      "triangles": 844,
+      "sha256": "990fecb4190ab20eea238639447ab70d2bb06e604ac904c19d962ee91a6bb36a"
+    },
+    {
+      "family": "Workfloor",
+      "module": "Service",
+      "meaning": "tea and paper trolley",
+      "resource": "RoomKits/Workfloor/Service",
+      "unityMinimumXYZ": [
+        -0.5201,
+        0.0,
+        -0.3107
+      ],
+      "unityMaximumXYZ": [
+        0.5201,
+        1.15,
+        0.3107
+      ],
+      "vertices": 492,
+      "triangles": 868,
+      "sha256": "a42df5fb5ab833d08ee3197f8fcaaae3d36e58a41e8cc87b2a97fdd1a5d51224"
+    },
+    {
+      "family": "Workfloor",
+      "module": "AnchorC",
+      "meaning": "printer",
+      "resource": "RoomKits/Workfloor/AnchorC",
+      "unityMinimumXYZ": [
+        -0.415,
+        0.0,
+        -0.34
+      ],
+      "unityMaximumXYZ": [
+        0.415,
+        1.35,
+        0.34
+      ],
+      "vertices": 160,
+      "triangles": 260,
+      "sha256": "112498a25373ed53358131216170a896017c840d0dbdf10384df2f80877e8619"
+    },
+    {
+      "family": "Boardroom",
+      "module": "WallA",
+      "meaning": "WallA",
+      "resource": "RoomKits/Boardroom/WallA",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.1675
+      ],
+      "vertices": 272,
+      "triangles": 416,
+      "sha256": "de01fb0e914613554f946b3ec1bdee509effcf87ee97b3946b860451177dc502"
+    },
+    {
+      "family": "Boardroom",
+      "module": "WallB",
+      "meaning": "WallB",
+      "resource": "RoomKits/Boardroom/WallB",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.085
+      ],
+      "vertices": 328,
+      "triangles": 492,
+      "sha256": "b3aa2c79e85019fea9f83e82b8155cca5082817ff91fe88d6799f8cb2f41a8b8"
+    },
+    {
+      "family": "Boardroom",
+      "module": "Floor",
+      "meaning": "Floor",
+      "resource": "RoomKits/Boardroom/Floor",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.0011,
+        2.0
+      ],
+      "vertices": 32,
+      "triangles": 48,
+      "sha256": "fb6157fa9a78cc57a362a2f1a6daa8170c9ee9e63c944e373975c75c3ade6f02"
+    },
+    {
+      "family": "Boardroom",
+      "module": "FloorB",
+      "meaning": "FloorB",
+      "resource": "RoomKits/Boardroom/FloorB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.0011,
+        2.0
+      ],
+      "vertices": 32,
+      "triangles": 48,
+      "sha256": "f68e543d5f8ca244e38cd0fc8e944ae51867047ce5f3a4fe4611247bc9d2c3f7"
+    },
+    {
+      "family": "Boardroom",
+      "module": "Ceiling",
+      "meaning": "Ceiling",
+      "resource": "RoomKits/Boardroom/Ceiling",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.15,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 88,
+      "triangles": 132,
+      "sha256": "c1be975157c1f36d86feb7d34464dc7376193f6c1f9161c39d140e5243a3a6af"
+    },
+    {
+      "family": "Boardroom",
+      "module": "CeilingB",
+      "meaning": "CeilingB",
+      "resource": "RoomKits/Boardroom/CeilingB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.213,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 120,
+      "triangles": 188,
+      "sha256": "8abfcd61e640d2e1bdd057473351f8d50ffd714a02dd4b38c9a9501f80dc4ebf"
+    },
+    {
+      "family": "Boardroom",
+      "module": "Portal",
+      "meaning": "Portal",
+      "resource": "RoomKits/Boardroom/Portal",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.135
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.187
+      ],
+      "vertices": 96,
+      "triangles": 156,
+      "sha256": "19718007b2670b2ff493721f3808c17baf2da0632551853cd9f65de9bf0e1b9e"
+    },
+    {
+      "family": "Boardroom",
+      "module": "Divider",
+      "meaning": "Divider",
+      "resource": "RoomKits/Boardroom/Divider",
+      "unityMinimumXYZ": [
+        -1.74,
+        0.0,
+        -0.19
+      ],
+      "unityMaximumXYZ": [
+        1.74,
+        1.81,
+        0.19
+      ],
+      "vertices": 240,
+      "triangles": 380,
+      "sha256": "857886bd3051291c8ed8e84c0648ce10707f293284c30b81fea2a0e68146c11e"
+    },
+    {
+      "family": "Boardroom",
+      "module": "Light",
+      "meaning": "Light",
+      "resource": "RoomKits/Boardroom/Light",
+      "unityMinimumXYZ": [
+        -1.09,
+        -0.324,
+        -0.31
+      ],
+      "unityMaximumXYZ": [
+        1.09,
+        -0.001,
+        0.31
+      ],
+      "vertices": 208,
+      "triangles": 388,
+      "sha256": "49edb080d208b4b5a5a8325cbfec31f3e3f41c907e381227c99202c40ff465c3"
+    },
+    {
+      "family": "Boardroom",
+      "module": "AnchorA",
+      "meaning": "conference table with six seats",
+      "resource": "RoomKits/Boardroom/AnchorA",
+      "unityMinimumXYZ": [
+        -1.69,
+        0.0,
+        -1.1425
+      ],
+      "unityMaximumXYZ": [
+        1.69,
+        1.06,
+        1.1425
+      ],
+      "vertices": 2384,
+      "triangles": 4268,
+      "sha256": "51bda218d3100a91f24f1c9f42bb107a3cd42b574609f1b066b9de346d00645c"
+    },
+    {
+      "family": "Boardroom",
+      "module": "AnchorB",
+      "meaning": "projection cabinet",
+      "resource": "RoomKits/Boardroom/AnchorB",
+      "unityMinimumXYZ": [
+        -1.365,
+        0.0,
+        -0.2985
+      ],
+      "unityMaximumXYZ": [
+        1.365,
+        2.12,
+        0.2985
+      ],
+      "vertices": 144,
+      "triangles": 232,
+      "sha256": "8a4d5ba6f8c21cf2e70b049e0f724e37fee004dc3bfa292d3a8c02f929238cb8"
+    },
+    {
+      "family": "Boardroom",
+      "module": "Service",
+      "meaning": "voting trolley",
+      "resource": "RoomKits/Boardroom/Service",
+      "unityMinimumXYZ": [
+        -0.4929,
+        0.0,
+        -0.2614
+      ],
+      "unityMaximumXYZ": [
+        0.4929,
+        1.2,
+        0.2614
+      ],
+      "vertices": 484,
+      "triangles": 860,
+      "sha256": "848510bc8d699a36cec2177b9ceb27e2d96bb48d8bf4084efb268506c9c32502"
+    },
+    {
+      "family": "Boardroom",
+      "module": "AnchorC",
+      "meaning": "planter",
+      "resource": "RoomKits/Boardroom/AnchorC",
+      "unityMinimumXYZ": [
+        -0.3342,
+        0.0,
+        -0.4242
+      ],
+      "unityMaximumXYZ": [
+        0.3342,
+        0.699,
+        0.4242
+      ],
+      "vertices": 218,
+      "triangles": 368,
+      "sha256": "d8a0d6feb608ac88e019fe98c78dbb61c27451a5f6a0feefc79c455db83a7203"
+    },
+    {
+      "family": "Dispatch",
+      "module": "WallA",
+      "meaning": "WallA",
+      "resource": "RoomKits/Dispatch/WallA",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.114
+      ],
+      "vertices": 160,
+      "triangles": 240,
+      "sha256": "3c89689124c1cd6821099a04c4a2bb075eea301c58a9c20ee6b5f5ae3365cc4a"
+    },
+    {
+      "family": "Dispatch",
+      "module": "WallB",
+      "meaning": "WallB",
+      "resource": "RoomKits/Dispatch/WallB",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.114
+      ],
+      "vertices": 176,
+      "triangles": 264,
+      "sha256": "318dda8d36dcf96b06c426f4cd52ff36c8db96211ca061ee4c591b0477cae6d5"
+    },
+    {
+      "family": "Dispatch",
+      "module": "Floor",
+      "meaning": "Floor",
+      "resource": "RoomKits/Dispatch/Floor",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.002,
+        2.0
+      ],
+      "vertices": 24,
+      "triangles": 36,
+      "sha256": "a70a1d8c687008083133c5dbe2ca29a6ab33f79156cb9b2c4df284be47c33be6"
+    },
+    {
+      "family": "Dispatch",
+      "module": "FloorB",
+      "meaning": "FloorB",
+      "resource": "RoomKits/Dispatch/FloorB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.002,
+        2.0
+      ],
+      "vertices": 32,
+      "triangles": 48,
+      "sha256": "95f6bece55c5b0ce68460767aa5dae442a4c8cc8c7dbe18b114a9b0c1c618e0b"
+    },
+    {
+      "family": "Dispatch",
+      "module": "Ceiling",
+      "meaning": "Ceiling",
+      "resource": "RoomKits/Dispatch/Ceiling",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.15,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 88,
+      "triangles": 132,
+      "sha256": "06140c6f2fc9f4652ddce7aef28b5f761d2006c8a84d8420072706160378cb1c"
+    },
+    {
+      "family": "Dispatch",
+      "module": "CeilingB",
+      "meaning": "CeilingB",
+      "resource": "RoomKits/Dispatch/CeilingB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.213,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 120,
+      "triangles": 188,
+      "sha256": "bcac89a1ce8eff481211f3c7f26956f2d1d839ee04d8b0febef3dc5f73924472"
+    },
+    {
+      "family": "Dispatch",
+      "module": "Portal",
+      "meaning": "Portal",
+      "resource": "RoomKits/Dispatch/Portal",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.135
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.187
+      ],
+      "vertices": 96,
+      "triangles": 156,
+      "sha256": "e9e1ba4d85a806c01dc710cea22a5ed3f7fa61d2986c4b49a82c10f2283d2149"
+    },
+    {
+      "family": "Dispatch",
+      "module": "Divider",
+      "meaning": "Divider",
+      "resource": "RoomKits/Dispatch/Divider",
+      "unityMinimumXYZ": [
+        -1.74,
+        0.0,
+        -0.19
+      ],
+      "unityMaximumXYZ": [
+        1.74,
+        1.81,
+        0.19
+      ],
+      "vertices": 240,
+      "triangles": 380,
+      "sha256": "95a92f38f5dd276d30ad796baee0f8afa008fbde193b9b30145d51e872f29e94"
+    },
+    {
+      "family": "Dispatch",
+      "module": "Light",
+      "meaning": "Light",
+      "resource": "RoomKits/Dispatch/Light",
+      "unityMinimumXYZ": [
+        -1.15,
+        -0.2435,
+        -0.28
+      ],
+      "unityMaximumXYZ": [
+        1.15,
+        0.0,
+        0.28
+      ],
+      "vertices": 64,
+      "triangles": 112,
+      "sha256": "bede2af4053204114b78081c3a48aef4e9d5f6ca33212bf7347c6fd19014af2c"
+    },
+    {
+      "family": "Dispatch",
+      "module": "AnchorA",
+      "meaning": "parcel roller belt",
+      "resource": "RoomKits/Dispatch/AnchorA",
+      "unityMinimumXYZ": [
+        -1.695,
+        0.0,
+        -0.6925
+      ],
+      "unityMaximumXYZ": [
+        1.695,
+        1.29,
+        0.6925
+      ],
+      "vertices": 556,
+      "triangles": 968,
+      "sha256": "ee7a7113bda769214b566d8d5f335d920976d23e4f0cb7778cd93d810fe91b6d"
+    },
+    {
+      "family": "Dispatch",
+      "module": "AnchorB",
+      "meaning": "sorting cubbies",
+      "resource": "RoomKits/Dispatch/AnchorB",
+      "unityMinimumXYZ": [
+        -1.095,
+        0.0,
+        -0.4975
+      ],
+      "unityMaximumXYZ": [
+        1.095,
+        1.545,
+        0.4975
+      ],
+      "vertices": 376,
+      "triangles": 616,
+      "sha256": "c1566b857150526ef5e4f97515954f2197924a45f7381845ff2319b36f0c6f77"
+    },
+    {
+      "family": "Dispatch",
+      "module": "Service",
+      "meaning": "mailer cage cart",
+      "resource": "RoomKits/Dispatch/Service",
+      "unityMinimumXYZ": [
+        -0.66,
+        0.0,
+        -0.41
+      ],
+      "unityMaximumXYZ": [
+        0.66,
+        1.58,
+        0.41
+      ],
+      "vertices": 892,
+      "triangles": 1588,
+      "sha256": "717458614b447e141345aac4f02c34fa546cd64932bcaa1ca391da69a59d0e6f"
+    },
+    {
+      "family": "Dispatch",
+      "module": "AnchorC",
+      "meaning": "stacked pallet",
+      "resource": "RoomKits/Dispatch/AnchorC",
+      "unityMinimumXYZ": [
+        -0.74,
+        0.0,
+        -0.5
+      ],
+      "unityMaximumXYZ": [
+        0.74,
+        0.941,
+        0.5
+      ],
+      "vertices": 168,
+      "triangles": 272,
+      "sha256": "8b23d93df0d078d416f71fee25d88090c097073f6368e5fc8f43e1f9496c421e"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "WallA",
+      "meaning": "WallA",
+      "resource": "RoomKits/TapeArchive/WallA",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.153
+      ],
+      "vertices": 132,
+      "triangles": 216,
+      "sha256": "ce6b98de5cf6fa6f56d1aeb9cb94d5dff6fc94abd1dcd17052020776d12c52b5"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "WallB",
+      "meaning": "WallB",
+      "resource": "RoomKits/TapeArchive/WallB",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.102
+      ],
+      "vertices": 216,
+      "triangles": 324,
+      "sha256": "a4b0edbf86cdd7a19c7a048697f471d63e7fd8c0433b36b735d50417c8d3eaa8"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "Floor",
+      "meaning": "Floor",
+      "resource": "RoomKits/TapeArchive/Floor",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.0055,
+        2.0
+      ],
+      "vertices": 272,
+      "triangles": 416,
+      "sha256": "d8385d0bd55451081d6b61b23367ec6a66cf438c922a5b3e2dc6e45d877a156e"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "FloorB",
+      "meaning": "FloorB",
+      "resource": "RoomKits/TapeArchive/FloorB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.0055,
+        2.0
+      ],
+      "vertices": 320,
+      "triangles": 488,
+      "sha256": "402b24a8a46502c65c92439f3b354ccdf35fc0355a06e3af95ff7e8af9cc7c92"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "Ceiling",
+      "meaning": "Ceiling",
+      "resource": "RoomKits/TapeArchive/Ceiling",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.205,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 72,
+      "triangles": 108,
+      "sha256": "b7c9ca9e35291faece5769684dd3454dd00345e1738fdca0092f25b437820de4"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "CeilingB",
+      "meaning": "CeilingB",
+      "resource": "RoomKits/TapeArchive/CeilingB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.213,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 104,
+      "triangles": 164,
+      "sha256": "919a145360eb3bc361b6912da3961df0e7a75a2a12d7546681d1ad98083c864b"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "Portal",
+      "meaning": "Portal",
+      "resource": "RoomKits/TapeArchive/Portal",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.135
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.187
+      ],
+      "vertices": 96,
+      "triangles": 156,
+      "sha256": "d43c7f1b133f82be14092156df74bc09457021536bed00b3f3ae7ba5295057eb"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "Divider",
+      "meaning": "Divider",
+      "resource": "RoomKits/TapeArchive/Divider",
+      "unityMinimumXYZ": [
+        -1.74,
+        0.0,
+        -0.19
+      ],
+      "unityMaximumXYZ": [
+        1.74,
+        1.81,
+        0.19
+      ],
+      "vertices": 240,
+      "triangles": 380,
+      "sha256": "86f172fd939bf7931f463e3c7835eef058ad8791b93348a1f75898764b534c19"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "Light",
+      "meaning": "Light",
+      "resource": "RoomKits/TapeArchive/Light",
+      "unityMinimumXYZ": [
+        -1.15,
+        -0.284,
+        -0.28
+      ],
+      "unityMaximumXYZ": [
+        1.15,
+        0.0,
+        0.28
+      ],
+      "vertices": 104,
+      "triangles": 172,
+      "sha256": "2bd8d8242d2bf3132ca90e5ad5d3eb8daeacb2160e08e010700ad70042518f77"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "AnchorA",
+      "meaning": "tape bank",
+      "resource": "RoomKits/TapeArchive/AnchorA",
+      "unityMinimumXYZ": [
+        -0.9625,
+        0.0,
+        -0.419
+      ],
+      "unityMaximumXYZ": [
+        0.9625,
+        2.72,
+        0.419
+      ],
+      "vertices": 1248,
+      "triangles": 2224,
+      "sha256": "f085b2a947d33fe6d4bca5e608c521fe14e386174c70f5b8000665b0a49d1825"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "AnchorB",
+      "meaning": "reel inspection desk",
+      "resource": "RoomKits/TapeArchive/AnchorB",
+      "unityMinimumXYZ": [
+        -1.25,
+        0.0,
+        -0.54
+      ],
+      "unityMaximumXYZ": [
+        1.25,
+        1.398,
+        0.54
+      ],
+      "vertices": 764,
+      "triangles": 1352,
+      "sha256": "14908e3cc2ec39abd24d18fa0a8b23200ac5371e4a13e91db31cf815d96dd15a"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "Service",
+      "meaning": "rolling index chest",
+      "resource": "RoomKits/TapeArchive/Service",
+      "unityMinimumXYZ": [
+        -0.68,
+        0.0,
+        -0.376
+      ],
+      "unityMaximumXYZ": [
+        0.68,
+        1.135,
+        0.376
+      ],
+      "vertices": 544,
+      "triangles": 952,
+      "sha256": "530a4d5e2211ff2060a2df297485eb5165f95d4ea5c6398b4491e1039ab7fd42"
+    },
+    {
+      "family": "TapeArchive",
+      "module": "AnchorC",
+      "meaning": "portable tape bank",
+      "resource": "RoomKits/TapeArchive/AnchorC",
+      "unityMinimumXYZ": [
+        -0.675,
+        0.0,
+        -0.354
+      ],
+      "unityMaximumXYZ": [
+        0.675,
+        1.65,
+        0.354
+      ],
+      "vertices": 624,
+      "triangles": 1148,
+      "sha256": "b5ddeb0319d86e57a73e0304b432c28e37c27539f2ebc3ff535cf0f420d133a9"
+    },
+    {
+      "family": "Relay",
+      "module": "WallA",
+      "meaning": "WallA",
+      "resource": "RoomKits/Relay/WallA",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.147
+      ],
+      "vertices": 296,
+      "triangles": 444,
+      "sha256": "29527bfa6eea1860e4b8fbe7012f98320d749285e8eea7c14f021465f55b6f7f"
+    },
+    {
+      "family": "Relay",
+      "module": "WallB",
+      "meaning": "WallB",
+      "resource": "RoomKits/Relay/WallB",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.147
+      ],
+      "vertices": 136,
+      "triangles": 204,
+      "sha256": "b7785161294000e24170637240829591295c18d5e6f4a1e99989e851c6d974ed"
+    },
+    {
+      "family": "Relay",
+      "module": "Floor",
+      "meaning": "Floor",
+      "resource": "RoomKits/Relay/Floor",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.0055,
+        2.0
+      ],
+      "vertices": 272,
+      "triangles": 416,
+      "sha256": "dc002e47164302d922005933be3ec47c154df1749b4e348a2e5dd97243a0deeb"
+    },
+    {
+      "family": "Relay",
+      "module": "FloorB",
+      "meaning": "FloorB",
+      "resource": "RoomKits/Relay/FloorB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.0055,
+        2.0
+      ],
+      "vertices": 320,
+      "triangles": 488,
+      "sha256": "dc2786013735c951835ae265c9298e48beb28c5e19cc93b4f3a48bf8655828b0"
+    },
+    {
+      "family": "Relay",
+      "module": "Ceiling",
+      "meaning": "Ceiling",
+      "resource": "RoomKits/Relay/Ceiling",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.205,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 120,
+      "triangles": 192,
+      "sha256": "e494a138ec406abb77549b034f0c69189c3c7fbe5aaa1bf980466a31328d9616"
+    },
+    {
+      "family": "Relay",
+      "module": "CeilingB",
+      "meaning": "CeilingB",
+      "resource": "RoomKits/Relay/CeilingB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.213,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 152,
+      "triangles": 248,
+      "sha256": "e929c997ee658b981f85960733b9d6cc514639ba719e279bb7baa8a6d1647d51"
+    },
+    {
+      "family": "Relay",
+      "module": "Portal",
+      "meaning": "Portal",
+      "resource": "RoomKits/Relay/Portal",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.135
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.187
+      ],
+      "vertices": 96,
+      "triangles": 156,
+      "sha256": "9857f84f893157cede129a41f719b9c4cecab6a132ade780f579fc1bfe66e96f"
+    },
+    {
+      "family": "Relay",
+      "module": "Divider",
+      "meaning": "Divider",
+      "resource": "RoomKits/Relay/Divider",
+      "unityMinimumXYZ": [
+        -1.74,
+        0.0,
+        -0.19
+      ],
+      "unityMaximumXYZ": [
+        1.74,
+        1.81,
+        0.19
+      ],
+      "vertices": 240,
+      "triangles": 380,
+      "sha256": "56a1009f6f675b8fb8094a73b3d3c46be292916cfce0c6b5a6c1bb9279283220"
+    },
+    {
+      "family": "Relay",
+      "module": "Light",
+      "meaning": "Light",
+      "resource": "RoomKits/Relay/Light",
+      "unityMinimumXYZ": [
+        -1.15,
+        -0.284,
+        -0.28
+      ],
+      "unityMaximumXYZ": [
+        1.15,
+        0.0,
+        0.28
+      ],
+      "vertices": 104,
+      "triangles": 172,
+      "sha256": "a7792c95bbb14492f34d3ab77dfa0396eb8616397bf4ba09abc75fe5f7829d0d"
+    },
+    {
+      "family": "Relay",
+      "module": "AnchorA",
+      "meaning": "patch rack triple",
+      "resource": "RoomKits/Relay/AnchorA",
+      "unityMinimumXYZ": [
+        -1.12,
+        0.0,
+        -0.4618
+      ],
+      "unityMaximumXYZ": [
+        1.12,
+        2.54,
+        0.4618
+      ],
+      "vertices": 1872,
+      "triangles": 3048,
+      "sha256": "1b76d05a24bf878a363845263db5845e4c44376dd72d0b072fa5e91ef2c74f4b"
+    },
+    {
+      "family": "Relay",
+      "module": "AnchorB",
+      "meaning": "test console",
+      "resource": "RoomKits/Relay/AnchorB",
+      "unityMinimumXYZ": [
+        -0.995,
+        0.0,
+        -0.525
+      ],
+      "unityMaximumXYZ": [
+        0.995,
+        1.54,
+        0.525
+      ],
+      "vertices": 668,
+      "triangles": 1144,
+      "sha256": "37f1cc8f9a042942339c8715f5929729eb82ac89dc8aeeac261599341bb78fd6"
+    },
+    {
+      "family": "Relay",
+      "module": "Service",
+      "meaning": "harness locker",
+      "resource": "RoomKits/Relay/Service",
+      "unityMinimumXYZ": [
+        -0.575,
+        0.0,
+        -0.3639
+      ],
+      "unityMaximumXYZ": [
+        0.575,
+        1.42,
+        0.3639
+      ],
+      "vertices": 368,
+      "triangles": 632,
+      "sha256": "4cdcaeae7c27f38797c96a78999b7752d696ae050c2d29630639b93f63a8e7c8"
+    },
+    {
+      "family": "Relay",
+      "module": "AnchorC",
+      "meaning": "relay control box",
+      "resource": "RoomKits/Relay/AnchorC",
+      "unityMinimumXYZ": [
+        -0.455,
+        0.0,
+        -0.4285
+      ],
+      "unityMaximumXYZ": [
+        0.455,
+        1.79,
+        0.4285
+      ],
+      "vertices": 168,
+      "triangles": 272,
+      "sha256": "fd7975e41429e067dc27289272129100b1047332109834cf00ff6bbf80009664"
+    },
+    {
+      "family": "Coolant",
+      "module": "WallA",
+      "meaning": "WallA",
+      "resource": "RoomKits/Coolant/WallA",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.177
+      ],
+      "vertices": 112,
+      "triangles": 180,
+      "sha256": "371a0e25db5b484d62148a4b978a5496e27d16e1534e1f9de49b413386414dc2"
+    },
+    {
+      "family": "Coolant",
+      "module": "WallB",
+      "meaning": "WallB",
+      "resource": "RoomKits/Coolant/WallB",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.15
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.1305
+      ],
+      "vertices": 192,
+      "triangles": 288,
+      "sha256": "a2e84a8178f8b9abad23d29915b354ac145b0572f56adf297ab299b14bd8a2a8"
+    },
+    {
+      "family": "Coolant",
+      "module": "Floor",
+      "meaning": "Floor",
+      "resource": "RoomKits/Coolant/Floor",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.0055,
+        2.0
+      ],
+      "vertices": 272,
+      "triangles": 416,
+      "sha256": "fb29ce60ac22ff505e7bd5058ad84d1919840c4ba0546eeeea86b0f71f3e8952"
+    },
+    {
+      "family": "Coolant",
+      "module": "FloorB",
+      "meaning": "FloorB",
+      "resource": "RoomKits/Coolant/FloorB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.151,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.0055,
+        2.0
+      ],
+      "vertices": 320,
+      "triangles": 488,
+      "sha256": "ad5dd07d292486a84cd9dbe17e61f7648ea6bdab7b37c8e1352d447bf906e2c1"
+    },
+    {
+      "family": "Coolant",
+      "module": "Ceiling",
+      "meaning": "Ceiling",
+      "resource": "RoomKits/Coolant/Ceiling",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.205,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 72,
+      "triangles": 108,
+      "sha256": "5cf3c4cb5b2131bfa4e807a21cbeb71418452375b5e26cb859509eb782a8c72f"
+    },
+    {
+      "family": "Coolant",
+      "module": "CeilingB",
+      "meaning": "CeilingB",
+      "resource": "RoomKits/Coolant/CeilingB",
+      "unityMinimumXYZ": [
+        -2.0,
+        -0.213,
+        -2.0
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        0.12,
+        2.0
+      ],
+      "vertices": 104,
+      "triangles": 164,
+      "sha256": "b425d7349805d7da6673db1b356797449ad665c93b04002d440666b56b29bc79"
+    },
+    {
+      "family": "Coolant",
+      "module": "Portal",
+      "meaning": "Portal",
+      "resource": "RoomKits/Coolant/Portal",
+      "unityMinimumXYZ": [
+        -2.0,
+        0.0,
+        -0.135
+      ],
+      "unityMaximumXYZ": [
+        2.0,
+        4.0,
+        0.187
+      ],
+      "vertices": 96,
+      "triangles": 156,
+      "sha256": "7ec510ad2ee08e0fadf1c96b3bce2cd38ad0a88c8cd5a92a49670b8cc9520436"
+    },
+    {
+      "family": "Coolant",
+      "module": "Divider",
+      "meaning": "Divider",
+      "resource": "RoomKits/Coolant/Divider",
+      "unityMinimumXYZ": [
+        -1.74,
+        0.0,
+        -0.19
+      ],
+      "unityMaximumXYZ": [
+        1.74,
+        1.81,
+        0.19
+      ],
+      "vertices": 104,
+      "triangles": 176,
+      "sha256": "4ece4e32841d36dc37b2218a1ab28e60f94b9d4b05afbfb16bd52991719f8acc"
+    },
+    {
+      "family": "Coolant",
+      "module": "Light",
+      "meaning": "Light",
+      "resource": "RoomKits/Coolant/Light",
+      "unityMinimumXYZ": [
+        -1.15,
+        -0.284,
+        -0.28
+      ],
+      "unityMaximumXYZ": [
+        1.15,
+        0.0,
+        0.28
+      ],
+      "vertices": 104,
+      "triangles": 172,
+      "sha256": "606c9f74824aa5c54caaf85e6c9867eca988dbd54ee0dfcbc7fe451f37c8b963"
+    },
+    {
+      "family": "Coolant",
+      "module": "AnchorA",
+      "meaning": "chiller tank and bypass",
+      "resource": "RoomKits/Coolant/AnchorA",
+      "unityMinimumXYZ": [
+        -1.695,
+        0.0,
+        -0.77
+      ],
+      "unityMaximumXYZ": [
+        1.695,
+        2.1463,
+        0.77
+      ],
+      "vertices": 728,
+      "triangles": 1316,
+      "sha256": "8cc5cdf9da5ae9d3afbbd40c4be743c181131ddb2e44131bd80963dae2ede6fc"
+    },
+    {
+      "family": "Coolant",
+      "module": "AnchorB",
+      "meaning": "twin pump skid",
+      "resource": "RoomKits/Coolant/AnchorB",
+      "unityMinimumXYZ": [
+        -1.355,
+        0.0,
+        -0.655
+      ],
+      "unityMaximumXYZ": [
+        1.355,
+        1.4504,
+        0.655
+      ],
+      "vertices": 1292,
+      "triangles": 2328,
+      "sha256": "ed37674687f00140d6b825c54bee7d87c83fe5bd9102e8c29f077b5daecb2a42"
+    },
+    {
+      "family": "Coolant",
+      "module": "Service",
+      "meaning": "maintenance cart",
+      "resource": "RoomKits/Coolant/Service",
+      "unityMinimumXYZ": [
+        -0.6,
+        0.0,
+        -0.3535
+      ],
+      "unityMaximumXYZ": [
+        0.6,
+        1.145,
+        0.3535
+      ],
+      "vertices": 480,
+      "triangles": 844,
+      "sha256": "a06a611bf0306a6cf7344c5c5f4045ab46ac9d3b24f94f7c7944396089e04179"
+    },
+    {
+      "family": "Coolant",
+      "module": "AnchorC",
+      "meaning": "valve manifold",
+      "resource": "RoomKits/Coolant/AnchorC",
+      "unityMinimumXYZ": [
+        -0.835,
+        0.0,
+        -0.3825
+      ],
+      "unityMaximumXYZ": [
+        0.835,
+        1.9,
+        0.3825
+      ],
+      "vertices": 980,
+      "triangles": 1712,
+      "sha256": "62ead3c5143490c3b5b0f7f78c4c331147cce6205a946144d3b5df980a4b92b1"
+    }
+  ]
+}

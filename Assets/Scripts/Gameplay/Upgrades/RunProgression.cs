@@ -16,6 +16,7 @@ namespace Overtime
 
         private TemporalDirector _director;
         private PlayerUpgradeEffects _playerEffects;
+        private PerkBlastTuning _perkBlasts;
 
         internal RunUpgradeState Build { get; private set; }
         internal UpgradeSelection Selection { get; private set; }
@@ -29,6 +30,7 @@ namespace Overtime
         {
             _director = director;
             Seed = _useFixedSeed ? _seed : Guid.NewGuid().GetHashCode();
+            if (gameObject.scene.name == MeridianShell.RunScene) Seed = MeridianShell.ResolveSeed(Seed);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (s_nextDebugSeed.HasValue)
             {
@@ -36,13 +38,15 @@ namespace Overtime
                 s_nextDebugSeed = null;
             }
 #endif
-            Build = new RunUpgradeState();
+            Build = new RunUpgradeState(_catalog);
             Selection = new UpgradeSelection(_catalog, Build, Seed);
             _playerEffects = new PlayerUpgradeEffects(Build, player.Motor, player.Combat.Weapon);
             player.Motor.BindUpgrades(Build);
             player.Combat.BindUpgrades(Build, _playerEffects);
             _director.Energy.BindUpgrades(Build);
             _director.AbilityCompleted += OnAbilityCompleted;
+            _director.RewindEnded += OnRewindEnded;
+            _perkBlasts = Resources.Load<PerkBlastTuning>("Perk Blast Tuning");
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             gameObject.AddComponent<UpgradeDebugHud>().Initialize(GetComponent<SectorRoute>(), director, player);
 #endif
@@ -74,6 +78,7 @@ namespace Overtime
             if (_director != null)
             {
                 _director.AbilityCompleted -= OnAbilityCompleted;
+                _director.RewindEnded -= OnRewindEnded;
             }
 
             _playerEffects?.Unbind();
@@ -81,12 +86,40 @@ namespace Overtime
 
         private void ApplyAcquisition(RunUpgradeDefinition definition)
         {
-            if (definition.Id == UpgradeId.ExtendedBattery)
-            {
-                _director.Energy.AddEnergy(definition.Magnitude);
-            }
+            if (definition.Id == UpgradeId.EnergyCapacity)
+                _director.Energy.AddEnergy(definition.ValueAt(Build.Level(definition.Id)) - definition.ValueAt(Build.Level(definition.Id)-1));
+            _director.ControlledPlayer.Combat.ApplyPerk(definition.Id);
 
             Acquired?.Invoke(definition);
+        }
+
+        private void OnRewindEnded(TemporalMode mode, Vector3 endpoint)
+        {
+            if (mode is TemporalMode.Reset or TemporalMode.Override or TemporalMode.Recall)
+                PerkBlast(UpgradeId.RewindBlast, endpoint);
+        }
+
+        internal void ResolvePerkLanding(PlaygroundPlayer player, bool worldInteractive)
+        {
+            if (!_playerEffects.TryCompleteFloorReturn(worldInteractive)) return;
+            var capsule = player.Capsule;
+            var center = capsule.bounds.center;
+            var down = new Ray(center, Vector3.down);
+            var extent = capsule.bounds.extents.y;
+            var contact = player.Motor.Surface.Raycast(down, out var hit, extent + .3f)
+                ? hit.point + hit.normal * .08f : center + Vector3.down * Mathf.Max(0f, extent - .08f);
+            PerkBlast(UpgradeId.LandingBlast, contact);
+        }
+
+        private void PerkBlast(UpgradeId id, Vector3 endpoint)
+        {
+            var rank = Build.Level(id);
+            if (rank == 0 || _perkBlasts == null || !_director.CanAffectWorld ||
+                !_perkBlasts.TryRead(rank, out var damage, out var radius)) return;
+            // The blast occurs at the settled endpoint and may use the run's ordinary
+            // enemy damage multiplier, but never a shot prime or off-floor shot bonus.
+            damage *= 1f + Build.Bonus(UpgradeId.GeneralDamage);
+            Detonate(endpoint, Build.BlastRadius(id,radius), damage);
         }
 
         private void OnAbilityCompleted(TemporalMode mode, Vector3 origin)
@@ -107,14 +140,12 @@ namespace Overtime
             }
             else if (mode == TemporalMode.Recall && Build.Definition(UpgradeId.BadTake) is { } badTake)
             {
-                Detonate(origin, badTake);
+                Detonate(origin, badTake.Radius, Build.Bonus(UpgradeId.BadTake));
             }
         }
 
-        private void Detonate(Vector3 origin, RunUpgradeDefinition definition)
+        private void Detonate(Vector3 origin, float radius, float damage)
         {
-            var radius = definition.Radius;
-            var damage = Mathf.RoundToInt(Build.Bonus(UpgradeId.BadTake));
             _director.InvalidateWorldFrame();
             Echo = new RecallEchoPresentation.Snapshot(origin, radius, RecallEchoPresentation.Duration);
             foreach (var enemy in _director.CurrentEnemies)
@@ -131,9 +162,8 @@ namespace Overtime
                 }
             }
 
-            if (_director.CurrentBoss is { } boss && boss.Health.Alive)
+            if (_director.CurrentBoss is { } boss && boss.Health.Alive && boss.BlastHitbox(origin) is { } hitbox)
             {
-                var hitbox = boss.BlastHitbox(origin);
                 var delta = hitbox.ClosestPoint(origin) - origin;
                 var distance = delta.magnitude;
                 if (distance <= radius && (distance < 0.01f || !Physics.Raycast(origin, delta / distance, distance - 0.01f, _blastObstacles, QueryTriggerInteraction.Ignore)))

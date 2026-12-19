@@ -9,22 +9,6 @@ namespace Overtime.Editor
         internal void BuildWeaponHud(PlaygroundHud movement, SectorRoute route, TemporalDirector director, WeaponDefinition[] options)
         {
             var root = movement.transform;
-            var reticle = root.Find("Reticle");
-            var precision = Rect("Charge Reticle", reticle, Vector2.one * 0.5f, Vector2.zero, Vector2.zero);
-            Panel("Precision Point", precision, Vector2.one * 0.5f, new Vector2(-1.5f, -1.5f), new Vector2(3f, 3f), s_paper);
-            var ticks = new Image[12];
-            for (var index = 0; index < ticks.Length; index++)
-            {
-                var angle = (float)index / ticks.Length * Mathf.PI * 2f;
-                var point = new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)) * 22f;
-                ticks[index] = Panel($"Charge Tick {index + 1}", precision, Vector2.one * 0.5f, point - new Vector2(1.5f, 3f), new Vector2(3f, 6f), s_cyan);
-                ticks[index].rectTransform.pivot = Vector2.one * 0.5f;
-                ticks[index].rectTransform.anchoredPosition = point;
-                ticks[index].rectTransform.localRotation = Quaternion.Euler(0f, 0f, -angle * Mathf.Rad2Deg);
-            }
-
-            precision.gameObject.SetActive(false);
-            PlaygroundSceneBuilder.Wire(movement, "_chargeReticle", precision, "_chargeTicks", ticks);
             BuildSecondarySelection(root, route, director, options);
         }
 

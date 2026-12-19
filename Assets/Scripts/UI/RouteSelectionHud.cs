@@ -77,6 +77,11 @@ namespace Overtime
 
         internal static string RewardText(RoomReward reward, CombatWeapon weapon = null)
         {
+            if (weapon?.InfiniteReserve == true)
+            {
+                if (reward == RoomReward.AmmunitionCache) return "FIELD CLINIC   Medkit in room";
+                if (reward == RoomReward.ChronoCache) return "TIME DEPOSIT   Chrono orb in room";
+            }
             return $"{RewardTitle(reward)}   {RewardEffect(reward, weapon)}";
         }
 
@@ -98,7 +103,6 @@ namespace Overtime
             {
                 RoomReward.MedicalSupplies => "+25 HP",
                 RoomReward.ChronoCache => "+35 ENERGY",
-                RoomReward.AmmunitionCache when weapon?.Instance(0) != null => $"+{EncounterLoot.CacheSize(weapon.ActiveDefinition.Id)} {EncounterLoot.AmmoName(weapon.ActiveDefinition.Id)}",
                 RoomReward.AmmunitionCache when weapon?.HasSecondary == true => $"+{weapon.CacheRounds(0)} PRIMARY / +{weapon.CacheRounds(1)} SECONDARY",
                 RoomReward.AmmunitionCache => "+45 PRIMARY RESERVE",
                 RoomReward.PriorityProtocol => "Increased upgrade rarity",
@@ -122,7 +126,7 @@ namespace Overtime
             for (var index = 0; index < _cards.Length; index++)
             {
                 var choice = index;
-                _cards[index].Button.onClick.AddListener(() => Choose(choice));
+                _cards[index].Button.onClick.AddListener(() => { if (_director.ControlledPlayer.Input.Focused) Choose(choice); });
             }
 
             _overlay.gameObject.SetActive(false);
@@ -155,6 +159,7 @@ namespace Overtime
                 return;
             }
 
+            if (!_director.ControlledPlayer.Input.Focused) return;
             var keyboard = Keyboard.current;
             if (keyboard != null)
             {
@@ -214,7 +219,7 @@ namespace Overtime
                     var visited = _route.Visited[depth] == node;
                     var status = depth == _route.RoomIndex && visited ? "CURRENT" : visited ? "CLEARED" : depth == _route.RoomIndex + 1 ? "AVAILABLE" : depth < _route.RoomIndex ? "BYPASSED" : "UPCOMING";
                     label.gameObject.SetActive(true);
-                    var name = visited ? node.Room.Title.ToUpperInvariant() : "UNKNOWN ROOM";
+                    var name = visited ? node.Title.ToUpperInvariant() : "UNKNOWN ROOM";
                     label.SetText($"{depth + 1:00}  /  {status}\n{name}");
                     label.color = status switch
                     {

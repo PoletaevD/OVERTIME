@@ -10,9 +10,13 @@ namespace Overtime
         internal RoomDefinition Room { get; }
         internal int Variant { get; }
         internal RoomReward Reward { get; }
+        internal int Deck { get; }
+        internal DepartmentRecipe Interior { get; set; }
+        internal string Title => Interior?.Title ?? Room.Title;
 
-        internal RouteNode(int id, int depth, RoomDefinition room, int variant, RoomReward reward)
+        internal RouteNode(int id, int depth, RoomDefinition room, int variant, RoomReward reward, int deck = 0)
         {
+            Deck = deck;
             Id = id;
             Depth = depth;
             Room = room;
@@ -43,13 +47,13 @@ namespace Overtime
     {
         private readonly Random _random;
         private readonly RoomDefinition[] _library;
-        private readonly RoomDefinition _supervisor;
+        private readonly RoomDefinition _executor;
 
-        internal RouteGenerator(int seed, RoomDefinition[] library, RoomDefinition supervisor = null)
+        internal RouteGenerator(int seed, RoomDefinition[] library, RoomDefinition executor = null)
         {
             _random = new Random(unchecked(seed ^ 0x4D455249));
             _library = library;
-            _supervisor = supervisor;
+            _executor = executor;
         }
 
         internal RoutePlan Generate()
@@ -96,15 +100,15 @@ namespace Overtime
             ShuffleBranch(nodes, 1);
             ShuffleBranch(nodes, 4);
 
-            var levels = new RouteNode[_supervisor != null ? RoutePlan.StandardRoomCount + 1 : RoutePlan.StandardRoomCount][];
+            var levels = new RouteNode[_executor != null ? RoutePlan.StandardRoomCount + 1 : RoutePlan.StandardRoomCount][];
             levels[0] = new[] { nodes[0] };
             levels[1] = Branch(nodes[1], nodes[2]);
             levels[2] = new[] { nodes[3] };
             levels[3] = Branch(nodes[4], nodes[5]);
             levels[4] = new[] { nodes[6] };
-            if (_supervisor != null)
+            if (_executor != null)
             {
-                levels[RoutePlan.StandardRoomCount] = new[] { new RouteNode(8, levels.Length, _supervisor, 0, RoomReward.None) };
+                levels[RoutePlan.StandardRoomCount] = new[] { new RouteNode(8, levels.Length, _executor, 0, RoomReward.None) };
             }
 
             return new RoutePlan(levels);
@@ -148,7 +152,7 @@ namespace Overtime
 
             foreach (var room in _library)
             {
-                if (room == null || room.Category is RoomCategory.Entry or RoomCategory.Containment or RoomCategory.Supervisor || !room.AllowsDepth(depth))
+                if (room == null || room.Category is RoomCategory.Entry or RoomCategory.Containment or RoomCategory.Executor || !room.AllowsDepth(depth))
                 {
                     continue;
                 }

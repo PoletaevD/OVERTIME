@@ -1,0 +1,451 @@
+#if UNITY_EDITOR
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Overtime.Tests
+{
+    public sealed class AnnexAirPlayTests
+    {
+        private TemporalDirector _director;
+        private SecurityEnemy _machine;
+        private SectorRoute _route;
+        private PlaygroundPlayer _player;
+        private Transform _room;
+
+        private void Tick(int count = 1, TemporalMode mode = TemporalMode.Normal)
+        {
+            var selection = new TemporalSelection();
+            selection.Press(mode);
+            var input = new TemporalInput(default, default, false, false, false, selection);
+            for (var i = 0; i < count; i++) _director.Advance(TemporalTimeline.TickDuration, input);
+        }
+
+        private IEnumerator Travel(int depth, int branch, AnnexDuty duty)
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);
+            yield return null;
+            _route = Object.FindAnyObjectByType<SectorRoute>();
+            _route.Progression.DebugRestartWithSeed(362);
+            for (var frame = 0; frame < 180; frame++)
+            {
+                yield return null;
+                var loaded = Object.FindAnyObjectByType<SectorRoute>();
+                if (loaded == null || loaded == _route || loaded.Progression.Seed != 362) continue;
+                _route = loaded;
+                break;
+            }
+            Assert.That(_route.Progression.Seed, Is.EqualTo(362));
+            _player = Object.FindAnyObjectByType<PlaygroundPlayer>();
+            _director = Object.FindAnyObjectByType<TemporalDirector>();
+            _player.enabled = false;
+            _director.ExecutorTestInvulnerable = false;
+            Assert.That(_route.Current.Enemies.All(e => e.Duty == AnnexDuty.None), Is.True);
+            Assert.That(_route.DebugTravelCampaign(depth, branch), Is.True);
+            var limit = Time.realtimeSinceStartup + 10f;
+            while (_route.Transferring && Time.realtimeSinceStartup < limit)
+            {
+                _director.Advance(.05d, default);
+                yield return null;
+            }
+            Assert.That(_route.Transferring, Is.False);
+            var enemies = _route.Current.Enemies;
+            var node = _route.CurrentNode;
+            var variant = node.Room.Variants[node.Variant];
+            Assert.That(node.Deck, Is.EqualTo(2));
+            Assert.That(enemies.Length, Is.EqualTo(variant.Markers.Length));
+            Assert.That(enemies.Count(e => e.Duty is AnnexDuty.Carbon or AnnexDuty.Surety), Is.EqualTo(1));
+            _machine = enemies.Single(e => e.Duty == duty);
+            Assert.That(_machine.Kind, Is.EqualTo(SecurityEnemyKind.Drone));
+            Assert.That(_machine.Order, Is.EqualTo(FieldOrder.Standard));
+            var slot = System.Array.IndexOf(enemies, _machine);
+            Assert.That(node.Room.Prefab.Markers[variant.Markers[slot]].Enemy.Kind, Is.EqualTo(SecurityEnemyKind.Drone));
+            Assert.That(((ICombatDamageable)_machine).RewardId, Is.EqualTo(node.Id * 10000 + node.Variant * 100 + variant.Markers[slot] + 1));
+            Assert.That(enemies.Where(e => e.Kind == SecurityEnemyKind.WallCrawler).All(e => e.Duty == AnnexDuty.None), Is.True);
+            _room = _route.ActiveRoom.transform;
+            _player.PlaceAt(_room.TransformPoint(0f, .89f, 4.15f), _room.rotation);
+            Physics.SyncTransforms();
+            _director.Advance(0d, default);
+            Assert.That(_route.Current.State, Is.EqualTo(EncounterState.Active));
+            Assert.That(_route.Current.ActiveEnemies, Is.EqualTo(variant.InitialActive));
+            Assert.That(_machine.EncounterReady, Is.EqualTo(slot < variant.InitialActive));
+            var voice = _machine.GetComponentsInChildren<AudioSource>(true).Single(source => source.name == "Annex / relay");
+            Assert.That(voice.spatialBlend, Is.EqualTo(1f));
+            Assert.That(voice.outputAudioMixerGroup.name, Is.EqualTo("Enemy Weapons"));
+            var mesh = _machine.GetComponentsInChildren<MeshRenderer>(true).Single(draw => draw.name == duty + "Hull");
+            Assert.That(mesh.sharedMaterial.shader.isSupported, Is.True);
+            Assert.That(mesh.sharedMaterial.IsKeywordEnabled("_EMISSION"), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator MagneticGuardTraversesARealWallWithoutChangingKindOrDeckOneOdds()
+        {
+            yield return Travel(10, 0, AnnexDuty.Carbon);
+            var fixture = new GameObject("Magnetic acceptance lane");
+            try
+            {
+                fixture.transform.position = new Vector3(137f, 20f, 165f);
+                void Surface(string label, Vector3 center, Vector3 size)
+                {
+                    var face = new GameObject(label);
+                    face.transform.SetParent(fixture.transform, false);
+                    face.transform.localPosition = center;
+                    face.AddComponent<BoxCollider>().size = size;
+                }
+
+                Surface("Floor", new Vector3(0f, -.3f, 4f), new Vector3(10f, .6f, 14f));
+                Surface("Climbable East wall", new Vector3(0f, 3f, 6.3f), new Vector3(10f, 6f, .6f));
+                var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Security/Security Unit.prefab");
+                Assert.That(prefab, Is.Not.Null);
+                var guard = Object.Instantiate(prefab, fixture.transform.TransformPoint(0f, .90f, 0f),
+                    Quaternion.identity, fixture.transform).GetComponent<SecurityEnemy>();
+                var baseMaximum = guard.Health.Maximum;
+                var routeNode = _route.CurrentNode;
+                guard.BindEncounter(_director, Object.FindAnyObjectByType<TemporalProjectileEmitter>(), 493001,
+                    System.Array.Empty<Transform>(), Vector3.zero);
+                var seed = 0;
+                do
+                {
+                    guard.ConfigureEscalation(routeNode, seed++);
+                }
+                while (!guard.HasMagneticLocomotion && seed < 1000);
+
+                Assert.That(guard.HasMagneticLocomotion, Is.True);
+                var firstDeck = new RouteNode(routeNode.Id, routeNode.Depth, routeNode.Room, routeNode.Variant, routeNode.Reward, 1);
+                guard.ConfigureEscalation(firstDeck, seed - 1);
+                Assert.That(guard.HasMagneticLocomotion, Is.False);
+                guard.ConfigureEscalation(routeNode, seed - 1);
+                guard.Initialize(900);
+                Assert.That(guard.Health.Maximum, Is.GreaterThan(baseMaximum));
+                Assert.That(guard.ScaledDamage(12), Is.GreaterThan(12));
+                _player.PlaceAt(fixture.transform.TransformPoint(.9f, .89f, 4.65f), Quaternion.identity);
+                Physics.SyncTransforms();
+
+                const float dt = (float)TemporalTimeline.TickDuration;
+                var start = guard.transform.position;
+                var roof = new AnnexRail.Probe(guard, .90f);
+                var certifiedLength = roof.Scan(new Pose(start, guard.transform.rotation), 13f);
+                var banked = roof.Keep()?.Banked ?? false;
+                var maxHeight = fixture.transform.InverseTransformPoint(start).y;
+                var bestAlignment = -1f;
+                var maxTravel = 0f;
+                var sawPlayer = false;
+                var contact = "none";
+                var mounted = false;
+                for (var frame = 0; frame < 1100; frame++)
+                {
+                    guard.Simulate(dt);
+                    var position = guard.transform.position;
+                    var height = fixture.transform.InverseTransformPoint(position).y;
+                    var alignment = Vector3.Dot(guard.transform.up, Vector3.back);
+                    maxHeight = Mathf.Max(maxHeight, height);
+                    maxTravel = Mathf.Max(maxTravel, Vector3.Distance(start, position));
+                    sawPlayer |= guard.SeesPlayer;
+                    if (alignment > bestAlignment)
+                    {
+                        bestAlignment = alignment;
+                        if (Physics.Raycast(position, -guard.transform.up, out var surface, 1.1f, guard.GeometryMask, QueryTriggerInteraction.Ignore))
+                        {
+                            contact = surface.collider.name;
+                        }
+                    }
+
+                    if (alignment > .94f && height > 2.08f)
+                    {
+                        mounted = true;
+                        break;
+                    }
+                }
+
+                var measurements = $"height {maxHeight:F3}m, alignment {bestAlignment:F3}, travel {maxTravel:F3}m, " +
+                    $"contact {contact}, rail {certifiedLength:F3}m/banked {banked}, saw player {sawPlayer}";
+                TestContext.WriteLine(measurements);
+                Assert.That(mounted, Is.True, "An ordinary guard must rise and rotate onto actual support: " + measurements);
+                Assert.That(guard.Kind, Is.EqualTo(SecurityEnemyKind.Guard));
+                Assert.That(Physics.Raycast(guard.transform.position, -guard.transform.up, out var support,
+                    1.1f, guard.GeometryMask, QueryTriggerInteraction.Ignore), Is.True);
+                Assert.That(support.collider.name, Is.EqualTo("Climbable East wall"));
+            }
+            finally
+            {
+                Object.Destroy(fixture);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SpoolTransferKeepsItsOwnSocketsAndReaderWardAssignment()
+        {
+            yield return Travel(10, 1, AnnexDuty.Carbon);
+            Assert.That(_route.CurrentNode.Room.Id, Is.EqualTo("annex-spool"));
+            Assert.That(_route.Current.Enemies.Count(e => e.Duty == AnnexDuty.Ward), Is.EqualTo(1));
+        }
+
+        // The live authored actor has already arrived through the campaign.
+        // Place the combat fixture in the open entry lane, independent of patrol RNG.
+        private void StageDuel()
+        {
+            Assert.That(_machine.EncounterReady, Is.True);
+            _machine.transform.SetPositionAndRotation(_room.TransformPoint(0f, 1.86f, 6.85f),
+                Quaternion.LookRotation(-_room.forward, _room.up));
+            _machine.Initialize(_director.WorldTimeline.Capacity);
+            _machine.BeginDispatch();
+            _director.Energy.Recharge();
+            Physics.SyncTransforms();
+        }
+
+        [UnityTest]
+        public IEnumerator CrossIndexImprintStaysPutSlowsRewindsAndCancelsOnDamage()
+        {
+            yield return Travel(10, 0, AnnexDuty.Carbon);
+            Assert.That(_route.CurrentNode.Room.Id, Is.EqualTo("annex-index"));
+            StageDuel();
+            var ink = _machine.GetComponentsInChildren<LineRenderer>(true).Where(l => l.name == "Impression").ToArray();
+            Assert.That(ink.Length, Is.EqualTo(4));
+            Tick(55);
+            Assert.That(_machine.DirectionLocked, Is.False, "Dispatch grace must remain intact.");
+            for (var n = 0; n < 220 && !_machine.DirectionLocked; n++) Tick();
+            Assert.That(_machine.DirectionLocked, Is.True);
+            Assert.That(ink.All(l => l.enabled), Is.True);
+            var point = _machine.CarbonCenter;
+            var seconds = _machine.PhaseRemaining;
+            Tick(30, TemporalMode.BulletTime);
+            Assert.That(_machine.PhaseRemaining, Is.InRange(seconds - .15f, seconds - .001f));
+            Tick(20);
+            var before = _machine.PhaseRemaining;
+            Tick(8, TemporalMode.Override);
+            Assert.That(_machine.PhaseRemaining, Is.GreaterThan(before));
+            Tick(2);
+            _player.PlaceAt(_room.TransformPoint(0f, .89f, 6.15f), _room.rotation);
+            Physics.SyncTransforms();
+            Tick(1);
+            Assert.That(Vector3.Distance(_machine.CarbonCenter, point), Is.LessThan(.001f));
+            if (_machine.EscalationShield > 0f)
+            {
+                _director.DamageTarget(_machine, _machine.Body, _machine.EscalationShield + 1f, out _);
+            }
+
+            Assert.That(_director.DamageTarget(_machine, _machine.Body, 1, out _).Amount, Is.EqualTo(1));
+            Tick(1);
+            Assert.That(_machine.DirectionLocked, Is.False);
+            Assert.That(_machine.Cooldown, Is.GreaterThan(1.9f));
+            Assert.That(ink.All(l => !l.enabled), Is.True);
+            Tick(145);
+            Assert.That(_machine.Attacks, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator ImprintDamagesOnceAtTheLockedSpotAndARealExitAvoidsIt()
+        {
+            yield return Travel(10, 0, AnnexDuty.Carbon);
+            StageDuel();
+            Assert.That(_director.ExecutorTestInvulnerable, Is.False);
+            // Isolate only time integration here so other enemies cannot
+            // contribute damage to this measurement. No test damage call.
+            const float dt = (float)TemporalTimeline.TickDuration;
+            for (var n = 0; n < 220 && !_machine.DirectionLocked; n++) _machine.Simulate(dt);
+            Assert.That(_machine.DirectionLocked, Is.True);
+            var point = _machine.CarbonCenter;
+            var old = _player.Combat.Health.Current;
+            _machine.Capture(0);
+            _player.PlaceAt(_room.TransformPoint(0f, .89f, 6.25f), _room.rotation);
+            Physics.SyncTransforms();
+            for (var n = 0; n < 171; n++) _machine.Simulate(dt);
+            Assert.That(_machine.Attacks, Is.EqualTo(1u));
+            Assert.That(_player.Combat.Health.Current, Is.EqualTo(old));
+            _machine.Restore(0);
+            _player.PlaceAt(_room.TransformPoint(0f, .89f, 4.15f), _room.rotation);
+            Physics.SyncTransforms();
+            Assert.That(Vector3.Distance(_machine.CarbonCenter, point), Is.LessThan(.001f));
+            for (var n = 0; n < 171; n++) _machine.Simulate(dt);
+            Assert.That(_machine.Attacks, Is.EqualTo(1u));
+            Assert.That(old - _player.Combat.Health.Current, Is.EqualTo(_machine.ScaledDamage(13)));
+        }
+
+        private IEnumerator StartRelay()
+        {
+            yield return Travel(11, 0, AnnexDuty.Surety);
+            Assert.That(_route.CurrentNode.Room.Id, Is.EqualTo("annex-relay"));
+            StageDuel();
+            var reader = _route.Current.Enemies.Single(e => e.Duty == AnnexDuty.Reader);
+            // The auditor root is not its foot. Ground the actual pedestal:
+            // a root on y=0 buries the Body center and correctly fails line-of-sight.
+            var probe = _room.TransformPoint(1.22f, 1.65f, 5.86f);
+            Assert.That(Physics.Raycast(probe, -_room.up, out var floor, 2.2f, reader.GeometryMask, QueryTriggerInteraction.Ignore), Is.True);
+            var fixedBase = reader.GetComponent<SecurityEnemyPresentation>().FixedBase;
+            reader.transform.position += floor.point - fixedBase.position;
+            Physics.SyncTransforms();
+            var center = reader.Body.bounds.center;
+            Assert.That(Vector3.Dot(center - floor.point, _room.up), Is.GreaterThan(.5f), "Target must be above the surface.");
+            Assert.That(Physics.Linecast(_machine.AttackOrigin, center, _machine.GeometryMask, QueryTriggerInteraction.Ignore), Is.False, "Shielding cannot tunnel through cover.");
+            for (var n = 0; n < 245 && _machine.BondTarget == null; n++) Tick();
+            Assert.That(_machine.BondTarget, Is.Not.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator RelayOpenClaspSealsOnlyOnProtectionAndClearsBehindCover()
+        {
+            yield return StartRelay();
+            var ally = _machine.BondTarget;
+            var lines = _machine.GetComponentsInChildren<LineRenderer>(true).Where(l => l.name == "Bond").ToArray();
+            Assert.That(lines.Length, Is.EqualTo(4));
+            Assert.That(lines.All(l => l.enabled && l.useWorldSpace && !l.loop), Is.True);
+            Assert.That(_machine.Covers(ally), Is.False);
+            var jaws = lines.Where(l => l.positionCount == 32).ToArray();
+            var strands = lines.Where(l => l.positionCount == 33).ToArray();
+            Assert.That(jaws.Length, Is.EqualTo(2));
+            Assert.That(strands.Length, Is.EqualTo(2));
+            var bounds = ally.Body.bounds;
+            foreach (var jaw in jaws)
+            {
+                Assert.That(Vector3.Distance(jaw.GetPosition(0), bounds.center), Is.GreaterThan(.6f), "Show the intended recipient on the first frame.");
+                Assert.That(Vector3.Distance(jaw.GetPosition(0), jaw.GetPosition(jaw.positionCount - 1)), Is.GreaterThan(.45f));
+            }
+
+            Tick(38);
+            Assert.That(_machine.Covers(ally), Is.False);
+            Assert.That(lines.All(l => l.enabled && !l.loop), Is.True);
+            Vector3 Gap(int index) => strands[0].GetPosition(index) - strands[1].GetPosition(index);
+            Assert.That(Vector3.Cross(Gap(6), Gap(18)).magnitude, Is.GreaterThan(.002f), "Both strands must not project into one line edge-on.");
+            for (var n = 0; n < 48 && !_machine.Covers(ally); n++)
+            {
+                Tick();
+            }
+
+            Assert.That(_machine.Covers(ally), Is.True);
+            Assert.That(jaws.All(l => l.loop && l.enabled), Is.True);
+            foreach (var strand in strands)
+            {
+                Assert.That(Vector3.Distance(strand.GetPosition(strand.positionCount - 1), ally.Body.bounds.center), Is.LessThan(.002f));
+            }
+
+            Tick(8, TemporalMode.Override);
+            Assert.That(_machine.BondTarget, Is.SameAs(ally));
+            Assert.That(_machine.Covers(ally), Is.False);
+            Assert.That(jaws.All(l => !l.loop && l.enabled), Is.True, "Rewinding through the seal must reopen the clasp.");
+            Tick(20);
+            Assert.That(_machine.Covers(ally), Is.True);
+            Assert.That(jaws.All(l => l.loop && l.enabled), Is.True);
+            Assert.That(_machine.GetComponentsInChildren<LineRenderer>(true).Where(l => l.name == "Bond"), Is.EquivalentTo(lines));
+
+            var block = new GameObject("Relay occluder");
+            try
+            {
+                block.transform.position = Vector3.Lerp(_machine.AttackOrigin, ally.Body.bounds.center, .5f);
+                block.AddComponent<BoxCollider>().size = Vector3.one * .12f;
+                Physics.SyncTransforms();
+                Assert.That(Physics.Linecast(_machine.AttackOrigin, ally.Body.bounds.center, _machine.GeometryMask, QueryTriggerInteraction.Ignore), Is.True);
+                Assert.That(_machine.Covers(ally), Is.False);
+                Tick();
+                Assert.That(_machine.BondTarget, Is.Null);
+                Assert.That(lines.All(l => !l.enabled), Is.True);
+            }
+            finally
+            {
+                Object.Destroy(block);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AShieldAbsorbsTheBreakingShotAndItsDurabilityAndReadoutRewind()
+        {
+            yield return Travel(10, 0, AnnexDuty.Carbon);
+            StageDuel();
+            var seed = 0;
+            do
+            {
+                _machine.ConfigureEscalation(_route.CurrentNode, seed++);
+                _machine.ResetState();
+            }
+            while (_machine.EscalationShield <= 0f && seed < 1000);
+
+            var shield = _machine.EscalationShield;
+            var before = _machine.Health.Current;
+            Assert.That(shield, Is.GreaterThan(2f));
+            Assert.That(_machine.EscalationReadoutRemaining, Is.Zero);
+            _machine.Capture(0);
+            var absorbed = _director.DamageTarget(_machine, _machine.Body, 2, out _);
+            Assert.That(absorbed.Amount, Is.Zero);
+            Assert.That(absorbed.Absorbed, Is.True);
+            Assert.That(_machine.EscalationShield, Is.EqualTo(shield - 2f));
+            Assert.That(_machine.EscalationReadoutRemaining, Is.GreaterThan(3f));
+            Assert.That(_machine.Health.Current, Is.EqualTo(before));
+            Assert.That(_director.DamageTarget(_machine, _machine.Body, shield + 99f, out _).Amount, Is.Zero);
+            Assert.That(_machine.EscalationShield, Is.Zero);
+            Assert.That(_machine.Health.Current, Is.EqualTo(before));
+            Assert.That(_director.DamageTarget(_machine, _machine.Body, 4, out _).Amount, Is.EqualTo(4));
+            _machine.Restore(0);
+            Assert.That(_machine.EscalationReadoutRemaining, Is.Zero);
+            Assert.That(_machine.EscalationShield, Is.EqualTo(shield));
+            Assert.That(_machine.Health.Current, Is.EqualTo(before));
+
+            var breach = _route.Progression.DebugDefinitions.Single(item => item.Id == UpgradeId.ShieldBreaker);
+            foreach (var bonus in new[] { .20f, .30f, .50f })
+            {
+                Assert.That(_route.Progression.Build.Acquire(breach), Is.True);
+                var blockedByShield = _director.DamageTarget(_machine, _machine.Body, 2f, out _);
+                Assert.That(blockedByShield.Absorbed, Is.True);
+                Assert.That(_machine.EscalationShield, Is.EqualTo(shield - 2f * (1f + bonus)).Within(.0001f));
+                Assert.That(_machine.Health.Current, Is.EqualTo(before));
+                Assert.That(_director.DamageTarget(_machine, _machine.Body, shield + 99f, out _).Amount, Is.Zero);
+                Assert.That(_director.DamageTarget(_machine, _machine.Body, 4f, out _).Amount, Is.EqualTo(4),
+                    "Shield damage is not a multiplier on exposed health.");
+                _machine.Restore(0);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RelayBondFullyCoversOneUnitAndBreaksImmediatelyOnHit()
+        {
+            yield return StartRelay();
+            var ally = _machine.BondTarget;
+            Assert.That(_machine.Covers(ally), Is.False, "The braid must finish before armor activates.");
+            for (var n = 0; n < 85 && !_machine.Covers(ally); n++) Tick();
+            Assert.That(_machine.Covers(ally), Is.True);
+            Assert.That(_route.Current.Enemies.Count(e => _machine.Covers(e)), Is.EqualTo(1));
+            Assert.That(_machine.Covers(_machine), Is.False);
+            Tick(27);
+            var allyHealth = ally.Health.Current;
+            var allyShield = ally.EscalationShield;
+            var breach = _route.Progression.DebugDefinitions.Single(item => item.Id == UpgradeId.ShieldBreaker);
+            for (var level = 0; level < 3; level++) Assert.That(_route.Progression.Build.Acquire(breach), Is.True);
+            var block = _director.DamageTarget(ally, ally.Body, 10, out _);
+            Assert.That(block.Amount, Is.Zero);
+            Assert.That(block.Absorbed, Is.True);
+            var colliders = new List<Collider>();
+            ally.CollectColliders(colliders);
+            foreach (var collider in colliders.Where(candidate => candidate != ally.Body))
+            {
+                var linkedHit = _director.DamageTarget(ally, collider, 12, out var weak);
+                Assert.That(linkedHit.Amount, Is.Zero);
+                Assert.That(weak, Is.False);
+            }
+
+            Assert.That(ally.Health.Current, Is.EqualTo(allyHealth));
+            Assert.That(ally.EscalationShield, Is.EqualTo(allyShield), "The bond intercepts before personal shielding.");
+            if (_machine.EscalationShield > 0f)
+            {
+                _director.DamageTarget(_machine, _machine.Body, _machine.EscalationShield + 1f, out _);
+            }
+
+            Assert.That(_director.DamageTarget(_machine, _machine.Body, 1, out _).Amount, Is.EqualTo(1));
+            Assert.That(_machine.Covers(ally), Is.False);
+            if (allyShield > 0f)
+            {
+                _director.DamageTarget(ally, ally.Body, allyShield + 1f, out _);
+            }
+
+            Assert.That(_director.DamageTarget(ally, ally.Body, 10, out _).Amount, Is.GreaterThan(0));
+            Tick(1);
+            Assert.That(_machine.GetComponentsInChildren<LineRenderer>(true).Where(l => l.name == "Bond").All(l => !l.enabled), Is.True);
+            Assert.That(_machine.Cooldown, Is.GreaterThan(1.9f));
+            Tick(8);
+            Tick(9, TemporalMode.Override);
+            Assert.That(_machine.Covers(ally), Is.True, "Rewind must restore the target index, not pick another.");
+        }
+    }
+}
+#endif

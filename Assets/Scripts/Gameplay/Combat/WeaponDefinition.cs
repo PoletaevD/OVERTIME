@@ -8,7 +8,13 @@ namespace Overtime
         Compliance = 0,
         Termination = 1,
         Deadline = 2,
-        Directive = 3
+        Directive = 3,
+        Micromanagement = 4,
+        Restructuring = 6,
+        ChainOfCommand = 7,
+        Severance = 9,
+        Overtime = 13,
+        SeveranceMkII = 14
     }
 
     internal enum WeaponType
@@ -48,6 +54,18 @@ namespace Overtime
         internal AudioClip Shot => _shot;
         internal AudioClip Reload => _reload;
         internal AudioClip Charge => _charge;
+
+        internal static WeaponDefinition CreateBeatGun(WeaponDefinition prototype)
+        {
+            var definition = prototype != null ? Instantiate(prototype) : CreateInstance<WeaponDefinition>();
+            definition.hideFlags = HideFlags.DontSave;
+            definition._id = WeaponId.Compliance; // known art/audio palette; never registered as run loot
+            definition._type = WeaponType.SemiAutomatic;
+            definition._displayName = "BEATGUN  /  BROADCAST LOAN";
+            definition._description = "Locks onto the broadcast pattern. Your loadout is held until the signal returns.";
+            definition._aim = new WeaponAimTuning();
+            return definition;
+        }
     }
 
     [Serializable]
@@ -110,11 +128,37 @@ namespace Overtime
         internal float DebugDuration { get => _duration; set => _duration = value; }
 #endif
 
-        internal Vector2 Impulse(int index, float sustained = 1f)
+        private static readonly byte[] s_yawShapes = { 0b0011, 0b0101, 0b0110, 0b1001, 0b1010, 0b1100 };
+
+        internal Vector2 Impulse(int index, float sustained = 1f) =>
+            Impulse(index, (uint)index, 0u, sustained, false, out _);
+
+        internal Vector2 Impulse(int index, uint serial, uint weapon, float sustained, bool reduced, out float side)
         {
             var phase = _pattern is { Length: > 0 } ? _pattern[index % _pattern.Length] : Vector2.zero;
             var strength = Mathf.Min(_maximumMultiplier, 1f + index * _sustainedPerShot * sustained);
-            return new Vector2(phase.x * _horizontal, _vertical * (1f + phase.y * _verticalVariation)) * strength;
+            // Each changing four-shot shape has two kicks per side, but neither
+            // sign order nor strength is tied to the resettable burst index.
+            uint seed = Mix(weapon ^ 0xD4B09735u);
+            var shape = s_yawShapes[Mix(seed ^ (serial >> 2)) % (uint)s_yawShapes.Length];
+            var sign = (shape & (1 << (int)(serial & 3u))) == 0 ? -1f : 1f;
+            var noise = (Mix(seed ^ serial ^ 0x7F4A7C15u) & 1023u) / 1023f;
+            side = sign * Mathf.Lerp(.40f, 1.12f, noise) + .11f * Mathf.Clamp(phase.x, -1f, 1f);
+            var yaw = Mathf.Clamp(side * _horizontal * strength, -.90f, .90f);
+            if (reduced) yaw *= .45f;
+            return new Vector2(yaw, _vertical * (1f + phase.y * _verticalVariation) * strength);
+        }
+
+        private static uint Mix(uint value)
+        {
+            unchecked
+            {
+                value ^= value >> 16;
+                value *= 0x7FEB352Du;
+                value ^= value >> 15;
+                value *= 0x846CA68Bu;
+                return value ^ (value >> 16);
+            }
         }
     }
 
@@ -165,6 +209,7 @@ namespace Overtime
     {
         [SerializeField, Min(1f)] private float _roundsPerMinute = 600f;
         [SerializeField, Min(0f)] private float _postShotDelay;
+        [SerializeField, Min(0f)] private float _actionCycle;
         [SerializeField, Min(1)] private int _magazine = 30;
         [SerializeField, Min(0)] private int _reserve = 180;
         [SerializeField, Min(0)] private int _magazinePerLevel = 10;
@@ -183,6 +228,7 @@ namespace Overtime
         [SerializeField] private Vector3 _muzzle = new(0.31f, -0.23f, 0.99f);
 
         internal double Interval => _postShotDelay > 0f ? _postShotDelay : 60d / _roundsPerMinute;
+        internal float ActionCycle => _actionCycle;
         internal int Magazine => _magazine;
         internal int Reserve => _reserve;
         internal int MagazinePerLevel => _magazinePerLevel;
@@ -206,10 +252,12 @@ namespace Overtime
         internal int Magazine;
         internal int Reserve;
         internal double Cooldown;
+        internal double ActionCycleRemaining;
         internal double ReloadRemaining;
         internal float ReloadDuration;
         internal double ChargeElapsed;
         internal int RecoilIndex;
+        internal uint RecoilSerial;
         internal int BurstLeft;
         internal float RecoilIdle;
     }

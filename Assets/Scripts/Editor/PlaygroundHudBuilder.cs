@@ -30,7 +30,6 @@ namespace Overtime.Editor
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
             scaler.matchWidthOrHeight = 0.5f;
 
-            var reticle = BuildReticle(root.transform);
             var movement = Rect("Movement", root.transform, Vector2.zero, new Vector2(44f, 45f), new Vector2(382f, 142f));
             var indicator = Panel("Magnet Indicator", movement, Vector2.zero, new Vector2(18f, 111f), new Vector2(8f, 8f), s_orange);
             Label("Identity", movement, new Vector2(34f, 104f), new Vector2(300f, 23f), "M E R I D I A N   /   LOCOMOTION", 15f, s_cyan);
@@ -55,7 +54,7 @@ namespace Overtime.Editor
             debugPanel.gameObject.SetActive(false);
 
             var hud = root.AddComponent<PlaygroundHud>();
-            PlaygroundSceneBuilder.Wire(hud, "_input", input, "_motor", motor, "_cameraRig", rig, "_movementPanel", movement, "_reticleArms", reticle, "_gravityIndicator", indicator, "_speedFill", fill, "_speed", speed, "_state", state, "_gravity", gravity, "_debug", debug, "_hints", group, "_debugPanel", debugPanel.gameObject);
+            PlaygroundSceneBuilder.Wire(hud, "_input", input, "_motor", motor, "_cameraRig", rig, "_movementPanel", movement, "_gravityIndicator", indicator, "_speedFill", fill, "_speed", speed, "_state", state, "_gravity", gravity, "_debug", debug, "_hints", group, "_debugPanel", debugPanel.gameObject);
         }
 
         internal CanvasGroup BuildTemporal(PlaygroundHud movementHud, TemporalDirector director, GravityCamera rig)
@@ -65,7 +64,7 @@ namespace Overtime.Editor
             var panel = Rect("Temporal Timeline", root, lowerRight, Vector2.zero, new Vector2(386f, 116f));
             panel.pivot = lowerRight;
             panel.anchoredPosition = new Vector2(-44f, 45f);
-            Label("Rewind Binding", panel, new Vector2(18f, 73f), new Vector2(214f, 32f), "Q вЂ” REWIND", 25f, s_paper);
+            Label("Rewind Binding", panel, new Vector2(18f, 73f), new Vector2(214f, 32f), "1   RESET", 25f, s_paper);
             var time = Label("History Seconds", panel, new Vector2(236f, 73f), new Vector2(132f, 32f), "0.00 s", 20f, s_paper);
             time.alignment = TextAlignmentOptions.MidlineRight;
             var status = Label("Playback Status", panel, new Vector2(18f, 15f), new Vector2(260f, 22f), "RECORDING", 14f, s_cyan);
@@ -140,29 +139,6 @@ namespace Overtime.Editor
             label.rectTransform.sizeDelta = size;
             label.fontSize = fontSize;
             label.text = text;
-        }
-
-        private RectTransform[] BuildReticle(Transform parent)
-        {
-            var center = Vector2.one * 0.5f;
-            var root = Rect("Reticle", parent, center, Vector2.zero, Vector2.zero);
-            root.pivot = center;
-            var dot = Panel("Aim Point", root, center, Vector2.zero, Vector2.one * 3f, s_paper);
-            dot.rectTransform.pivot = center;
-            var size = new Vector2(6f, 2.5f);
-            var arms = new[]
-            {
-                Panel("Reticle Left", root, center, Vector2.left * 8f, size, s_paper).rectTransform,
-                Panel("Reticle Right", root, center, Vector2.right * 8f, size, s_paper).rectTransform,
-                Panel("Reticle Top", root, center, Vector2.up * 8f, new Vector2(size.y, size.x), s_paper).rectTransform,
-                Panel("Reticle Bottom", root, center, Vector2.down * 8f, new Vector2(size.y, size.x), s_paper).rectTransform
-            };
-            foreach (var arm in arms)
-            {
-                arm.pivot = center;
-            }
-
-            return arms;
         }
 
         private Image Panel(string name, Transform parent, Vector2 anchor, Vector2 position, Vector2 size, Color color)

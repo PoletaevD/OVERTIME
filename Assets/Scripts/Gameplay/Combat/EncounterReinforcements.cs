@@ -5,6 +5,10 @@ namespace Overtime
     internal sealed class EncounterReinforcements : TemporalActor<EncounterReinforcements.Snapshot>
     {
         private const float WarningTime = 0.65f;
+        private const float BlockedRetry = 0.14f;
+        private const float UnreachableRetry = 0.45f;
+        private const float UnreachableTimeout = 32f;
+        private const int ProbesPerTick = 10;
         private SecurityEnemy[] _enemies;
         private GameObject[] _signals;
         private int _initial;
@@ -12,26 +16,55 @@ namespace Overtime
         private int _batchSize;
         private Snapshot _state;
         private TemporalDirector _director;
-        private SupervisorBoss _boss;
-        private bool _disengaged;
+        private EncounterSpawnSearch _search;
 
-        internal int Pending => _disengaged ? 0 : _enemies.Length - _state.Released;
+        internal int Pending => _enemies.Length - _state.Released;
+        internal bool Retrying => _state.BlockedTime >= .4f && Pending > 0;
+        internal bool Unavailable(int index) => index < 64 && (_state.Unavailable & (1UL << index)) != 0;
 
-        internal void Configure(SecurityEnemy[] enemies, GameObject[] signals, EncounterVariant variant, TemporalDirector director, SupervisorBoss boss = null)
+        internal void Configure(SecurityEnemy[] enemies, GameObject[] signals, EncounterVariant variant, TemporalDirector director,
+            RoomRuntime room, int seed)
         {
             _director = director;
             _enemies = enemies;
             _signals = signals;
-            _initial = variant.InitialActive;
+            _initial = Mathf.Min(variant.InitialActive, enemies.Length);
             _threshold = variant.ReinforcementThreshold;
             _batchSize = variant.ReinforcementBatch;
-            _boss = boss;
+            _search = new EncounterSpawnSearch(room, seed);
         }
 
         internal void Begin()
         {
-            var initial = _boss != null ? 0 : Mathf.Min(_initial, _enemies.Length);
-            RestoreState(new Snapshot(true, initial, 0, _boss == null ? 0.35f : 0f));
+            if (_state.Started) return;
+            RestoreState(new Snapshot(true, 0, 0, 0f));
+            var nearest = -1;
+            var best = float.PositiveInfinity;
+            var listener = _director.PlayerCapsule.transform.position;
+            Physics.SyncTransforms();
+            while (_state.Released < _initial)
+            {
+                var index = _state.Released;
+                var enemy = _enemies[index];
+                // Begin is on the crossing tick. Keep the existing opening
+                // audio and release clear sockets promptly; only defer a slot
+                // if its real volume is obstructed.
+                if (enemy.Health.Alive && !_search.OriginalIsClear(enemy, _director.PlayerCapsule, out _))
+                {
+                    _state.Timer = BlockedRetry;
+                    break;
+                }
+                Release(index, false, false);
+                if (!enemy.Health.Alive) continue;
+                var distance = (enemy.transform.position - listener).sqrMagnitude;
+                if (distance >= best) continue;
+                best = distance;
+                nearest = index;
+            }
+            if (_state.Released >= _initial) _state.Timer = 0.35f;
+            // Opening formations can have eleven actors. Locate the nearest arrival,
+            // not eleven summed transients. Subsequent telegraphs are per socket.
+            if (nearest >= 0) _director.Sound(FieldCue.Dispatch, _enemies[nearest].transform.position);
         }
 
         internal override void ResetState()
@@ -41,66 +74,113 @@ namespace Overtime
 
         internal override void Simulate(float step)
         {
-            var available = _boss == null ? Pending : Mathf.Min(Pending, _boss.ReinforcementLimit - _state.Released);
-            if (!_state.Started || available <= 0 || (_boss != null && !_boss.Health.Alive))
-            {
-                return;
-            }
+            var available = Pending;
+            if (!_state.Started || available <= 0) return;
 
+            if (_state.BlockedTime > 0f) _state.BlockedTime += step;
+            if (_state.Warning > 0) _state.WarningAge = Mathf.Min(WarningTime, _state.WarningAge + step);
             _state.Timer = Mathf.Max(0f, _state.Timer - step);
-            if (_state.Timer > 0f)
-            {
-                return;
-            }
+            if (_state.Timer > 0f) return;
 
-            if (_state.Warning > 0)
+            if (_state.Released < _initial || _state.Warning > 0)
             {
-                var player = _director.PlayerCapsule;
-                var center = player.transform.TransformPoint(player.center);
-                var end = _state.Released + _state.Warning;
+                var end = _state.Released < _initial ? _initial : _state.Released + _state.Warning;
                 while (_state.Released < end)
                 {
                     var index = _state.Released;
                     var enemy = _enemies[index];
-                    if (enemy.Health.Alive && !enemy.HasClearDeployment(center))
+                    if (!enemy.Health.Alive)
                     {
-                        _state.Timer = 0.14f;
-                        return;
+                        Release(index, false, false);
+                        continue;
+                    }
+                    var player = _director.PlayerCapsule;
+                    if (_search.OriginalIsClear(enemy, player, out var originalPossible))
+                    {
+                        Release(index, true, false);
+                        continue;
                     }
 
-                    enemy.SetEncounterReady(true);
-                    SetSignal(index, false);
-                    _state.Released++;
-                    _state.Warning--;
-                }
+                    _state.BlockedTime = Mathf.Max(_state.BlockedTime, step);
+                    _state.PassHadClearance |= originalPossible;
+                    var candidates = _search.CandidateCount(enemy);
+                    var limit = Mathf.Min(_state.Probe + ProbesPerTick, candidates);
+                    var moved = false;
+                    while (_state.Probe < limit)
+                    {
+                        var probe = _state.Probe++;
+                        if (_search.TryCandidate(enemy, player, index, probe, out var pose, out var possible))
+                        {
+                            enemy.PlaceDeployment(pose);
+                            Release(index, true, true);
+                            moved = true;
+                            break;
+                        }
+                        _state.PassHadClearance |= possible;
+                    }
+                    if (moved) continue;
 
-                _state.Warning = 0;
+                    if (_state.Probe >= candidates)
+                    {
+                        if (!_state.PassHadClearance && _state.BlockedTime >= UnreachableTimeout && index < 64)
+                        {
+                            // Even the room-wide emergency scan is structurally
+                            // unable to seat this actor. Do not mark a kill or
+                            // pay a kill reward: close this invalid slot and
+                            // keep the usable wave/objective playable.
+                            Debug.LogWarning($"{name}: no geometrically viable deployment for {enemy.Kind} slot {index + 1}; closing the unusable slot.", this);
+                            _state.Unavailable |= 1UL << index;
+                            Release(index, false, false);
+                            continue;
+                        }
+                        _state.Probe = 0;
+                        _state.PassHadClearance = false;
+                        _state.Timer = UnreachableRetry;
+                    }
+                    else
+                    {
+                        _state.Timer = BlockedRetry;
+                    }
+                    return;
+                }
                 _state.Timer = 0.24f;
                 return;
             }
 
             var living = 0;
             for (var index = 0; index < _state.Released; index++)
-            {
-                living += _enemies[index].Health.Alive ? 1 : 0;
-            }
+                living += _enemies[index].EncounterReady && _enemies[index].Health.Alive ? 1 : 0;
 
-            if (_boss != null || living <= _threshold)
+            if (living <= _threshold)
             {
                 _state.Warning = Mathf.Min(_batchSize, available);
                 _state.Timer = WarningTime;
-                _director.Sound(FieldCue.Reinforcement, _enemies[_state.Released].transform.position);
+                _state.WarningAge = 0f;
                 for (var index = _state.Released; index < _state.Released + _state.Warning; index++)
                 {
                     SetSignal(index, true);
+                    _director.Sound(FieldCue.Reinforcement, _enemies[index].transform.position);
                 }
             }
         }
 
-        internal void Disengage()
+        private void Release(int index, bool sound, bool relocated)
         {
-            _disengaged = true;
-            RestoreState(default);
+            var enemy = _enemies[index];
+            var available = !Unavailable(index);
+            enemy.SetEncounterReady(available);
+            SetSignal(index, false);
+            if (available && enemy.Health.Alive)
+            {
+                enemy.BeginDispatch();
+                if (relocated) Physics.SyncTransforms();
+                if (sound) _director.Sound(FieldCue.Dispatch, enemy.transform.position);
+            }
+            _state.Released++;
+            if (_state.Warning > 0) _state.Warning--;
+            _state.Probe = 0;
+            _state.PassHadClearance = false;
+            _state.BlockedTime = 0f;
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -110,13 +190,17 @@ namespace Overtime
         }
 #endif
 
+        internal override void Present(TemporalTimeline timeline, TemporalMode mode, bool showTraces)
+        {
+            for (var index = _state.Released; index < _state.Released + _state.Warning; index++)
+                _enemies[index].ShowIncoming(_state.WarningAge / WarningTime, !showTraces);
+        }
+
         private void SetSignal(int index, bool enabled)
         {
+            if (!enabled) _enemies[index].ClearDispatch();
             var signal = _signals[index];
-            if (signal != null && signal.activeSelf != enabled)
-            {
-                signal.SetActive(enabled);
-            }
+            if (signal != null && signal.activeSelf != enabled) signal.SetActive(enabled);
         }
 
         private protected override Snapshot CaptureState() => _state;
@@ -126,7 +210,7 @@ namespace Overtime
             _state = snapshot;
             for (var index = 0; index < _enemies.Length; index++)
             {
-                _enemies[index].SetEncounterReady(index < snapshot.Released);
+                _enemies[index].SetEncounterReady(index < snapshot.Released && !Unavailable(index));
                 SetSignal(index, index >= snapshot.Released && index < snapshot.Released + snapshot.Warning);
             }
         }
@@ -137,9 +221,15 @@ namespace Overtime
             internal int Released;
             internal int Warning;
             internal float Timer;
+            internal float WarningAge;
+            internal int Probe;
+            internal float BlockedTime;
+            internal bool PassHadClearance;
+            internal ulong Unavailable;
 
             internal Snapshot(bool started, int released, int warning, float timer)
             {
+                this = default;
                 Started = started;
                 Released = released;
                 Warning = warning;
@@ -148,3 +238,4 @@ namespace Overtime
         }
     }
 }
+

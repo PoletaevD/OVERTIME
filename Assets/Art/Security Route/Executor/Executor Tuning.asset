@@ -1,0 +1,216 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d10b74a8316ba2c4dade6b6a9ba2a5af, type: 3}
+  m_Name: Executor Tuning
+  m_EditorClassIdentifier: Overtime.Runtime::Overtime.ExecutorTuning
+  PursuitThreshold: 0.7
+  OverdriveThreshold: 0.35
+  OverdriveHealthFactor: 0.6666667
+  ArmorMultiplier: 0.02
+  ExposedMultiplier: 1.5
+  ActivationTime: 2.15
+  TransitionTime: 2.1
+  CollapseTime: 3.15
+  Radius: 2.32
+  RollAcceleration: 58
+  RollLaunchFraction: 0.46
+  ChargeTell: 0.41
+  CleanDodgeBonus: 0.16
+  RadialSpokes: 8
+  OverdriveRadialSpokes: 10
+  RadialFanSpokes: 3
+  OverdriveFanSpokes: 5
+  BarrageFanSpacing: 6.8
+  RollSpeed: 17
+  OverdriveRollDistance: 49
+  OverdriveBrakingDistance: 11
+  OverdriveTurnRate: 34
+  OverdriveRollSpeed: 20
+  LeapHeight: 5.2
+  WalkSpeed: 6.35
+  KillEnergy: 35
+  MaximumHealth: 4888
+  ArmorPlateHealth: 135
+  BareMultiplier: 1
+  WallImpactShake: 2.4
+  LeapLandingShake: 2.6
+  PurgeIntervalMin: 22
+  PurgeIntervalMax: 29
+  PurgeWarning: 4.2
+  PurgeBlast: 0.42
+  PurgeSettle: 0.48
+  PurgeHot: 4.5
+  PurgeContactInterval: 0.8
+  PurgeContactDamage: 7
+  PurgeReach: 3
+  PurgeDamage: 38
+  EnableArenaPanelShedding: 0
+  Phases:
+  - PauseMin: 0
+    PauseMax: 0.045
+    WindupSpeed: 1.4
+    ProjectileSpeed: 1
+    Vulnerability: 2.7
+  - PauseMin: 0
+    PauseMax: 0.035
+    WindupSpeed: 1.58
+    ProjectileSpeed: 1.1
+    Vulnerability: 2.25
+  - PauseMin: 0
+    PauseMax: 0.025
+    WindupSpeed: 1.76
+    ProjectileSpeed: 1.25
+    Vulnerability: 1.85
+  Attacks:
+  - Attack: 1
+    MinimumPhase: 0
+    Weight: 4
+    Telegraph: 0.44
+    Windup: 0.67
+    Execution: 1.64
+    Recovery: 0.12
+    Cooldown: 4.8
+    Damage: 24
+    Radius: 0.37
+    Count: 0
+    Speed: 0
+    Nodes: 1
+  - Attack: 2
+    MinimumPhase: 0
+    Weight: 5
+    Telegraph: 0.36
+    Windup: 0.43
+    Execution: 2.04
+    Recovery: 0.11
+    Cooldown: 3.65
+    Damage: 14
+    Radius: 0.21
+    Count: 4
+    Speed: 19
+    Nodes: 6
+  - Attack: 3
+    MinimumPhase: 0
+    Weight: 3
+    Telegraph: 0.4
+    Windup: 0.49
+    Execution: 1.42
+    Recovery: 0.12
+    Cooldown: 4.5
+    Damage: 24
+    Radius: 0.65
+    Count: 1
+    Speed: 25
+    Nodes: 48
+  - Attack: 4
+    MinimumPhase: 0
+    Weight: 4
+    Telegraph: 0.34
+    Windup: 0.54
+    Execution: 1.9
+    Recovery: 0.12
+    Cooldown: 4.3
+    Damage: 24
+    Radius: 2.5
+    Count: 5
+    Speed: 0
+    Nodes: 8
+  - Attack: 5
+    MinimumPhase: 1
+    Weight: 7
+    Telegraph: 0.23
+    Windup: 0.14
+    Execution: 1.6
+    Recovery: 0.65
+    Cooldown: 3.8
+    Damage: 31
+    Radius: 1.8
+    Count: 1
+    Speed: 0
+    Nodes: 1
+  - Attack: 6
+    MinimumPhase: 1
+    Weight: 5
+    Telegraph: 0.23
+    Windup: 0.13
+    Execution: 1.6
+    Recovery: 0.65
+    Cooldown: 5.7
+    Damage: 28
+    Radius: 1.8
+    Count: 2
+    Speed: 0
+    Nodes: 1
+  - Attack: 7
+    MinimumPhase: 1
+    Weight: 4
+    Telegraph: 0.09
+    Windup: 0.09
+    Execution: 1.31
+    Recovery: 0.11
+    Cooldown: 2.6
+    Damage: 0
+    Radius: 0
+    Count: 0
+    Speed: 0
+    Nodes: 0
+  - Attack: 8
+    MinimumPhase: 2
+    Weight: 6
+    Telegraph: 0.48
+    Windup: 0.29
+    Execution: 0.83
+    Recovery: 0.67
+    Cooldown: 4
+    Damage: 32
+    Radius: 3.3
+    Count: 1
+    Speed: 19
+    Nodes: 48
+  - Attack: 9
+    MinimumPhase: 2
+    Weight: 5
+    Telegraph: 0.48
+    Windup: 0.28
+    Execution: 0.78
+    Recovery: 0.76
+    Cooldown: 6.5
+    Damage: 27
+    Radius: 3.1
+    Count: 3
+    Speed: 18
+    Nodes: 49
+  - Attack: 10
+    MinimumPhase: 2
+    Weight: 7
+    Telegraph: 0.24
+    Windup: 0.14
+    Execution: 1.45
+    Recovery: 0.72
+    Cooldown: 6.5
+    Damage: 33
+    Radius: 2.1
+    Count: 1
+    Speed: 0
+    Nodes: 1
+  - Attack: 11
+    MinimumPhase: 2
+    Weight: 6
+    Telegraph: 0.37
+    Windup: 0.43
+    Execution: 2.08
+    Recovery: 0.47
+    Cooldown: 4.8
+    Damage: 17
+    Radius: 0.22
+    Count: 4
+    Speed: 22
+    Nodes: 14

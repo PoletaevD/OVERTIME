@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -40,6 +42,8 @@ namespace Overtime.Tests
             _roster = new[] { _guard, _secondGuard, _drone, _auditor };
             _pool = GameObject.Find("Enemy Projectile Pool").GetComponent<TemporalProjectileEmitter>();
             _player.enabled = false;
+            SetGuardSeed(_guard, 1u);
+            SetGuardSeed(_secondGuard, 1u);
             Restart();
         }
 
@@ -62,7 +66,7 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void SecurityUnitReactsThenFiresExactlyThreeVisibleProjectiles()
+        public void SecurityUnitHoldsAClearPositionAndFiresWithItsRifleGripsAligned()
         {
             Isolate(_guard);
             MovePlayer(s_guardLane);
@@ -73,17 +77,161 @@ namespace Overtime.Tests
 
             Tick(22);
             Assert.That(_pool.Generation, Is.Zero);
-            TickUntil(() => _guard.Attacks == 3, 120);
-            Assert.That(_pool.Generation, Is.EqualTo(3));
-            Assert.That(_pool.ActiveCount, Is.GreaterThan(0));
-            Tick(10);
-            Assert.That(_guard.State, Is.EqualTo(SecurityEnemyState.Recovering));
-            Assert.That(_guard.Attacks, Is.EqualTo(3));
+            Assert.That(Physics.Raycast(_guard.transform.position, Vector3.down, out var ground, 2f, 1), Is.True);
+            var skin = _guard.GetComponentInChildren<SkinnedMeshRenderer>();
+            var posedMesh = new Mesh();
+            try
+            {
+                skin.BakeMesh(posedMesh);
+                var lowestPoint = posedMesh.vertices.Min(vertex => skin.transform.TransformPoint(vertex).y);
+                Assert.That(lowestPoint, Is.EqualTo(ground.point.y).Within(0.04f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(posedMesh);
+            }
+
+            var beforeShot = _guard.transform.position;
+            TickUntil(() => _guard.Attacks == 1, 120);
+            Assert.That(_guard.transform.position, Is.EqualTo(beforeShot));
+            var guardParts = _guard.GetComponentsInChildren<Transform>();
+            var animator = _guard.GetComponentInChildren<Animator>();
+            var muzzle = guardParts.Single(part => part.name == "Muzzle_Point");
+            var flash = guardParts.Single(part => part.name == "Guard Muzzle Flash VFX");
+            var projectile = _pool.GetComponentsInChildren<MeshFilter>().Single(filter => filter.transform.parent == _pool.transform);
+            Assert.That(projectile.sharedMesh, Is.SameAs(Resources.Load<GameObject>("Projectile Forms/Compliance").GetComponentInChildren<MeshFilter>().sharedMesh));
+            Assert.That(Vector3.Distance(muzzle.position, flash.position), Is.LessThan(0.001f));
+            Assert.That(Vector3.Angle(muzzle.forward, _player.transform.position - muzzle.position), Is.LessThan(4f));
+            Assert.That(Vector3.Cross(muzzle.forward, projectile.transform.position - muzzle.position).magnitude, Is.LessThan(0.01f));
+            foreach (var (bone, target) in new[] { (HumanBodyBones.RightHand, "Trigger Hand IK"), (HumanBodyBones.LeftHand, "Support Hand IK") })
+            {
+                var grip = guardParts.Single(part => part.name == target);
+                var hand = animator.GetBoneTransform(bone);
+                Assert.That(Vector3.Distance(hand.position, grip.position), Is.LessThan(0.015f), target);
+                Assert.That(Quaternion.Angle(hand.rotation, grip.rotation), Is.LessThan(0.1f), target);
+            }
+
+            TickUntil(() => _guard.State == SecurityEnemyState.Recovering, 120);
+            Assert.That(_guard.Attacks, Is.InRange(1u, 6u));
+            Assert.That(_pool.Generation, Is.EqualTo(_guard.Attacks));
+            Assert.That(_guard.Magazine, Is.EqualTo(30 - (int)_guard.Attacks));
+            Tick(25);
             Assert.That(_player.Combat.Health.Current, Is.LessThan(100));
         }
 
+        [TestCase(1u, 6u)]
+        [TestCase(4u, 1u)]
+        public void RifleBurstVariesWithTheSeedAndWaitsForCooldown(uint seed, uint expected)
+        {
+            SetGuardSeed(_guard, seed);
+            Restart();
+            Isolate(_guard);
+            MovePlayer(s_guardLane);
+
+            TickUntil(() => _guard.Attacks > 0, 120);
+            TickUntil(() => _guard.State == SecurityEnemyState.Recovering, 120);
+            Assert.That(_guard.GuardWeapon.Id, Is.EqualTo(WeaponId.Compliance));
+            Assert.That(_guard.Attacks, Is.EqualTo(expected));
+            Tick(12);
+            Assert.That(_guard.Attacks, Is.EqualTo(expected));
+        }
+
+        [TestCase(2u, (int)WeaponId.Termination)]
+        [TestCase(3u, (int)WeaponId.Directive)]
+        public void OtherGuardWeaponsSpendOneRoundPerShotAndReloadFromAnUnlimitedReserve(uint seed, int weaponId)
+        {
+            SetGuardSeed(_guard, seed);
+            Restart();
+            Isolate(_guard);
+            MovePlayer(s_guardLane);
+            var weapon = _guard.GuardWeapon;
+            var capacity = weapon.Tuning.Magazine;
+            Assert.That(weapon.Id, Is.EqualTo((WeaponId)weaponId));
+            Assert.That(_guard.Magazine, Is.EqualTo(capacity));
+
+            TickUntil(() => _guard.Attacks == 1, 160);
+            Assert.That(_guard.Magazine, Is.EqualTo(capacity - 1));
+            Assert.That(_pool.Generation, Is.EqualTo(weapon.Tuning.Pellets));
+            TickUntil(() =>
+            {
+                _player.Combat.Health.Restore(_player.Combat.Health.Maximum);
+                return _guard.ReloadRemaining > 0f;
+            }, 3500);
+            Assert.That(_guard.State, Is.EqualTo(SecurityEnemyState.Reloading));
+            Assert.That(_guard.Attacks, Is.EqualTo(capacity));
+            Assert.That(_guard.Magazine, Is.Zero);
+
+            _director.Energy.Recharge();
+            Tick(1, TemporalMode.Override);
+            Assert.That(_guard.GuardWeapon, Is.SameAs(weapon));
+            Assert.That(_guard.Attacks, Is.EqualTo(capacity - 1));
+            Assert.That(_guard.Magazine, Is.EqualTo(1));
+            Assert.That(_guard.ReloadRemaining, Is.Zero);
+
+            TickUntil(() => _guard.ReloadRemaining > 0f, 60);
+            Tick(Mathf.FloorToInt(weapon.Tuning.Reload / (float)Step * 0.5f));
+            Assert.That(_guard.Attacks, Is.EqualTo(capacity));
+            Assert.That(_guard.Magazine, Is.Zero);
+            TickUntil(() => _guard.ReloadRemaining == 0f, 300);
+            Assert.That(_guard.Magazine, Is.GreaterThanOrEqualTo(capacity - 1));
+            TickUntil(() => _guard.Attacks > capacity, 180);
+        }
+
         [Test]
-        public void SecurityUnitCannotFireThroughCoverAndReturnsToItsPatrol()
+        public void GuardBlendsToIdleOverSeveralWorldTicksAfterItStops()
+        {
+            Isolate(_guard);
+            TickUntil(() => _guard.LocomotionBlend > 0.6f, 140);
+            typeof(SecurityEnemy).GetField("_patrol", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(_guard, Array.Empty<Transform>());
+
+            var running = _guard.LocomotionBlend;
+            Tick(1);
+            Assert.That(_guard.LocomotionBlend, Is.InRange(0.1f, running - 0.01f));
+            Tick(30);
+            Assert.That(_guard.LocomotionBlend, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator GuardRagdollFallsAndBlendsBackToItsWeaponStanceThroughRewind()
+        {
+            Isolate(_guard);
+            Tick(16);
+            var animator = _guard.GetComponentInChildren<Animator>();
+            var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            var wrist = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            var standingHeight = hips.position.y;
+            var magazine = _guard.Magazine;
+            var weapon = _guard.GuardWeapon;
+
+            Kill(_guard);
+            Tick(140);
+            Assert.That(_guard.State, Is.EqualTo(SecurityEnemyState.Dead));
+            Assert.That(hips.position.y, Is.LessThan(standingHeight - 0.4f));
+            Assert.That(hips.position.y, Is.GreaterThan(0.05f));
+            Assert.That(_guard.Body.enabled, Is.False);
+
+            _director.Energy.Recharge();
+            var lastRagdollWrist = wrist.position;
+            for (var index = 0; index < 110 && !_guard.Health.Alive; index++)
+            {
+                lastRagdollWrist = wrist.position;
+                Tick(1, TemporalMode.Override);
+            }
+            Assert.That(_guard.Health.Alive, Is.True);
+            Assert.That(_guard.GuardWeapon, Is.SameAs(weapon));
+            Assert.That(_guard.Magazine, Is.EqualTo(magazine));
+            Assert.That(Vector3.Distance(wrist.position, lastRagdollWrist), Is.LessThan(0.12f));
+
+            yield return new WaitForSecondsRealtime(0.25f);
+            _director.Advance(0d, default);
+            var grip = _guard.GetComponentsInChildren<Transform>().Single(part => part.name == "Trigger Hand IK");
+            Assert.That(Vector3.Distance(wrist.position, grip.position), Is.LessThan(0.02f));
+            Assert.That(hips.position.y, Is.GreaterThan(0.7f));
+        }
+
+        [Test]
+        public void SecurityUnitCannotFireThroughCoverBeforeDetectingPlayer()
         {
             Isolate(_guard);
             MovePlayer(s_guardLane);
@@ -95,12 +243,38 @@ namespace Overtime.Tests
 
             Object.DestroyImmediate(wall);
             TickUntil(() => _guard.Attacks > 0, 155);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SecurityUnitMovesAroundCoverAfterDetectingPlayerOrTakingDamage(bool damageThroughCover)
+        {
+            Isolate(_guard);
+            MovePlayer(s_guardLane);
+            if (!damageThroughCover)
+            {
+                TickUntil(() => _guard.SeesPlayer, 60);
+            }
+            var start = _guard.transform.position;
             var attacks = _guard.Attacks;
-            Block(new Vector3(-4.6f, 1.5f, -0.8f), new Vector3(4.4f, 3f, 0.6f));
-            Tick(100);
+            var middle = (start + s_guardLane) * 0.5f;
+            Block(new Vector3(middle.x, 1.5f, middle.z), new Vector3(2.4f, 3f, 0.6f));
+            Physics.SyncTransforms();
+            if (damageThroughCover)
+            {
+                Tick(1);
+                Assert.That(_guard.SeesPlayer, Is.False);
+                Assert.That(_director.DamageTarget(_guard, _guard.Body, 5, out _).Amount, Is.Positive);
+            }
+
+            Tick(8);
             Assert.That(_guard.SeesPlayer, Is.False);
             Assert.That(_guard.State, Is.EqualTo(SecurityEnemyState.Moving));
             Assert.That(_guard.Attacks, Is.EqualTo(attacks));
+
+            TickUntil(() => _guard.Attacks > attacks, 260);
+            Assert.That(_guard.SeesPlayer, Is.True);
+            Assert.That(Mathf.Abs(_guard.transform.position.x - start.x), Is.GreaterThan(1f));
         }
 
         [Test]
@@ -133,6 +307,35 @@ namespace Overtime.Tests
             Assert.That(Vector3.Angle(_drone.Aim, _player.transform.position - _drone.AttackOrigin), Is.LessThan(6f));
             Assert.That(ceiling ? _drone.Aim.y : -_drone.Aim.x, Is.GreaterThan(0.2f));
             Assert.That(_pool.Generation, Is.EqualTo(1));
+
+            var flash = _drone.transform.Find("Drone Muzzle Flash VFX");
+            Assert.That(flash, Is.Not.Null);
+            var core = flash.Find("Flash Core").GetComponent<MeshRenderer>();
+            Assert.That(core.enabled, Is.True);
+            Assert.That(core.sharedMaterial, Is.EqualTo(Resources.Load<Material>("Player Muzzle Flash")));
+            Assert.That(Vector3.Angle(flash.forward, _drone.Aim), Is.LessThan(0.1f));
+
+            Restart();
+            Assert.That(core.enabled, Is.False);
+        }
+
+        [Test]
+        public void DroneHoldsItsCombatRangeAndEasesIntoANewHeading()
+        {
+            Isolate(_drone);
+            var start = _drone.transform.position;
+            var heading = _drone.transform.rotation;
+            MovePlayer(new Vector3(-6.11f, 3.91f, 4f), Quaternion.FromToRotation(Vector3.up, Vector3.right));
+            var target = _player.Capsule.transform.TransformPoint(_player.Capsule.center);
+            var sideways = Vector3.Cross(Vector3.up, target - start).normalized;
+
+            Tick(1);
+            Assert.That(Quaternion.Angle(heading, _drone.transform.rotation), Is.LessThan(1.5f));
+            TickUntil(() => Quaternion.Angle(heading, _drone.transform.rotation) > 20f, 60);
+
+            Tick(150);
+            Assert.That(_drone.SeesPlayer, Is.True);
+            Assert.That(Mathf.Abs(Vector3.Dot(_drone.transform.position - start, sideways)), Is.LessThan(0.2f));
         }
 
         [Test]
@@ -162,6 +365,32 @@ namespace Overtime.Tests
             }
 
             Assert.That(farthest, Is.GreaterThan(1.5f));
+        }
+
+        [Test]
+        public void AuditorTurnsItsHeadWhileItsBaseStaysOnTheDeck()
+        {
+            Isolate(_auditor);
+            var fixedBase = _auditor.transform.Find("Fixed Base");
+            var plinth = fixedBase.Find("Plinth").GetComponent<MeshRenderer>();
+            var aim = _auditor.transform.Find("Model/Aim Pivot");
+            var initialHeading = Vector3.ProjectOnPlane(aim.forward, Vector3.up);
+            var basePosition = fixedBase.position;
+            var baseRotation = fixedBase.rotation;
+            Assert.That(Physics.Raycast(basePosition + Vector3.up * 0.1f, Vector3.down, out var deck, 0.2f, 1), Is.True);
+            Assert.That(plinth.bounds.min.y, Is.EqualTo(deck.point.y).Within(0.002f));
+
+            MovePlayer(s_auditorLane + Vector3.left * 0.8f, s_ceiling);
+            TickUntil(() => Vector3.Angle(initialHeading, Vector3.ProjectOnPlane(aim.forward, Vector3.up)) > 10f, 90);
+
+            Assert.That(fixedBase.position, Is.EqualTo(basePosition));
+            Assert.That(Quaternion.Angle(fixedBase.rotation, baseRotation), Is.LessThan(0.01f));
+
+            Kill(_auditor);
+            Tick(12);
+
+            Assert.That(fixedBase.position, Is.EqualTo(basePosition));
+            Assert.That(Quaternion.Angle(fixedBase.rotation, baseRotation), Is.LessThan(0.01f));
         }
 
         [Test]
@@ -243,20 +472,22 @@ namespace Overtime.Tests
             Tick(12);
             var position = _guard.transform.position;
             var remaining = _guard.PhaseRemaining;
+            var alertTick = _director.WorldTimeline.Cursor;
             TickUntil(() => _guard.Attacks == 3, 130);
             _director.DamageTarget(_guard, _guard.Body, 19, out _);
             Tick(34);
             Assert.That(_guard.Health.Current, Is.EqualTo(51));
-            Assert.That(_guard.transform.position, Is.Not.EqualTo(position));
             Assert.That(_player.Combat.Health.Current, Is.LessThan(100));
 
-            if (_director.WorldTimeline.Cursor % 2 != 0)
-            {
-                Tick(1);
-            }
+            var middle = (position + s_guardLane) * 0.5f;
+            Block(new Vector3(middle.x, 1.5f, middle.z), new Vector3(2.4f, 3f, 0.6f));
+            Physics.SyncTransforms();
+            TickUntil(() => _guard.transform.position != position, 60);
 
-            var ticks = (int)(_director.WorldTimeline.Cursor - 12);
-            Tick(ticks / 2, TemporalMode.Reset);
+            Tick(1, TemporalMode.Reset, 0d);
+            var ticks = (int)(_director.WorldTimeline.Cursor - alertTick);
+            Tick(ticks, TemporalMode.Reset, Step / _director.WorldTimeline.Rate);
+            Assert.That(_director.WorldTimeline.Cursor, Is.EqualTo(alertTick));
             Assert.That(_player.Combat.Health.Current, Is.EqualTo(100));
             Assert.That(_guard.Health.Current, Is.EqualTo(70));
             Assert.That(_guard.transform.position, Is.EqualTo(position));
@@ -373,8 +604,20 @@ namespace Overtime.Tests
             Assert.That(_pool.ActiveCount, Is.Zero);
             Assert.That(_player.Combat.Health.Current, Is.EqualTo(75));
 
-            var delta = (int)(_director.WorldTimeline.Cursor - 28);
-            Tick((delta + 1) / 2, (TemporalMode)rawMode);
+            var mode = (TemporalMode)rawMode;
+            var delta = _director.WorldTimeline.Cursor - 28;
+            var left = delta * TemporalTimeline.TickDuration / (mode == TemporalMode.Reset ? 4d / 3d : 2d);
+            var keys = new TemporalSelection();
+            keys.Press(mode);
+            var input = new TemporalInput(default, default, false, false, false, keys);
+            while (left > 0.00000001d)
+            {
+                var chunk = System.Math.Min(left, TemporalTimeline.TickDuration);
+                _director.Advance(chunk, input);
+                left -= chunk;
+            }
+
+            Assert.That(_director.WorldTimeline.Cursor, Is.EqualTo(28));
             Assert.That(_pool.Generation, Is.EqualTo(1));
             Assert.That(_pool.ActiveCount, Is.EqualTo(1));
             Assert.That(Vector3.Distance(_pool.transform.GetChild(0).position, position), Is.LessThan(0.09f));
@@ -604,14 +847,14 @@ namespace Overtime.Tests
             Assert.That(condition(), Is.True, $"Condition unmet after {limit} ticks.");
         }
 
-        private void Tick(int count, TemporalMode mode = TemporalMode.Normal)
+        private void Tick(int count, TemporalMode mode = TemporalMode.Normal, double elapsed = Step)
         {
             var selection = new TemporalSelection();
             selection.Press(mode);
             var input = new TemporalInput(default, default, false, false, false, selection);
             for (var tick = 0; tick < count; tick++)
             {
-                _director.Advance(Step, input);
+                _director.Advance(elapsed, input);
             }
         }
 
@@ -619,6 +862,11 @@ namespace Overtime.Tests
         {
             _director.RequestRestart();
             _director.Advance(0d, default);
+        }
+
+        private static void SetGuardSeed(SecurityEnemy guard, uint seed)
+        {
+            typeof(SecurityEnemy).GetField("_guardSeed", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(guard, seed);
         }
 
         private void MovePlayer(Vector3 position, Quaternion? rotation = null)

@@ -23,7 +23,7 @@ namespace Overtime.Tests
         {
             var ids = new HashSet<UpgradeId>();
             var icons = new HashSet<Sprite>();
-            Assert.That(_catalog.Definitions.Length, Is.EqualTo((int)UpgradeId.Count));
+            Assert.That(_catalog.Definitions.Length, Is.EqualTo(26));
             foreach (var definition in _catalog.Definitions)
             {
                 Assert.That(ids.Add(definition.Id), Is.True);
@@ -85,7 +85,7 @@ namespace Overtime.Tests
         {
             foreach (var definition in _catalog.Definitions)
             {
-                if (definition.Id is UpgradeId.ExtendedMagazine or UpgradeId.RapidService)
+                if (definition.Id is UpgradeId.MagazineSize or UpgradeId.FastReload)
                 {
                     continue;
                 }
@@ -99,20 +99,20 @@ namespace Overtime.Tests
             var selection = new UpgradeSelection(_catalog, _build, 7);
             Assert.That(selection.Open(1), Is.True);
             Assert.That(selection.Count, Is.EqualTo(2));
-            CollectionAssert.AreEquivalent(new[] { UpgradeId.ExtendedMagazine, UpgradeId.RapidService }, new[] { selection.Offer(0).Id, selection.Offer(1).Id });
+            CollectionAssert.AreEquivalent(new[] { UpgradeId.MagazineSize, UpgradeId.FastReload }, new[] { selection.Offer(0).Id, selection.Offer(1).Id });
         }
 
         [Test]
         public void SynergyBoostsOncePerCategoryAndChangesTheDistribution()
         {
             var weighted = new RunUpgradeState();
-            weighted.Acquire(_catalog.Definitions[(int)UpgradeId.EfficientRecall]);
+            weighted.Acquire(_catalog.Lookup(UpgradeId.EnergyCapacity));
             var selection = new UpgradeSelection(_catalog, weighted, 11);
-            Assert.That(selection.CategoryWeight(UpgradeCategory.Recall), Is.EqualTo(1.35f).Within(0.0001f));
+            Assert.That(selection.CategoryWeight(UpgradeCategory.Energy), Is.EqualTo(1.35f).Within(0.0001f));
             Assert.That(selection.CategoryWeight(UpgradeCategory.Reset), Is.EqualTo(1f));
 
             var control = new RunUpgradeState();
-            var recall = _catalog.Definitions[(int)UpgradeId.EfficientRecall];
+            var recall = _catalog.Lookup(UpgradeId.EnergyCapacity);
             var recallOffers = 0;
             var controlOffers = 0;
             var controlCatalog = Object.Instantiate(_catalog);
@@ -125,8 +125,8 @@ namespace Overtime.Tests
                 control.Acquire(recall);
                 for (var seed = 0; seed < 500; seed++)
                 {
-                    recallOffers += FirstIsRecall(_catalog, weighted, seed) ? 1 : 0;
-                    controlOffers += FirstIsRecall(controlCatalog, control, seed) ? 1 : 0;
+                    recallOffers += FirstIsEnergy(_catalog, weighted, seed) ? 1 : 0;
+                    controlOffers += FirstIsEnergy(controlCatalog, control, seed) ? 1 : 0;
                 }
             }
             finally
@@ -135,8 +135,8 @@ namespace Overtime.Tests
             }
 
             Assert.That(recallOffers, Is.GreaterThan(controlOffers));
-            weighted.Acquire(_catalog.Definitions[(int)UpgradeId.SafeReturn]);
-            Assert.That(selection.CategoryWeight(UpgradeCategory.Recall), Is.EqualTo(1.35f).Within(0.0001f));
+            weighted.Acquire(_catalog.Lookup(UpgradeId.EnergyEfficiency));
+            Assert.That(selection.CategoryWeight(UpgradeCategory.Energy), Is.EqualTo(1.35f).Within(0.0001f));
         }
 
         [Test]
@@ -154,20 +154,20 @@ namespace Overtime.Tests
                 Assert.That(weapon.ProjectileSpeed(TemporalMode.BulletTime), Is.EqualTo(45f));
                 Assert.That(weapon.RoundsPerMinute(TemporalMode.BulletTime), Is.EqualTo(600f));
 
-                Grant(UpgradeId.OverclockedReceiver, 3);
-                Grant(UpgradeId.ExtendedMagazine, 2);
-                Grant(UpgradeId.RapidService, 2);
-                Assert.That(weapon.EffectiveDamage, Is.EqualTo(19));
+                Grant(UpgradeId.GeneralDamage, 3);
+                Grant(UpgradeId.MagazineSize, 2);
+                Grant(UpgradeId.FastReload, 3);
+                Assert.That(weapon.EffectiveDamage, Is.EqualTo(17));
                 Assert.That(weapon.MagazineCapacity, Is.EqualTo(50));
-                Assert.That(weapon.ReloadSeconds, Is.EqualTo(0.75f));
+                Assert.That(weapon.ReloadSeconds, Is.EqualTo(1f));
                 Assert.That(weapon.Magazine, Is.EqualTo(30));
                 Assert.That(weapon.Reserve, Is.EqualTo(180));
 
                 weapon.Simulate(0d, false, true, true, default, default, null);
                 weapon.Simulate(0.5d, false, false, true, default, default, null);
-                Assert.That(weapon.ReloadProgress, Is.EqualTo(2f / 3f).Within(0.001f));
+                Assert.That(weapon.ReloadProgress, Is.EqualTo(0.5f).Within(0.001f));
                 Assert.That(weapon.Magazine, Is.EqualTo(30));
-                weapon.Simulate(0.25d, false, false, true, default, default, null);
+                weapon.Simulate(0.5d, false, false, true, default, default, null);
                 Assert.That(weapon.IsReloading, Is.False);
                 Assert.That(weapon.Magazine, Is.EqualTo(50));
                 Assert.That(weapon.Reserve, Is.EqualTo(160));
@@ -178,18 +178,18 @@ namespace Overtime.Tests
             }
         }
 
-        private bool FirstIsRecall(RunUpgradeCatalog catalog, RunUpgradeState build, int seed)
+        private bool FirstIsEnergy(RunUpgradeCatalog catalog, RunUpgradeState build, int seed)
         {
             var selection = new UpgradeSelection(catalog, build, seed);
             selection.Open(0);
-            return selection.Offer(0).Category == UpgradeCategory.Recall;
+            return selection.Offer(0).Category == UpgradeCategory.Energy;
         }
 
         private void Grant(UpgradeId id, int levels)
         {
             for (var level = 0; level < levels; level++)
             {
-                Assert.That(_build.Acquire(_catalog.Definitions[(int)id]), Is.True);
+                Assert.That(_build.Acquire(_catalog.Lookup(id)), Is.True);
             }
         }
     }

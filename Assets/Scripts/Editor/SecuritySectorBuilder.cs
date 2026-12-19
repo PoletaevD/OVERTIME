@@ -179,9 +179,6 @@ namespace Overtime.Editor
             var hud = new PlaygroundHudBuilder(PlaygroundSceneBuilder.TMPAsset());
             hud.ExtendRunInspection(movement);
             hud.BuildWeaponHud(movement, route, route.GetComponent<TemporalDirector>(), options);
-            var bindings = movement.transform.Find("Controls/Bindings").GetComponent<TMPro.TMP_Text>();
-            bindings.text = bindings.text.Replace("R  RELOAD   F5  RETRY SECTOR", "R  RELOAD   1 / 2 / WHEEL  SWAP");
-            PrefabUtility.RecordPrefabInstancePropertyModifications(bindings);
         }
 
         private static void AddRunProtocols(SectorRoute route, PlaygroundPlayer player, PlaygroundHud movement)

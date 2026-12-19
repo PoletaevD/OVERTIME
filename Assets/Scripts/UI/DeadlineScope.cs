@@ -7,6 +7,7 @@ namespace Overtime
     {
         private static readonly int s_charge = Shader.PropertyToID("_Charge");
         private static readonly int s_extent = Shader.PropertyToID("_Extent");
+        private static readonly int s_aimOffset = Shader.PropertyToID("_AimOffset");
 
         [SerializeField] private RawImage _glass;
 
@@ -20,6 +21,11 @@ namespace Overtime
         internal static float Blend(float aim)
         {
             return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.58f, 0.96f, aim));
+        }
+
+        internal static bool CoversReadout(CombatWeapon gun)
+        {
+            return gun.AimProfile.Fullscreen && Blend(gun.AimBlend) >= 0.68f;
         }
 
         internal static DeadlineScope Create(Transform parent)
@@ -98,7 +104,7 @@ namespace Overtime
             }
         }
 
-        internal void Present(float blend, float charge)
+        internal void Present(float blend, float charge, Vector2 aimOffset)
         {
             CoverPanels(blend > 0.22f);
             _glass.enabled = blend > 0.001f;
@@ -108,6 +114,7 @@ namespace Overtime
             }
 
             _glass.color = new Color(1f, 1f, 1f, blend);
+            _optics.SetVector(s_aimOffset, new Vector4(aimOffset.x, aimOffset.y, 0f, 0f));
             var resolution = new Vector2Int(Screen.width, Screen.height);
             if (resolution != _resolution)
             {

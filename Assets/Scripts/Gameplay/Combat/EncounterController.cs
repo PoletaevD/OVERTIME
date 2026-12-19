@@ -19,17 +19,18 @@ namespace Overtime
         [SerializeField] private BoxCollider _combatZone;
         [SerializeField] private BoxCollider _exitZone;
         [SerializeField] private EncounterGate _gate;
-        [SerializeField] private SupervisorBoss _boss;
+        [SerializeField] private ExecutorBossController _boss;
         [SerializeField] private int _reserveReward = 30;
 
         private EncounterReinforcements _reinforcements;
 
         internal int PendingReinforcements => _reinforcements?.Pending ?? 0;
+        internal bool RetryingDeployment => _reinforcements?.Retrying ?? false;
         internal int ActiveEnemies
         {
             get
             {
-                var count = _boss != null && _boss.Health.Alive && State == EncounterState.Active ? 1 : 0;
+                var count = BossAlive && State == EncounterState.Active ? 1 : 0;
                 foreach (var enemy in _enemies)
                 {
                     count += enemy.EncounterReady && enemy.Health.Alive ? 1 : 0;
@@ -52,6 +53,7 @@ namespace Overtime
         }
 
         internal string RoomName => _roomName;
+        internal void NameRoom(string title) => _roomName = title;
         internal Vector3 Exit => _gate.transform.position;
         internal EncounterState State { get; private set; }
         internal SecurityEnemy[] Enemies => _enemies;
@@ -59,7 +61,11 @@ namespace Overtime
         internal BoxCollider CombatZone => _combatZone;
         internal BoxCollider ExitZone => _exitZone;
         internal EncounterGate Gate => _gate;
-        internal SupervisorBoss Boss => _boss;
+        internal ExecutorBossController Boss => _boss;
+        internal MeridianRegistrar Registrar { get; set; }
+        internal DeadAirEncounter DeadAir { get; set; }
+        private bool BossAlive => _boss != null ? _boss.Health.Alive
+            : DeadAir != null ? !DeadAir.VictoryReady : Registrar != null && Registrar.Health.Alive;
 
         internal void AssignEnemies(SecurityEnemy[] enemies)
         {
@@ -80,13 +86,10 @@ namespace Overtime
         {
             get
             {
-                var count = _boss != null && _boss.Health.Alive ? 1 : 0;
-                foreach (var enemy in _enemies)
+                var count = BossAlive ? 1 : 0;
+                for (var index = 0; index < _enemies.Length; index++)
                 {
-                    if (enemy.Health.Alive && (_boss == null || enemy.EncounterReady))
-                    {
-                        count++;
-                    }
+                    if (_enemies[index].Health.Alive && _reinforcements?.Unavailable(index) != true) count++;
                 }
 
                 return count;
@@ -110,13 +113,14 @@ namespace Overtime
             _gate.SetOpen(true, player.ReducedMotion);
         }
 
-        internal void Advance(TemporalDirector director, PlaygroundPlayer player)
+        internal void Advance(TemporalDirector director, PlaygroundPlayer player, SectorRoute route)
         {
             var capsule = player.Capsule;
             var position = capsule.transform.TransformPoint(capsule.center);
             switch (State)
             {
-                case EncounterState.Waiting when director.HasLivingPlayer && _combatZone.bounds.Contains(position):
+                case EncounterState.Waiting when director.HasLivingPlayer &&
+                    (DeadAir != null ? DeadAir.CanBegin(player) : _combatZone.bounds.Contains(position)):
                     if (_reinforcements != null)
                     {
                         _reinforcements.Begin();
@@ -131,6 +135,9 @@ namespace Overtime
 
                     State = EncounterState.Active;
                     _boss?.Begin();
+                    Registrar?.Begin();
+                    DeadAir?.Begin(route, player);
+                    if (_boss != null || Registrar != null || DeadAir != null) GetComponent<RoomRuntime>().SetArrivalSeal(true);
                     director.SealHistory();
                     break;
                 case EncounterState.Active when director.HasLivingPlayer && CanClear():
@@ -147,20 +154,12 @@ namespace Overtime
 
         private bool CanClear()
         {
-            return _boss != null ? !_boss.Health.Alive : LivingEnemies == 0 && PendingReinforcements == 0;
+            if (DeadAir != null) return DeadAir.VictoryReady;
+            if (_boss != null) return _boss.VictoryReady && !_boss.IsWorldReversing;
+            if (Registrar != null) return Registrar.VictoryReady && !Registrar.IsWorldReversing;
+            return ActiveEnemies == 0 && PendingReinforcements == 0;
         }
 
-        internal int FinishBossFight(bool reduced)
-        {
-            var defeated = 1;
-            foreach (var enemy in _enemies)
-            {
-                defeated += enemy.Health.Alive ? 0 : 1;
-            }
 
-            _reinforcements.Disengage();
-            _boss.CommitDestruction(reduced);
-            return defeated;
-        }
     }
 }

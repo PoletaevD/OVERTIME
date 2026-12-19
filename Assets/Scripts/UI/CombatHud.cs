@@ -41,9 +41,7 @@ namespace Overtime
 
         private Tween _healthPulse;
         private Sequence _ammoNoticeFade;
-        private Tween _lootHintFade;
-        private string _lastLootHint;
-        private RawImage[] _modulePlates;
+        private LootComparisonSlip _comparison;
         private Tween _energyPulse;
         private Tween _hitPulse;
         private Tween _stationTween;
@@ -52,21 +50,27 @@ namespace Overtime
         private bool _groupedKill;
         private bool _groupedWeak;
         private bool _groupedShield;
-        private Tween _deathTween;
+        private enum RecoveryCue { Hidden, Reset, Recall, Both, DrillOver }
+
+        private RecoveryCue _recoveryCue;
+        private bool _recoveryPad;
+        private RectTransform _recoveryFrame;
+        private Image _recoveryRule;
+        private TMP_Text _deadline;
+        private float _recoveryWindow;
+        private int _lastTenth;
         private CanvasGroup _stationGroup;
         private Color _healthColor;
         private float _energy = -1f;
         private float _maximumEnergy = -1f;
         private int _health = -1;
         private bool _nearStation;
-        private bool _showDeath;
-        private bool _wasGameOver;
 
         private void Awake()
         {
             if (_lootHint != null)
             {
-                _modulePlates = CreateModulePlates(_lootHint.rectTransform);
+                _comparison = new LootComparisonSlip(_lootHint);
             }
 
             _numbers = new DamageNumbers((RectTransform)transform, _player.GetComponentInChildren<Camera>(), _hitLabel);
@@ -75,6 +79,7 @@ namespace Overtime
             _energyPulse = BuildPulse(0.42f, value => _energyFill.color = Color.Lerp(s_chrono, Color.white, value));
             _hitPulse = BuildPulse(0.22f, PresentHitPulse);
             _restart.onClick.AddListener(_director.RequestRestart);
+            BuildRecoveryFrame();
             var arc = _damageArc != null ? _damageArc : Resources.Load<Sprite>("Damage Arc");
             if (arc != null)
             {
@@ -91,10 +96,11 @@ namespace Overtime
         {
             _director.DamageConfirmed += _numbers.Show;
             _director.ProjectileHit += OnImpact;
-            _player.Combat.Weapon.AmmoCollected += OnAmmoCollected;
+            _director.RecoveryCollected += OnRecoveryCollected;
             _player.Combat.Health.Damaged += OnDamage;
             _director.ModeChanged += OnModeChanged;
             _director.DirectionalDamage += OnDirectionalDamage;
+            _director.DirectionalShieldDamage += OnShieldDamage;
         }
 
         private void OnDisable()
@@ -102,13 +108,15 @@ namespace Overtime
             _director.DamageConfirmed -= _numbers.Show;
             _numbers.Clear();
             _director.ProjectileHit -= OnImpact;
-            _player.Combat.Weapon.AmmoCollected -= OnAmmoCollected;
+            _director.RecoveryCollected -= OnRecoveryCollected;
             _player.Combat.Health.Damaged -= OnDamage;
             _director.ModeChanged -= OnModeChanged;
             _director.DirectionalDamage -= OnDirectionalDamage;
+            _director.DirectionalShieldDamage -= OnShieldDamage;
             _hitPulse.Pause();
             _hitGroup.alpha = 0f;
             _indicators?.Clear();
+            HideRecovery();
         }
 
         private void OnDestroy()
@@ -116,11 +124,10 @@ namespace Overtime
             _restart.onClick.RemoveListener(_director.RequestRestart);
             _healthPulse.Kill();
             _ammoNoticeFade?.Kill();
-            _lootHintFade?.Kill();
+            _comparison?.Dispose();
             _energyPulse.Kill();
             _hitPulse.Kill();
             _stationTween?.Kill();
-            _deathTween?.Kill();
             _remainingPulse?.Kill();
             _numbers?.Dispose();
             _indicators?.Dispose();
@@ -149,76 +156,32 @@ namespace Overtime
             }
         }
 
-        private void OnAmmoCollected(int amount)
+        private void OnRecoveryCollected(int healing, float chrono)
         {
             if (_ammoNotice == null)
             {
                 return;
             }
 
-            _ammoNotice.SetText("+{0:0} AMMO", amount);
+            _ammoNotice.color = healing > 0 ? new Color32(137, 255, 186, 255) : s_chrono;
+            if (healing > 0 && chrono > 0) _ammoNotice.SetText("+{0:0} HP   +{1:0} CHRONO", healing, chrono);
+            else if (healing > 0) _ammoNotice.SetText("+{0:0} HP", healing);
+            else _ammoNotice.SetText("+{0:0} CHRONO", chrono);
             _ammoNotice.alpha = 1f;
             _ammoNoticeFade?.Kill();
             _ammoNoticeFade = DOTween.Sequence().SetUpdate(true).AppendInterval(0.8f);
             _ammoNoticeFade.Append(DOTween.To(() => _ammoNotice.alpha, value => _ammoNotice.alpha = value, 0f, _player.ReducedMotion ? 0f : 0.24f));
         }
 
-        private static RawImage[] CreateModulePlates(RectTransform hint)
-        {
-            var texture = Resources.Load<Texture2D>("Module Plates");
-            var plates = new RawImage[3];
-            for (var index = 0; index < plates.Length; index++)
-            {
-                var plate = new GameObject("Attachment Profile", typeof(RectTransform)).AddComponent<RawImage>();
-                plate.rectTransform.SetParent(hint, false);
-                plate.rectTransform.anchorMin = plate.rectTransform.anchorMax = new Vector2(0.5f, 0f);
-                plate.rectTransform.pivot = new Vector2(0.5f, 1f);
-                plate.rectTransform.sizeDelta = new Vector2(44f, 44f);
-                plate.texture = texture;
-                plate.raycastTarget = false;
-                plate.enabled = false;
-                plates[index] = plate;
-            }
-
-            return plates;
-        }
-
         private void RefreshLootHint()
         {
-            if (_lootHint == null)
+            if (_comparison == null)
             {
                 return;
             }
 
-            var hint = _director.RewardSelection ? string.Empty : _director.LootHint;
-            if (hint == _lastLootHint)
-            {
-                return;
-            }
-
-            _lastLootHint = hint;
-            var hovered = string.IsNullOrEmpty(hint) ? null : _director.HoveredWeapon;
-            var count = Mathf.Min(_modulePlates.Length, hovered?.Affixes.Count ?? 0);
-            for (var index = 0; index < _modulePlates.Length; index++)
-            {
-                var plate = _modulePlates[index];
-                plate.enabled = index < count;
-                if (plate.enabled)
-                {
-                    var kind = (int)hovered.Affixes[index].Kind;
-                    plate.uvRect = new Rect(kind % 5 * 0.2f, kind < 5 ? 0.5f : 0f, 0.2f, 0.5f);
-                    plate.rectTransform.anchoredPosition = new Vector2((index - (count - 1) * 0.5f) * 48f, -7f);
-                }
-            }
-
-            _lootHintFade?.Kill();
-            _lootHint.SetText(hint);
-            _lootHint.alpha = string.IsNullOrEmpty(hint) ? 0f : 1f;
-            if (!string.IsNullOrEmpty(hint) && !_player.ReducedMotion)
-            {
-                _lootHint.alpha = 0f;
-                _lootHintFade = DOTween.To(() => _lootHint.alpha, value => _lootHint.alpha = value, 1f, 0.12f).SetUpdate(true);
-            }
+            var hovered = _director.RewardSelection || !_director.HasLivingPlayer ? null : _director.HoveredWeapon;
+            _comparison.Present(hovered, _player.Combat.Weapon, _player.ReducedMotion);
         }
 
         private void RefreshEncounter()
@@ -246,6 +209,11 @@ namespace Overtime
         private void OnDirectionalDamage(Vector3 source, int damage)
         {
             _indicators?.Signal(_player.CameraRig, source, damage, _player.ReducedMotion);
+        }
+
+        private void OnShieldDamage(Vector3 source,int absorbed)
+        {
+            _indicators?.Signal(_player.CameraRig,source,absorbed,_player.ReducedMotion,true);
         }
 
         private void RefreshHealth(CombatHealth health)
@@ -321,7 +289,7 @@ namespace Overtime
                 _costLabel.SetText(string.Empty);
             }
 
-            var near = _director.CanRecharge && !_showDeath && _director.CanAffectWorld;
+            var near = _director.CanRecharge && _director.HasLivingPlayer && _director.CanAffectWorld;
             if (_nearStation != near)
             {
                 _nearStation = near;
@@ -329,44 +297,173 @@ namespace Overtime
             }
         }
 
-        private void RefreshDeath(PlayerCombat combat)
+        private void BuildRecoveryFrame()
         {
-            var show = !combat.Alive;
-            if (show != _showDeath)
+            // A small cut in the same dark steel as the shift terminal. Keep the
+            // reticle clear and stay above the transient damage readouts.
+            _recoveryFrame = (RectTransform)_deathGroup.transform;
+            _recoveryFrame.SetAsLastSibling();
+            _recoveryFrame.anchorMin = _recoveryFrame.anchorMax = Vector2.one * 0.5f;
+            _recoveryFrame.pivot = new Vector2(0.5f, 0f);
+            _recoveryFrame.anchoredPosition = Vector2.up * 56f;
+            // ShiftPrint's badge vertices start at local (0, 0). Give the ink
+            // its own lower-left origin; the outer frame stays center-anchored.
+            var plate = new GameObject("Recovery Backplate", typeof(RectTransform)).AddComponent<ShiftPrint>();
+            var ink = plate.rectTransform;
+            ink.SetParent(_recoveryFrame, false);
+            ink.SetAsFirstSibling();
+            ink.anchorMin = ink.pivot = Vector2.zero;
+            ink.anchorMax = Vector2.one;
+            ink.offsetMin = ink.offsetMax = Vector2.zero;
+            plate.Shape = ShiftPrint.Cut.Badge;
+            plate.color = ProtocolInk.Inset;
+            plate.raycastTarget = false;
+
+            var amber = new Color32(255, 166, 91, 255);
+            ProtocolInk.Style(_deathTitle, 26f, amber, FontStyles.Bold | FontStyles.Italic);
+            _deathTitle.characterSpacing = 4f;
+            ProtocolInk.Style(_deathInfo, 33f, ProtocolInk.Paper, FontStyles.Bold, minimum: 22f);
+            _deadline = ProtocolInk.Label("Recovery Deadline", _recoveryFrame, _deathTitle);
+            ProtocolInk.Style(_deadline, 56f, amber, FontStyles.Bold | FontStyles.Italic, minimum: 38f);
+            _deadline.alignment = TextAlignmentOptions.Right;
+
+            _recoveryRule = new GameObject("Recovery Window", typeof(RectTransform)).AddComponent<Image>();
+            _recoveryRule.rectTransform.SetParent(_recoveryFrame, false);
+            _recoveryRule.color = amber;
+            _recoveryRule.raycastTarget = false;
+            HideRecovery();
+        }
+
+        private void HideRecovery()
+        {
+            _recoveryCue = RecoveryCue.Hidden;
+            _deathGroup.alpha = 0f;
+            _deathGroup.blocksRaycasts = false;
+            _restart.gameObject.SetActive(false);
+            _deathInfo.SetText(string.Empty);
+            _deadline.SetText(string.Empty);
+        }
+
+        private RecoveryCue CurrentCue(PlayerCombat combat)
+        {
+            if (combat.Alive)
             {
-                _showDeath = show;
-                Fade(_deathGroup, ref _deathTween, show);
+                return RecoveryCue.Hidden;
             }
 
-            if (!show)
+            // In a shift the terminal, not the drill button, owns the result.
+            if (combat.GameOver)
             {
-                _wasGameOver = false;
-                _restart.gameObject.SetActive(false);
-                _deathGroup.blocksRaycasts = false;
+                return MeridianReadouts.Active == null ? RecoveryCue.DrillOver : RecoveryCue.Hidden;
+            }
+
+            // The two powers don't always reach the same living snapshot.
+            var reset = _director.CanRecover(TemporalMode.Reset);
+            var recall = _director.CanRecover(TemporalMode.Recall);
+            if (reset && recall)
+            {
+                return RecoveryCue.Both;
+            }
+
+            return reset ? RecoveryCue.Reset : recall ? RecoveryCue.Recall : RecoveryCue.Hidden;
+        }
+
+        private void RefreshDeath(PlayerCombat combat)
+        {
+            var cue = CurrentCue(combat);
+            if (cue == RecoveryCue.Hidden)
+            {
+                if (_recoveryCue != RecoveryCue.Hidden)
+                {
+                    HideRecovery();
+                }
+
                 return;
             }
 
-            if (combat.GameOver)
+            var remaining = (float)combat.RecoveryRemaining;
+            if (_recoveryCue == RecoveryCue.Hidden || remaining > _recoveryWindow)
             {
-                if (!_wasGameOver)
-                {
-                    _deathTitle.SetText("GAME OVER");
-                    _deathInfo.SetText("F5  /  RESTART DRILL");
-                    _restart.gameObject.SetActive(true);
-                    _deathGroup.blocksRaycasts = true;
-                }
-            }
-            else
-            {
-                _deathTitle.SetText(_director.RecoveryAvailable ? "TEMPORAL RECOVERY AVAILABLE" : "CRITICAL DAMAGE");
-                _deathInfo.SetText("Q  RESET      C  RECALL      {0:1} s", (float)combat.RecoveryRemaining);
+                _recoveryWindow = remaining;
+                _lastTenth = -1;
             }
 
-            _wasGameOver = combat.GameOver;
+            var pad = _player.Input.UsingGamepad;
+            if (_recoveryCue != cue || _recoveryPad != pad)
+            {
+                PresentRecovery(cue, pad);
+            }
+
+            FitRecoveryFrame();
+            if (cue == RecoveryCue.DrillOver)
+            {
+                return;
+            }
+
+            // The simulation owns the deadline. No fading out over a successful
+            // rescue and no independent tween ticking through a suspended frame.
+            SetFill(_recoveryRule, remaining / _recoveryWindow);
+            var tenth = Mathf.Max(1, Mathf.CeilToInt(remaining * 10f));
+            if (_lastTenth != tenth)
+            {
+                _lastTenth = tenth;
+                _deadline.SetText("{0:1}<size=60%> s</size>", tenth * 0.1f);
+            }
+        }
+
+        private void FitRecoveryFrame()
+        {
+            var canvas = _deathTitle.canvas;
+            if (canvas == null)
+            {
+                return;
+            }
+
+            var boost = Mathf.Clamp(0.65f / canvas.scaleFactor, 1f, 1.3f);
+            var available = Mathf.Max(1f, ((RectTransform)canvas.transform).rect.width - 64f);
+            var scale = Mathf.Min(boost, available / _recoveryFrame.rect.width);
+            if (!Mathf.Approximately(scale, _recoveryFrame.localScale.x))
+            {
+                _recoveryFrame.localScale = Vector3.one * scale;
+            }
+        }
+
+        private void PresentRecovery(RecoveryCue cue, bool pad)
+        {
+            _recoveryCue = cue;
+            _recoveryPad = pad;
+            var retry = cue == RecoveryCue.DrillOver;
+            var width = retry ? 560f : pad ? 864f : 704f;
+            _recoveryFrame.sizeDelta = new Vector2(width, 116f);
+            ProtocolInk.Place(_deathTitle.rectTransform, 24f, 65f, width - 184f, 38f);
+            ProtocolInk.Place(_deathInfo.rectTransform, 24f, 20f, width - 184f, 46f);
+            ProtocolInk.Place(_deadline.rectTransform, width - 152f, 20f, 128f, 84f);
+            ProtocolInk.Place(_recoveryRule.rectTransform, 24f, 12f, width - 48f, 4f);
+            _deadline.enabled = !retry;
+            _recoveryRule.gameObject.SetActive(!retry);
+            _restart.gameObject.SetActive(retry);
+            _deathGroup.blocksRaycasts = retry;
+            _deathGroup.alpha = 1f;
+            if (retry)
+            {
+                _recoveryWindow = 0f;
+                _deadline.SetText(string.Empty);
+                ProtocolInk.Place((RectTransform)_restart.transform, 264f, 33f, 270f, 50f);
+                _deathTitle.SetText("GAME OVER");
+                _deathInfo.SetText("F5  /  RETRY");
+                return;
+            }
+
+            _deathTitle.SetText("TEMPORAL RECOVERY");
+            string Action(TemporalMode mode, string verb) => $"<color=#69E9ED>[{_player.Input.TemporalLabel(mode)}]</color> {verb}";
+            var first = cue == RecoveryCue.Recall ? Action(TemporalMode.Recall, "RECALL") : Action(TemporalMode.Reset, "RESET");
+            var second = cue == RecoveryCue.Both ? "  <size=75%>OR</size>  " + Action(TemporalMode.Recall, "RECALL") : string.Empty;
+            _deathInfo.SetText("HOLD  " + first + second);
         }
 
         private void OnImpact(ProjectileImpact shot)
         {
+            if (shot.ExecutorContact) return;
             if (!shot.FromPlayer || (shot.Damage.Amount == 0 && !shot.Shielded))
             {
                 return;

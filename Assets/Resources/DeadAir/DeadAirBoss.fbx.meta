@@ -1,0 +1,13 @@
+fileFormatVersion: 2
+guid: faca839b5eb656d3b9e4daf3610df40d
+ModelImporter:
+  serializedVersion: 22200
+  meshes:
+    globalScale: 1
+    addColliders: 0
+    useFileScale: 1
+    bakeAxisConversion: 0
+    isReadable: 0
+  importAnimation: 0
+  animationType: 0
+  materialImportMode: 1

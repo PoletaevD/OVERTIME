@@ -18,9 +18,6 @@ namespace Overtime
         private string _seed;
         private bool _showActors;
         private bool _showMarkers;
-        private bool _showBossZones;
-        private string _bossHealth = "1800";
-        private int _bossAttack;
         private Vector2 _scroll;
         private Vector2 _weaponScroll;
         private bool _tuneRecoil;
@@ -28,12 +25,12 @@ namespace Overtime
         private int _lootRarity;
         private int _lootModifiers;
         private string _lootSeed;
-        private string _rounds = "12";
         private bool _showLoot;
         private int _previewCue;
         private static readonly string[] s_cues = System.Enum.GetNames(typeof(FieldCue));
         private CombatAudio _previewAudio;
         private static readonly string[] s_weaponTypes = System.Enum.GetNames(typeof(WeaponId));
+        private static readonly WeaponId[] s_weaponIds = (WeaponId[])System.Enum.GetValues(typeof(WeaponId));
         private static readonly string[] s_rarities = System.Enum.GetNames(typeof(WeaponRarity));
         private static readonly string[] s_modifiers = System.Enum.GetNames(typeof(WeaponModifier));
 
@@ -63,11 +60,6 @@ namespace Overtime
             if (!_visible || _director.RewardSelection)
             {
                 return;
-            }
-
-            if (_showBossZones)
-            {
-                _route.Current.Boss?.DebugDraw();
             }
 
             UpdateWeapons(keyboard);
@@ -156,7 +148,7 @@ namespace Overtime
             _weaponScroll = GUILayout.BeginScrollView(_weaponScroll);
             GUILayout.Label($"{definition.Title}   {progression.Build.Level(definition.Id)}/{definition.MaxLevel}    SEED {progression.Seed}");
             GUILayout.Label($"DMG {gun.EffectiveDamage}   RPM {gun.RoundsPerMinute(_director.Mode):0}   MAG {gun.MagazineCapacity}   RELOAD {gun.ReloadSeconds:0.00}s   BOLT {gun.ProjectileSpeed(_director.Mode):0.0}m/s");
-            GUILayout.Label($"CHRONO {energy.Current:0.0}/{energy.Maximum:0}   Q {energy.Cost(TemporalMode.Reset):0.##}   E {energy.Cost(TemporalMode.Override):0.##}   C {energy.Cost(TemporalMode.Recall):0.##}   SHIFT {energy.Cost(TemporalMode.BulletTime):0.##}");
+            GUILayout.Label($"CHRONO {energy.Current:0.0}/{energy.Maximum:0}   1 {energy.Cost(TemporalMode.Reset):0.##}   2 {energy.Cost(TemporalMode.Override):0.##}   3 {energy.Cost(TemporalMode.Recall):0.##}   SHIFT {energy.Cost(TemporalMode.BulletTime):0.##}");
             GUILayout.Label($"KIN {buffs.Kinetic:0.0}   FEED {buffs.AutoFeed:0.0}   DRAFT {buffs.SecondDraft:0.0}   QA {buffs.QualityAssurance:0.0}   EXP {buffs.ExploitWindow:0.0}   SAFE {buffs.SafeReturn:0.0}");
             var pool = _director.PlayerProjectiles;
             var penetrations = 0;
@@ -218,7 +210,7 @@ namespace Overtime
             var aim = _player.AimRay;
             GUILayout.Label($"Player frame {frame.PrimaryId} / {frame.SecondaryId}    BURST {frame.Active.BurstLeft}    ADS {frame.AimBlend:F2} / {frame.AimSeconds:F2}s");
             GUILayout.Label($"KNIFE {knife.Elapsed:F3}s   active {knife.Active}   resolved {knife.Resolved}");
-            GUILayout.Label($"AIM {aim.origin:F2} → {aim.direction:F3}");
+            GUILayout.Label($"AIM {aim.origin:F2}  {aim.direction:F3}");
             var pool = _director.PlayerProjectiles;
             for (var slot = 0; slot < pool.PoolCapacity; slot++)
             {
@@ -256,33 +248,19 @@ namespace Overtime
             {
                 if (GUILayout.Button("Spawn"))
                 {
-                    _route.DebugLootWeapon((WeaponId)_lootType, (WeaponRarity)_lootRarity, _lootModifiers, seed, false);
+                    _route.DebugLootWeapon(s_weaponIds[Mathf.Clamp(_lootType, 0, s_weaponIds.Length - 1)], (WeaponRarity)_lootRarity, _lootModifiers, seed, false);
                 }
 
                 if (GUILayout.Button("Equip"))
                 {
-                    _route.DebugLootWeapon((WeaponId)_lootType, (WeaponRarity)_lootRarity, _lootModifiers, seed, true);
+                    _route.DebugLootWeapon(s_weaponIds[Mathf.Clamp(_lootType, 0, s_weaponIds.Length - 1)], (WeaponRarity)_lootRarity, _lootModifiers, seed, true);
                 }
             }
 
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Rounds");
-            _rounds = GUILayout.TextField(_rounds);
-            if (int.TryParse(_rounds, out var rounds))
-            {
-                if (GUILayout.Button("Spawn ammo"))
-                {
-                    _route.DebugLootAmmo((WeaponId)_lootType, Mathf.Clamp(rounds, 1, 999));
-                }
-
-                if (GUILayout.Button("Set reserve"))
-                {
-                    gun.DebugSetAmmo((WeaponId)_lootType, Mathf.Clamp(rounds, 0, 999));
-                    _director.SealHistory();
-                }
-            }
-
+            if (GUILayout.Button("Spawn medkit")) _route.DebugLootRecovery(false);
+            if (GUILayout.Button("Spawn chrono")) _route.DebugLootRecovery(true);
             GUILayout.EndHorizontal();
         }
 
@@ -346,58 +324,6 @@ namespace Overtime
             return result;
         }
 
-        private void DrawSupervisor(EncounterController encounter)
-        {
-            if (encounter.Boss is not { } boss)
-            {
-                if (GUILayout.Button("Load Supervisor Chamber"))
-                {
-                    _route.DebugTravelToSupervisor();
-                }
-
-                return;
-            }
-
-            var state = boss.State;
-            var snapshot = boss.DebugSnapshot(_director.WorldTimeline);
-            GUILayout.Label($"SUPERVISOR  {state.Health}/{boss.Health.Maximum}   {state.Phase}   WAVES {state.ReinforcementWaves}");
-            GUILayout.Label($"{state.Attack.Attack}  /  {state.Attack.Stage}  {state.Attack.Remaining:0.00}s   PANEL {state.PanelOpening:0.00}");
-            GUILayout.Label($"SNAPSHOT  {_director.WorldTimeline.Cursor}  HP {snapshot.Health}  {snapshot.Phase}  {snapshot.Attack.Attack}  {snapshot.Attack.Remaining:0.00}s");
-            _showBossZones = GUILayout.Toggle(_showBossZones, "Draw boss cores and attack bounds");
-            var wasEnabled = GUI.enabled;
-            GUI.enabled = wasEnabled && encounter.State == EncounterState.Active && !_route.Finished;
-            GUILayout.BeginHorizontal();
-            _bossHealth = GUILayout.TextField(_bossHealth, 6, GUILayout.Width(72f));
-            if (GUILayout.Button("Set HP") && int.TryParse(_bossHealth, out var health))
-            {
-                _route.DebugSupervisor(health, null);
-            }
-
-            if (GUILayout.Button("Phase 1"))
-            {
-                _route.DebugSupervisor(boss.Health.Maximum, null);
-            }
-
-            if (GUILayout.Button("Phase 2"))
-            {
-                _route.DebugSupervisor(Mathf.FloorToInt(boss.Health.Maximum * 0.55f), null);
-            }
-
-            if (GUILayout.Button("Phase 3"))
-            {
-                _route.DebugSupervisor(Mathf.FloorToInt(boss.Health.Maximum * 0.24f), null);
-            }
-
-            GUILayout.EndHorizontal();
-            _bossAttack = GUILayout.Toolbar(_bossAttack, new[] { "Burst", "Sweep", "Violation", "Reinforce" });
-            if (GUILayout.Button("Force selected attack"))
-            {
-                _route.DebugSupervisor(0, (SupervisorAttack)_bossAttack);
-            }
-
-            GUI.enabled = wasEnabled;
-        }
-
         private void DrawRoute()
         {
             var width = Mathf.Min(540f, Screen.width - 28f);
@@ -418,8 +344,8 @@ namespace Overtime
             {
                 var options = _route.Plan.At(index);
                 var left = options[0];
-                var right = options.Count > 1 ? $"  /  {options[1].Room.Title}" : string.Empty;
-                GUILayout.Label($"{index + 1}  {left.Room.Title}{right}");
+                var right = options.Count > 1 ? $"  /  {options[1].Title}" : string.Empty;
+                GUILayout.Label($"{index + 1}  {left.Title}{right}");
             }
 
             var library = _route.DebugLibrary;
@@ -481,9 +407,9 @@ namespace Overtime
             var enemyPool = _route.EnemyProjectiles;
             GUILayout.Label($"Actors {_director.WorldActorCount}   Colliders {_director.DynamicColliderCount}   Hostile bolts {enemyPool.ActiveCount}/{enemyPool.PoolCapacity}");
 
-            if (_route.DebugHasSupervisor)
+            if (_route.DebugHasExecutor && encounter.Boss == null && GUILayout.Button("Travel to Temporal Containment"))
             {
-                DrawSupervisor(encounter);
+                _route.DebugTravelToExecutor();
             }
 
             _showActors = GUILayout.Toggle(_showActors, "World actors and Reward IDs");
@@ -496,11 +422,6 @@ namespace Overtime
                     {
                         var id = ((ICombatDamageable)enemy).RewardId;
                         GUILayout.Label($"{enemy.Kind}   {id}{(ids.Add(id) ? string.Empty : "  DUPLICATE")}");
-                    }
-                    else if (actor is SupervisorBoss boss)
-                    {
-                        var id = ((ICombatDamageable)boss).RewardId;
-                        GUILayout.Label($"Supervisor   {id}{(ids.Add(id) ? string.Empty : "  DUPLICATE")}");
                     }
                     else if (actor is ArenaHazard hazard)
                     {

@@ -13,10 +13,214 @@ MonoBehaviour:
   m_Name: Run Upgrades
   m_EditorClassIdentifier: Overtime.Runtime::Overtime.RunUpgradeCatalog
   _definitions:
-  - _id: 0
-    _title: Overclocked Receiver
-    _description: Amplifies base weapon damage.
-    _numbers: +{0:P0} damage per level
+  - _id: 40
+    _title: "BANK SHOT"
+    _description: "Player shots bounce off solid surfaces."
+    _numbers: "1/2/3 bounces"
+    _category: 0
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 1
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: bf31b9d34356c4d146e56e5026286f3d, type: 3}
+    _rankValues:
+    - 1
+    - 2
+    - 3
+    _unit: 1
+  - _id: 41
+    _title: "THROUGH LINE"
+    _description: "While aiming down sights, shots pass through extra enemies, not walls."
+    _numbers: "1/2/3 extra enemies"
+    _category: 8
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 1
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 8b79c894f2ef99e2179e0bdfeafea6d9, type: 3}
+    _rankValues:
+    - 1
+    - 2
+    - 3
+    _unit: 2
+  - _id: 42
+    _title: "OVERCAPACITY"
+    _description: "Increases maximum chronoenergy."
+    _numbers: "25/50/75 chrono"
+    _category: 6
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 25
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 6dd988e7748ddbe3d9bc9d3037bcd5e7, type: 3}
+    _rankValues:
+    - 25
+    - 50
+    - 75
+    _unit: 3
+  - _id: 43
+    _title: "HEALTH PLAN"
+    _description: "Increases maximum health."
+    _numbers: "25/50/75 HP"
+    _category: 6
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 25
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: f0b9d959e84336df79a7ac8518bf06a4, type: 3}
+    _rankValues:
+    - 25
+    - 50
+    - 75
+    _unit: 4
+  - _id: 44
+    _title: "FIELD MEDIC"
+    _description: "Medkits drop more often from eligible enemies, relative to their base chance."
+    _numbers: "+25/50/75%"
+    _category: 9
+    _rarity: 2
+    _maxLevel: 3
+    _magnitude: 0.25
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: c4db484a2d870f8af626e8990c402cc0, type: 3}
+    _rankValues:
+    - 0.25
+    - 0.5
+    - 0.75
+    _unit: 0
+  - _id: 45
+    _title: "SURGE YIELD"
+    _description: "Energy orbs drop more often from eligible enemies, relative to their base chance."
+    _numbers: "+25/50/75%"
+    _category: 9
+    _rarity: 2
+    _maxLevel: 3
+    _magnitude: 0.25
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: c51334e2ab8198add6480605d867edf9, type: 3}
+    _rankValues:
+    - 0.25
+    - 0.5
+    - 0.75
+    _unit: 0
+  - _id: 46
+    _title: "COLLECTION FIELD"
+    _description: "Extends collection range for supplies and coins. Solid cover still blocks collection."
+    _numbers: "+25/50/75%"
+    _category: 9
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 0.25
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: b88c8f84794f24189f6921210f9f9947, type: 3}
+    _rankValues:
+    - 0.25
+    - 0.5
+    - 0.75
+    _unit: 0
+  - _id: 47
+    _title: "CUT TO ORDER"
+    _description: "Landing a direct knife hit strengthens the next shot."
+    _numbers: "+10/20/30%"
+    _category: 7
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 0.1
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 2e1f45190cff8fb95d1c5734296a2d30, type: 3}
+    _rankValues:
+    - 0.1
+    - 0.2
+    - 0.3
+    _unit: 0
+  - _id: 48
+    _title: "PAPER CUT"
+    _description: "Slashing releases a piercing projectile. Its damage is a fraction of knife damage."
+    _numbers: "35/50/75% of knife damage"
+    _category: 7
+    _rarity: 2
+    _maxLevel: 3
+    _magnitude: 0.35
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: d45ee9a9239beea4a5abf19933a15e5f, type: 3}
+    _rankValues:
+    - 0.35
+    - 0.5
+    - 0.75
+    _unit: 5
+  - _id: 49
+    _title: "FIRST INCISION"
+    _description: "Restore health on the first direct knife hit against each enemy this run."
+    _numbers: "8/16/24 HP"
+    _category: 7
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 8
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 3e567d084dbfa614b1c527aa5d5eed18, type: 3}
+    _rankValues:
+    - 8
+    - 16
+    - 24
+    _unit: 4
+  - _id: 50
+    _title: "LEAN HOURS"
+    _description: "Reduces energy use for all time powers."
+    _numbers: "−20/30/50% energy cost"
+    _category: 6
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 0.2
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: e5cb3804aa5033e2585870f27a636d3c, type: 3}
+    _rankValues:
+    - 0.2
+    - 0.3
+    - 0.5
+    _unit: 6
+  - _id: 51
+    _title: "CLOCK SPEED"
+    _description: "Player projectiles travel faster in bullet time."
+    _numbers: "+30/50/65%"
+    _category: 5
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 0.3
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 834c2e8f4f62f7dcd995abbb1b5437cd, type: 3}
+    _rankValues:
+    - 0.3
+    - 0.5
+    - 0.65
+    _unit: 0
+  - _id: 52
+    _title: "BREACH CLAUSE"
+    _description: "Deal extra damage to destructible shields. This does not bypass immunity."
+    _numbers: "+20/30/50%"
     _category: 0
     _rarity: 0
     _maxLevel: 3
@@ -24,454 +228,231 @@ MonoBehaviour:
     _seconds: 0
     _radius: 0
     _limit: 0
-    _icon: {fileID: 21300000, guid: a137547b17e63d0438ea6fe2a260373c, type: 3}
-  - _id: 1
-    _title: Extended Magazine
-    _description: Expands ARC-01, ARC-02 and ARC-03 capacity respectively.
-    _numbers: +10 / +2 / +1 rounds per level
+    _icon: {fileID: 21300000, guid: 8390c2ecfeb92edb134e61634668e44a, type: 3}
+    _rankValues:
+    - 0.2
+    - 0.3
+    - 0.5
+    _unit: 0
+  - _id: 53
+    _title: "FINAL NOTICE"
+    _description: "The last round in a magazine deals extra damage."
+    _numbers: "+30/40/50%"
     _category: 0
     _rarity: 0
-    _maxLevel: 2
-    _magnitude: 10
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 5a0e2665e201e6d4a9073937ce1a35ae, type: 3}
-  - _id: 2
-    _title: Rapid Service
-    _description: "Shortens each weapon\u2019s reload cycle."
-    _numbers: -{0:P0} reload time per level
-    _category: 0
-    _rarity: 0
-    _maxLevel: 2
-    _magnitude: 0.25
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: d9aef80abf75bb6408c8cdf3e119fa21, type: 3}
-  - _id: 3
-    _title: Kinetic Charge
-    _description: Change gravity to charge the next shot.
-    _numbers: +{0:P0} shot damage / {1:0.##} s
-    _category: 1
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.35
-    _seconds: 2
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 9dc3eb6a6cdbf1c4283ab505cd8f4b28, type: 3}
-  - _id: 4
-    _title: Magnetic Acceleration
-    _description: Move faster with magnetic gravity.
-    _numbers: +{0:P0} magnetic move speed
-    _category: 1
-    _rarity: 0
-    _maxLevel: 1
-    _magnitude: 0.15
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: a0b9c4b44226c9d45900bdcecb69fe1b, type: 3}
-  - _id: 5
-    _title: Auto Feed
-    _description: Magnetic turns feed rounds from reserve.
-    _numbers: Up to {0:0} rounds / {1:0.##} s cooldown
-    _category: 1
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 3
-    _seconds: 1
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 99bdb7cdea68f374bb513759887a337b, type: 3}
-  - _id: 6
-    _title: Freefall
-    _description: Deal more damage when firing without support.
-    _numbers: +{0:P0} airborne shot damage
-    _category: 1
-    _rarity: 0
-    _maxLevel: 1
-    _magnitude: 0.25
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 1d721b4530114ce42ba4dff3463dd2e1, type: 3}
-  - _id: 7
-    _title: Second Draft
-    _description: RESET primes one high-damage shot.
-    _numbers: +{0:P0} shot damage / {1:0.##} s
-    _category: 2
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.75
-    _seconds: 2
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 52138881d56ad7a4c8ae3b10acebb49a, type: 3}
-  - _id: 8
-    _title: Quality Assurance
-    _description: Gain protection after RESET.
-    _numbers: -{0:P0} incoming damage / {1:0.##} s
-    _category: 2
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.35
-    _seconds: 1.5
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: d82d2008a0e7fd349b76874148119beb, type: 3}
-  - _id: 9
-    _title: Exploit Window
-    _description: OVERRIDE opens a brief damage window.
-    _numbers: +{0:P0} shot damage / {1:0.##} s
-    _category: 3
-    _rarity: 1
-    _maxLevel: 1
+    _maxLevel: 3
     _magnitude: 0.3
-    _seconds: 1.5
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 46fca75186741ba4c88fa6806777ac73, type: 3}
-  - _id: 10
-    _title: Residual Memory
-    _description: OVERRIDE destabilizes living hostiles.
-    _numbers: +{0:P0} damage taken / {1:0.##} s
-    _category: 3
-    _rarity: 2
-    _maxLevel: 1
-    _magnitude: 0.35
-    _seconds: 3
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 34df2bcfd4bcf6943b9bab638ffd3105, type: 3}
-  - _id: 11
-    _title: Efficient Recall
-    _description: Use less chronoenergy during RECALL.
-    _numbers: -{0:P0} RECALL cost
-    _category: 4
-    _rarity: 0
-    _maxLevel: 1
-    _magnitude: 0.25
     _seconds: 0
     _radius: 0
     _limit: 0
-    _icon: {fileID: 21300000, guid: aed8db18ec77895408f74d921552b3bb, type: 3}
-  - _id: 12
-    _title: Safe Return
-    _description: Gain protection after RECALL.
-    _numbers: -{0:P0} incoming damage / {1:0.##} s
-    _category: 4
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.4
-    _seconds: 1.5
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 1d802464e42d42f4e84180d042dd46b3, type: 3}
-  - _id: 13
-    _title: Bad Take
-    _description: Detonate a temporal echo at the RECALL origin.
-    _numbers: '{0:0} damage / {2:0.##} m radius'
-    _category: 4
-    _rarity: 2
-    _maxLevel: 1
-    _magnitude: 35
-    _seconds: 0
-    _radius: 2.5
-    _limit: 0
-    _icon: {fileID: 21300000, guid: c88996f3a9ef13146966b7b89ea3df02, type: 3}
-  - _id: 14
-    _title: Accelerated Processing
-    _description: Shoot and charge faster in BULLET TIME.
-    _numbers: +{0:P0} fire rate
-    _category: 5
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.35
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 2ee841e81fcbd1b4ea5fef8a59beebcb, type: 3}
-  - _id: 15
-    _title: Hypervelocity
-    _description: Launch faster bolts during BULLET TIME.
-    _numbers: +{0:P0} projectile speed
-    _category: 5
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.5
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 3f95360ef2e0054489344df96b57e14d, type: 3}
-  - _id: 16
-    _title: Extended Battery
-    _description: Expand your capacity and charge the difference.
-    _numbers: +{0:0} max and current per level
-    _category: 6
+    _icon: {fileID: 21300000, guid: a5e50a733bd79ae7dae041f2868af603, type: 3}
+    _rankValues:
+    - 0.3
+    - 0.4
+    - 0.5
+    _unit: 0
+  - _id: 54
+    _title: "EXTENDED TERMS"
+    _description: "Adds each weapon’s existing magazine increment per rank."
+    _numbers: "1 / 2 weapon magazine increments"
+    _category: 0
     _rarity: 0
     _maxLevel: 2
-    _magnitude: 25
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: a84f3fdc6f62be74b925f2f278e9d576, type: 3}
-  - _id: 17
-    _title: Performance Bonus
-    _description: Earn extra charge for each unique takedown.
-    _numbers: +{0:0} chronoenergy per first kill
-    _category: 6
-    _rarity: 0
-    _maxLevel: 1
-    _magnitude: 5
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: e14b63f9eb2cc644c9c4562a30cedd3a, type: 3}
-  - _id: 18
-    _title: Penetration Protocol
-    _description: Bolts pass through an extra hostile.
-    _numbers: +{0:0} target
-    _category: 0
-    _rarity: 1
-    _maxLevel: 1
     _magnitude: 1
     _seconds: 0
     _radius: 0
     _limit: 0
-    _icon: {fileID: 21300000, guid: 4a0fa8f8a952b844cb58c9b8ba763959, type: 3}
-  - _id: 19
-    _title: Ricochet Matrix
-    _description: Bolts reflect once off static geometry.
-    _numbers: '{0:P0} damage retained'
+    _icon: {fileID: 21300000, guid: c4f41290c0cf5b235e28a4a5819085aa, type: 3}
+    _rankValues:
+    - 1
+    - 2
+    _unit: 7
+  - _id: 55
+    _title: "HOSTILE TAKEOVER"
+    _description: "Increases outgoing damage to enemies."
+    _numbers: "+10/20/40%"
     _category: 0
     _rarity: 2
-    _maxLevel: 1
-    _magnitude: 0.8
+    _maxLevel: 3
+    _magnitude: 0.1
     _seconds: 0
     _radius: 0
     _limit: 0
-    _icon: {fileID: 21300000, guid: 0eae0dfc6aa25d347a8264942cebe022, type: 3}
-  - _id: 20
-    _title: Twin Output
-    _description: Every fifth shot launches one extra bolt.
-    _numbers: '{0:P0} damage on the extra bolt'
-    _category: 0
-    _rarity: 2
-    _maxLevel: 1
-    _magnitude: 0.6
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 3a36d44e82183e044ae254bba3e7b394, type: 3}
-  - _id: 21
-    _title: Terminal Ballistics
-    _description: Bolt damage rises with distance travelled.
-    _numbers: +{0:P1}/m up to +45%
-    _category: 0
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.015
-    _seconds: 0
-    _radius: 0
-    _limit: 0.45
-    _icon: {fileID: 21300000, guid: a7cce50dff93ca04c83d13c2f47bc557, type: 3}
-  - _id: 22
-    _title: Close Quarters
-    _description: Boosts hits within a short flight distance.
-    _numbers: +{0:P0} within {2:0} m
-    _category: 0
-    _rarity: 0
-    _maxLevel: 1
-    _magnitude: 0.3
-    _seconds: 0
-    _radius: 5
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 34471b5ca2ce8d740b16456694fa0881, type: 3}
-  - _id: 23
-    _title: Vertical Advantage
-    _description: Boosts shots from magnetic walls and ceilings.
-    _numbers: +{0:P0} shot damage
-    _category: 1
-    _rarity: 0
-    _maxLevel: 1
-    _magnitude: 0.25
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 9a5416bd038730c4ba7b6a314c026986, type: 3}
-  - _id: 24
-    _title: Tactical Exchange
-    _description: The first shot after a completed switch hits harder.
-    _numbers: +{0:P0} / {1:0} s, 4 s cooldown
-    _category: 0
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.4
-    _seconds: 2
-    _radius: 0
-    _limit: 4
-    _icon: {fileID: 21300000, guid: b43b5ff94dfa3c7449c9889e3367581b, type: 3}
-  - _id: 25
-    _title: Last Word
-    _description: Boosts the last round in the magazine.
-    _numbers: +{0:P0} last shot damage
-    _category: 0
-    _rarity: 0
-    _maxLevel: 1
-    _magnitude: 0.5
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 701f0bd40d4bb1042b1cc87678ff5ea5, type: 3}
-  - _id: 26
-    _title: Surgical Strike
-    _description: Kill a hostile for the first time with the knife to recover health.
-    _numbers: +{0:0} HP per unique kill
-    _category: 7
-    _rarity: 0
-    _maxLevel: 1
-    _magnitude: 8
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 121efb181a47bdd4381ae9340c577884, type: 3}
-  - _id: 27
-    _title: Blood Battery
-    _description: First-time knife kills award additional chronoenergy.
-    _numbers: +{0:0} CHRONO per unique kill
-    _category: 7
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 10
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: b2af5b91a9a91bd4fb0c93b3a3fa4a72, type: 3}
-  - _id: 28
-    _title: Extended Edge
-    _description: Your swing fires a wave that passes targets already hit by the
-      blade.
-    _numbers: '{0:0} wave damage / {2:0} m'
-    _category: 7
-    _rarity: 2
-    _maxLevel: 1
-    _magnitude: 30
-    _seconds: 0
-    _radius: 5
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 220ff3f3d8a0f1647b87eafe1b82fe85, type: 3}
-  - _id: 29
-    _title: Time Sever
-    _description: After a qualified RECALL, your next knife swing triggers one blast.
-    _numbers: '{0:0} damage / {1:0} s window / {2:0.#} m'
-    _category: 7
-    _rarity: 2
-    _maxLevel: 1
-    _magnitude: 35
-    _seconds: 3
-    _radius: 2.1
-    _limit: 0
-    _icon: {fileID: 21300000, guid: e2a8ee58ab4237f4b87690d4ded8b46e, type: 3}
-  - _id: 30
-    _title: Focus Protocol
-    _description: Reduces recoil while aiming down sights.
-    _numbers: -{0:P0} ADS recoil
-    _category: 8
-    _rarity: 0
-    _maxLevel: 1
-    _magnitude: 0.3
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: fb6213d73e6b5c447bbcc00ed2221789, type: 3}
-  - _id: 31
-    _title: Precision Lock
-    _description: Hold ADS to prime the next shot to pierce one more hostile.
-    _numbers: +{0:0} target after {1:0} s ADS
-    _category: 8
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 1
-    _seconds: 1
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: b9b7078635b0cc243b6ff27a8c8de4bf, type: 3}
-  - _id: 32
-    _title: Steady Processing
-    _description: Aiming down sights reduces BULLET TIME energy drain.
-    _numbers: -{0:P0} cost while aiming
-    _category: 8
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.25
-    _seconds: 0
-    _radius: 0
-    _limit: 0
-    _icon: {fileID: 21300000, guid: 7cd6c6fa68b04304684f7522726589e3, type: 3}
-  - _id: 33
-    _title: Scavenger
-    _description: Improves enemy ammo drop odds in future encounters.
-    _numbers: +20 percentage points
+    _icon: {fileID: 21300000, guid: 48d8b581afa4675c1cde94d56a06796d, type: 3}
+    _rankValues:
+    - 0.1
+    - 0.2
+    - 0.4
+    _unit: 0
+  - _id: 56
+    _title: "HAZARD PAY"
+    _description: "Raises the chance that enemies leave a coin pickup."
+    _numbers: "+30/40/60%"
     _category: 9
     _rarity: 0
-    _maxLevel: 1
+    _maxLevel: 3
+    _magnitude: 0.3
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 2dae9d802caf083be4ed5f2b637ddb2a, type: 3}
+    _rankValues:
+    - 0.3
+    - 0.4
+    - 0.6
+    _unit: 0
+  - _id: 57
+    _title: "EXECUTIVE COVER"
+    _description: "Absorbs damage before health and recharges after 4 seconds without damage."
+    _numbers: "20/40/60 shield HP"
+    _category: 6
+    _rarity: 4
+    _maxLevel: 3
+    _magnitude: 20
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: c9ff7ae2f6c89dd79307dceb0632425f, type: 3}
+    _rankValues:
+    - 20
+    - 40
+    - 60
+    _unit: 8
+  - _id: 58
+    _title: "RUSH ORDER"
+    _description: "Increases reload speed, not magazine size."
+    _numbers: "+20/30/50%"
+    _category: 0
+    _rarity: 2
+    _maxLevel: 3
     _magnitude: 0.2
     _seconds: 0
     _radius: 0
     _limit: 0
-    _icon: {fileID: 21300000, guid: e0669ce92ea68284c8ba959365d75a6c, type: 3}
-  - _id: 34
-    _title: Emergency Supply
-    _description: Once per room, a first-time knife kill drops ammo when your active
-      total is low.
-    _numbers: Triggers at {0:0} rounds or fewer
-    _category: 9
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 5
+    _icon: {fileID: 21300000, guid: 0b98603fd4a20aef4df641fb403f0176, type: 3}
+    _rankValues:
+    - 0.2
+    - 0.3
+    - 0.5
+    _unit: 0
+  - _id: 59
+    _title: "ABOVE POLICY"
+    _description: "After a gravity change, deal extra damage away from the floor."
+    _numbers: "+10/15/20%"
+    _category: 1
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 0.1
     _seconds: 0
     _radius: 0
     _limit: 0
-    _icon: {fileID: 21300000, guid: 1f5ff2bc39624cb4aad4aea16d1fc1eb, type: 3}
-  - _id: 35
-    _title: Quick Chamber
-    _description: Matching ammo pickups feed the active magazine before filling reserve.
-    _numbers: Up to {0:0} rounds chambered
+    _icon: {fileID: 21300000, guid: 374b812c0e4a69dd3423880a76023737, type: 3}
+    _rankValues:
+    - 0.1
+    - 0.15
+    - 0.2
+    _unit: 0
+  - _id: 60
+    _title: "LIVE FEED"
+    _description: "Energy orbs also feed a fraction of the active magazine, up to capacity."
+    _numbers: "1/3 • 1/2 • full magazine"
     _category: 9
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 3
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 0.33333333
     _seconds: 0
     _radius: 0
     _limit: 0
-    _icon: {fileID: 21300000, guid: 86edb943c388a3e47a86148f9380e78c, type: 3}
-  - _id: 36
-    _title: Blade & Bullet
-    _description: Land a knife hit to empower your next shot across the entire volley.
-    _numbers: +{0:P0} shot damage / {1:0} s
-    _category: 7
-    _rarity: 1
-    _maxLevel: 1
-    _magnitude: 0.5
-    _seconds: 2
+    _icon: {fileID: 21300000, guid: f3987955606f49dfcbf0c2346be5ac91, type: 3}
+    _rankValues:
+    - 0.33333333
+    - 0.5
+    - 1
+    _unit: 9
+  - _id: 61
+    _title: "RETROACTIVE"
+    _description: "Ending any real rewind detonates at the rewind endpoint."
+    _numbers: "Directive • Termination shell • Severance Mk II"
+    _category: 2
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 1
+    _seconds: 0
     _radius: 0
     _limit: 0
-    _icon: {fileID: 21300000, guid: 989917796fef3ef47aae4eca1272c3ab, type: 3}
-  - _id: 37
-    _title: Magnetic Execution
-    _description: After a magnetic surface change, your next swing gains damage and
-      reach.
-    _numbers: +{0:P0} damage / +{2:0} m / {1:0} s
-    _category: 7
+    _icon: {fileID: 21300000, guid: ae0adb99d3e4d45146b33b496fd4a36b, type: 3}
+    _rankValues:
+    - 1
+    - 2
+    - 3
+    _unit: 10
+  - _id: 62
+    _title: "DROP CLAUSE"
+    _description: "Detach from a wall or ceiling, then land to detonate at the landing point."
+    _numbers: "Directive • Termination shell • Severance Mk II"
+    _category: 1
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 1
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 10c3f4c5c6e2b2a4ce4c7a4ec76bb135, type: 3}
+    _rankValues:
+    - 1
+    - 2
+    - 3
+    _unit: 10
+  - _id: 63
+    _title: "MATCHING FUNDS"
+    _description: "Coin pickups add more coins. Fractional bonuses carry over between pickups."
+    _numbers: "+30/50/70%"
+    _category: 9
     _rarity: 2
-    _maxLevel: 1
-    _magnitude: 0.6
-    _seconds: 2
-    _radius: 1
+    _maxLevel: 3
+    _magnitude: 0.3
+    _seconds: 0
+    _radius: 0
     _limit: 0
-    _icon: {fileID: 21300000, guid: 2313f7b2ede98c94f8c936d833a3b8e1, type: 3}
+    _icon: {fileID: 21300000, guid: 8fdeb2ac9cd3aac812f0ecba9e93ac5e, type: 3}
+    _rankValues:
+    - 0.3
+    - 0.5
+    - 0.7
+    _unit: 0
+  - _id: 64
+    _title: "SECOND SHIFT"
+    _description: "Revive once when there is too little energy to rewind. Return with half health and a 60 HP shield."
+    _numbers: "One revive • half HP • 60 shield"
+    _category: 6
+    _rarity: 4
+    _maxLevel: 1
+    _magnitude: 1
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 7f28aa66d0c6cebd9a9e7ffe134b2350, type: 3}
+    _rankValues:
+    - 1
+    _unit: 11
+  - _id: 65
+    _title: "JOB ROTATION"
+    _description: "Finishing a weapon switch empowers one shot. No cooldown; repeated switches do not stack."
+    _numbers: "+20/30/40%"
+    _category: 0
+    _rarity: 2
+    _maxLevel: 3
+    _magnitude: 0.2
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 34a39f6c659d415084977e13f75528be, type: 3}
+    _rankValues:
+    - 0.2
+    - 0.3
+    - 0.4
+    _unit: 0
   _rarityWeights: {x: 55, y: 35, z: 10}
+  _premiumWeights: {x: 6, y: 2}
   _synergyWeight: 1.35
   _maxSynergyWeight: 1.5

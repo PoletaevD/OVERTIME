@@ -32,7 +32,7 @@ namespace Overtime
         [SerializeField, Range(0.1f, 12f)] private float _historySeconds = 4f;
         [SerializeField, Range(0.1f, 2f)] private float _playerForwardRate = 1f;
         [SerializeField, Range(0.1f, 2f)] private float _worldForwardRate = 1f;
-        [SerializeField, Range(0.1f, 8f)] private float _rewindRate = 2f;
+        [SerializeField, Range(0.1f, 8f)] private float _rewindRate = 2f / 1.5f;
         [SerializeField, Range(0.1f, 8f)] private float _overrideRate = 2f;
         [SerializeField, Range(0.1f, 8f)] private float _recallRate = 2f;
         [SerializeField, Range(0.05f, 1f)] private float _bulletTimeRate = 0.25f;
@@ -59,6 +59,9 @@ namespace Overtime
         // A forward tick captures pending mutations. Entering reverse playback discards them.
         private bool _worldChangedBetweenSteps;
         private bool _blockJumpHold;
+        private bool _blockFireHold;
+        private int _tapRemaining;
+        private const int TapWindow = 6; // 50ms of player time at 120Hz; never consumes a cooldown.
         private int _exhaustedButtons;
         private double _projectileCredit;
         private TemporalProjectileEmitter _playerProjectiles;
@@ -73,19 +76,43 @@ namespace Overtime
         internal event Action<TemporalMode> ModeChanged;
         internal event Action<TemporalMode, Vector3> AbilityStarted;
         internal event Action<TemporalMode, Vector3> AbilityCompleted;
+        internal event Action<TemporalMode, Vector3> RewindEnded;
         internal event Action<Vector3, int> DirectionalDamage;
+        internal event Action<Vector3, int> DirectionalShieldDamage;
+        internal float EnemyShieldDamageScale => 1f + (_progression?.Build.Bonus(UpgradeId.ShieldBreaker) ?? 0f);
+        internal event Action<int, float> RecoveryCollected;
+        internal void ConfirmRecovery(int healing, float chrono) => RecoveryCollected?.Invoke(healing, chrono);
         internal event Action<ProjectileImpact> ProjectileHit;
         internal event Action<ICombatDamageable, Vector3, DamageResult, bool, Color> DamageConfirmed;
         internal event Action<Vector3> AuditorCharging;
         internal event Action<FieldCue, Vector3> FieldSound;
+        internal event Action<WeaponDefinition, Vector3, bool> GuardWeaponSound;
+        internal event Action<WeaponModContact> WeaponModContact;
+        internal event Action<ArcCue, Vector3> ArcCuePlayed;
+
+        internal void PublishArcCue(ArcCue cue, Vector3 point) => ArcCuePlayed?.Invoke(cue, point);
+
+        internal ArcPose ReadArcPose(int ticksBack)
+        {
+            var at = Math.Max(PlayerTimeline.Oldest, PlayerTimeline.Cursor - Math.Max(0, ticksBack));
+            ref readonly var record = ref _playerFrames[PlayerTimeline.Slot(at)];
+            return _player.CameraRig.ReadArcPose(record.Motor.Position, record.Camera);
+        }
+
+        internal void PublishWeaponModContact(in WeaponModContact contact) => WeaponModContact?.Invoke(contact);
 
         internal void Sound(FieldCue cue, Vector3 position)
         {
             FieldSound?.Invoke(cue, position);
         }
 
-        internal event Action<SupervisorCue, Vector3> SupervisorSound;
+        internal void PlayGuardWeapon(WeaponDefinition weapon, Vector3 position, bool reload)
+        {
+            GuardWeaponSound?.Invoke(weapon, position, reload);
+        }
+
         internal TemporalProjectileEmitter PlayerProjectiles => _playerProjectiles;
+        internal WeaponModEffects WeaponModEffects { get; private set; }
         internal bool ReducedMotion => _player.ReducedMotion;
         internal bool RewardSelection => _rewardSelection;
         internal WeaponInstance HoveredWeapon => _sector?.HoveredWeapon;
@@ -93,22 +120,18 @@ namespace Overtime
         internal IReadOnlyList<TemporalActor> WorldActors => _worldActors;
         internal int DynamicColliderCount => _collision?.Count ?? 0;
         internal SecurityEnemy[] CurrentEnemies => _sector != null ? _sector.Current.Enemies : Array.Empty<SecurityEnemy>();
-        internal SupervisorBoss CurrentBoss => _sector?.Current.Boss;
+        internal ExecutorBossController CurrentBoss => _sector?.Current.Boss;
 
         internal ChronoEnergy Energy => _energy;
         internal float EnergyCost => ModeCost(Mode);
 
-        private float ModeCost(TemporalMode mode)
-        {
-            var cost = _energy?.Cost(mode) ?? 0f;
-            if (mode == TemporalMode.BulletTime && _player.Combat?.Weapon.Aiming == true)
-            {
-                cost *= 1f - (_progression?.Build.Bonus(UpgradeId.SteadyProcessing) ?? 0f);
-            }
-
-            return cost;
-        }
+        private float ModeCost(TemporalMode mode) => _energy?.Cost(mode) ?? 0f;
         internal Ray PlayerAim => _player.AimRay;
+        internal PlaygroundPlayer ControlledPlayer => _player;
+        internal void CompleteExecutorPhase(ExecutorPhase phase) => _sector?.CompleteExecutorPhase(phase);
+#if UNITY_EDITOR
+        internal bool ExecutorTestInvulnerable { get; set; }
+#endif
         internal CapsuleCollider PlayerCapsule => _player.Capsule;
         internal bool HasLivingPlayer => _player.Combat is { Alive: true, GameOver: false };
         internal bool CanRecharge => _rechargeStation != null && (_rechargeStation.position - _player.transform.position).sqrMagnitude <= _rechargeRadius * _rechargeRadius;
@@ -161,6 +184,7 @@ namespace Overtime
                 _playerProjectiles = pool.AddComponent<TemporalProjectileEmitter>();
                 _playerProjectiles.ConfigurePlayerPool(this, player.Combat.Weapon.ProjectileCapacity);
                 _playerProjectiles.Initialize(WorldTimeline.Capacity);
+                WeaponModEffects = new WeaponModEffects(this, WorldTimeline.Capacity);
             }
 
             _collision = new TemporalCollision(player.GetComponent<CapsuleCollider>(), _worldActors);
@@ -170,13 +194,18 @@ namespace Overtime
             _sector?.StartRun();
         }
 
-        internal bool Advance(double elapsed, in TemporalInput input)
+        internal bool Advance(double elapsed, in TemporalInput sample)
         {
             PlayerSteps = 0;
             WorldSteps = 0;
+            var input = sample.Focused ? sample : default;
             _exhaustedButtons &= input.Selection.Held & ~input.Selection.Released;
 
-            if (input.DebugReset || _restartRequested)
+            // Keep F5 for testing and fallback scenes, but let a managed
+            // shift offer the terminal choices instead of skipping its results.
+            var legacyReset = input.DebugReset && !(_sector?.UsesTerminalResults == true &&
+                (_sector.Finished || _player.Combat?.GameOver == true));
+            if (legacyReset || _restartRequested)
             {
                 _restartRequested = false;
                 if (_sector != null)
@@ -199,18 +228,28 @@ namespace Overtime
 
             var realElapsed = Math.Max(0d, elapsed);
             var wasDead = _player.Combat is { Alive: false };
-            if (!input.Focused)
+            if (!sample.Focused)
             {
-                ChangeMode(TemporalMode.Normal, TemporalExitReason.FocusLost);
-                ClearPendingInput();
-                _player.Combat?.Weapon.AdvanceAim((float)realElapsed, false, true);
-                ResolveRecovery(realElapsed);
-                return false;
+                // A background-enabled shift runs the same simulation with neutral controls.
+                // No command or rewind may survive the window losing ownership of input.
+                ReleaseWindowInput();
+                if (!ShiftSettings.AllowsSimulation(false))
+                {
+                    _player.Combat?.Weapon.AdvanceAim((float)realElapsed, false, true);
+                    ResolveRecovery(realElapsed);
+                    return false;
+                }
             }
 
-            var wasReversing = IsPlayerProtected;
+            // ChangeMode already discards the old timeline's buffered commands. The
+            // just-sampled look and fresh edges belong to the new frame, not to playback.
+            // The destructible training target has no equipped combat component.
+            // Preserve its explicit one-frame release lock without delaying the real loadout.
+            bool legacyLatch = _player.Combat == null && IsPlayerProtected && input.FirePressed;
             ChangeMode(SelectMode(input.Selection));
-            var acceptsInput = !wasDead && !wasReversing && !IsPlayerProtected;
+            var acceptsInput = sample.Focused && !wasDead && !IsPlayerProtected && !legacyLatch;
+            if (!input.FireHeld || input.FirePressed) _blockFireHold = false;
+            if ((!acceptsInput || !CanAffectWorld) && input.FireHeld) _blockFireHold = true;
             if (!input.JumpHeld)
             {
                 _blockJumpHold = false;
@@ -220,14 +259,16 @@ namespace Overtime
                 _blockJumpHold = true;
             }
 
+            var deadAir = _sector?.Current.DeadAir;
+            var beatGun = deadAir?.Active == true || _player.Combat?.Weapon.HasBeatGun == true;
             if (acceptsInput)
             {
                 _pendingLook += input.Look;
                 _pendingJump |= input.JumpPressed;
-                _pendingFire |= CanAffectWorld && input.FirePressed;
-                _pendingReload |= input.ReloadPressed;
-                _pendingMelee |= CanAffectWorld && input.MeleePressed;
-                if (input.WeaponSelection != WeaponSlotInput.None && Mode != TemporalMode.Override)
+                _pendingFire |= !beatGun && CanAffectWorld && input.FirePressed;
+                _pendingReload |= !beatGun && CanAffectWorld && input.ReloadPressed;
+                _pendingMelee |= !beatGun && CanAffectWorld && input.MeleePressed;
+                if (!beatGun && input.WeaponSelection != WeaponSlotInput.None && Mode != TemporalMode.Override)
                 {
                     _pendingWeapon = input.WeaponSelection;
                 }
@@ -242,11 +283,17 @@ namespace Overtime
             }
 
             AdvanceModes(elapsed, realPerSimulatedSecond, input);
+            if (beatGun && acceptsInput && deadAir != null && (input.ReloadPressed || input.FirePressed))
+            {
+                var dsp = AudioSettings.dspTime;
+                var manual = input.ReloadPressed && deadAir.RequestReload(dsp);
+                if (!manual && input.FirePressed) deadAir.Fire(dsp, _player.AimRay);
+            }
             if (_sector != null)
             {
                 var room = _sector.Current;
                 var state = room.State;
-                _sector.Advance(realElapsed, input.InteractPressed);
+                _sector.Advance(realElapsed, acceptsInput && CanAffectWorld && input.InteractPressed);
                 if (room.State != state)
                 {
                     _exhaustedButtons |= input.Selection.Held;
@@ -359,8 +406,9 @@ namespace Overtime
 
             if (worldReverses || worldWasReversing)
             {
-                _pendingFire = false;
-                _pendingRecharge = false;
+                _pendingFire = _pendingReload = _pendingMelee = _pendingRecharge = false;
+                _pendingWeapon = WeaponSlotInput.None;
+                _tapRemaining = 0;
             }
 
             Physics.SyncTransforms();
@@ -370,9 +418,13 @@ namespace Overtime
 
             // A direct switch between rewinds discards completion effects from the departing activation.
             var naturalEnd = reason is TemporalExitReason.Input or TemporalExitReason.EnergyDepleted or TemporalExitReason.HistoryStart;
-            if (naturalEnd && !playerReverses && !worldReverses && HasLivingPlayer && restoredTicks * TemporalTimeline.TickDuration + 0.000001d >= _minimumRestoredHistory)
+            if (naturalEnd && !playerReverses && !worldReverses && HasLivingPlayer && restoredTicks > 0)
             {
-                AbilityCompleted?.Invoke(previousMode, origin);
+                // In Override only the world moved backwards, so the endpoint is where
+                // the live player stands when the world resumes, not the activation origin.
+                RewindEnded?.Invoke(previousMode, _player.transform.position);
+                if (restoredTicks * TemporalTimeline.TickDuration + 0.000001d >= _minimumRestoredHistory)
+                    AbilityCompleted?.Invoke(previousMode, origin);
             }
 
             if (mode != TemporalMode.Normal)
@@ -439,7 +491,8 @@ namespace Overtime
                 var unitsPerSecond = mode == TemporalMode.BulletTime ? realPerSimulatedSecond : mode == TemporalMode.Override ? WorldTimeline.Rate : PlayerTimeline.Rate;
                 var costPerSecond = ModeCost(mode) * unitsPerSecond;
                 var affordable = _energy?.Affordable(costPerSecond) ?? double.PositiveInfinity;
-                var slice = Math.Max(0d, Math.Min(elapsed, Math.Min(availableHistory, affordable)));
+                var priceWindow = _energy?.TimeUntilPriceChange(mode,costPerSecond) ?? double.PositiveInfinity;
+                var slice = Math.Max(0d, Math.Min(priceWindow,Math.Min(elapsed, Math.Min(availableHistory, affordable))));
 
                 _energy?.Spend(slice * costPerSecond);
                 if (mode == TemporalMode.Reset)
@@ -472,15 +525,17 @@ namespace Overtime
             RunSchedule(elapsed, input);
         }
 
-        private bool CanRecover(TemporalMode mode)
+        internal bool CanRecover(TemporalMode mode) => CanRecover(mode, false);
+
+        private bool CanRecover(TemporalMode mode, bool ignoreEnergy)
         {
-            if ((mode != TemporalMode.Reset && mode != TemporalMode.Recall) || _energy == null || _energy.Empty || _player.Combat.RecoveryRemaining <= 0d)
+            if ((mode != TemporalMode.Reset && mode != TemporalMode.Recall) || _energy == null || (!ignoreEnergy && _energy.Empty) || _player.Combat.RecoveryRemaining <= 0d)
             {
                 return false;
             }
 
             var rate = mode == TemporalMode.Reset ? _rewindRate : _recallRate;
-            var distance = Math.Min(_energy.Affordable(_energy.Cost(mode)), _player.Combat.RecoveryRemaining * rate);
+            var distance = Math.Min(ignoreEnergy ? double.PositiveInfinity : _energy.Affordable(_energy.Cost(mode)), _player.Combat.RecoveryRemaining * rate);
             var preview = mode == Mode ? PlayerTimeline.PreviewFraction : 0f;
             var steps = (long)Math.Floor(distance / TemporalTimeline.TickDuration + preview + 0.00001d);
             var oldest = Math.Max(PlayerTimeline.Oldest, PlayerTimeline.Cursor - steps);
@@ -502,6 +557,17 @@ namespace Overtime
                 return;
             }
 
+            // Time running out or lack of reachable history alone must not spend the legendary.
+            var energyPrevents = _progression?.Build.LastResortAvailable == true && _energy != null && !RecoveryAvailable &&
+                (_energy.Empty || CanRecover(TemporalMode.Reset,true) || CanRecover(TemporalMode.Recall,true));
+            if (combat.TryLastResort(energyPrevents))
+            {
+                ChangeMode(TemporalMode.Normal, TemporalExitReason.Service);
+                ClearPendingInput();
+                InvalidatePlayerFrame(); // Charge sits in the run ledger. Never clear live enemy/projectile history here.
+                _player.SetGameOver(false);
+                return;
+            }
             combat.AdvanceRecoveryClock(elapsed);
             if (!RecoveryAvailable)
             {
@@ -549,7 +615,10 @@ namespace Overtime
                 {
                     _projectileCredit = Math.Max(0d, _projectileCredit - 1d);
                     _worldChangedBetweenSteps |= _playerProjectiles.ActiveCount > 0;
-                    _playerProjectiles.Simulate(Step);
+                    var projectileRate = Mode == TemporalMode.BulletTime
+                        ? Mathf.Lerp(WorldTimeline.Rate, 1f, 0.5f)
+                        : 1f;
+                    _playerProjectiles.Simulate(Step * projectileRate);
                 }
 
                 if (stepWorld)
@@ -581,11 +650,13 @@ namespace Overtime
                     {
                         if (_player.Combat?.Alive != false)
                         {
+                            _player.Combat?.SimulateShield(Step);
                             _progression?.PlayerEffects.Simulate(Step, Mode != TemporalMode.Override);
                             PreparePlayerCombat(input.AimHeld);
                             var weapon = _player.Combat?.Weapon;
                             _player.Simulate(input.Move * (weapon?.AimMovement ?? 1f), look * (weapon?.AimSensitivity ?? 1f), _pendingJump, input.JumpHeld && !_blockJumpHold, Step);
-                            SimulatePlayerCombat(input.FireHeld);
+                            _progression?.ResolvePerkLanding(_player, CanAffectWorld);
+                            SimulatePlayerCombat(input.FireHeld && !_blockFireHold);
                         }
 
                         _pendingJump = false;
@@ -620,6 +691,11 @@ namespace Overtime
 
             Physics.SyncTransforms();
             _progression?.SimulateWorld(Step);
+            if (CanDamageWorld)
+            {
+                _playerProjectiles?.SimulateArc(Step);
+                WeaponModEffects?.Simulate(Step);
+            }
             foreach (var actor in _worldActors)
             {
                 if (actor is not ArenaMechanism)
@@ -631,6 +707,7 @@ namespace Overtime
 
         private void PreparePlayerCombat(bool aimHeld)
         {
+            _player.Motor.SetEncounterAttachmentLock(CurrentBoss?.BlocksPlayerAttachment == true);
             if (_player.Combat is not { } combat)
             {
                 return;
@@ -642,12 +719,15 @@ namespace Overtime
                 weapon.CancelHandling();
             }
 
-            var blocked = combat.Knife.Active || !CanAffectWorld || _pendingReload || _pendingWeapon != WeaponSlotInput.None || _player.Motor.Transitioning;
-            weapon.AdvanceAim(Step, aimHeld, blocked);
+            var handlingBlocked = combat.Knife.Active || !CanAffectWorld || _pendingReload ||
+                _pendingWeapon != WeaponSlotInput.None || _player.Motor.Transitioning;
+            var cyclePosePending = _player.WeaponView?.IsActionCyclePosePending(weapon.ActiveDefinition?.Id) == true;
+            weapon.AdvanceAimFromDirector(Step, aimHeld, handlingBlocked, cyclePosePending);
         }
 
         private void SimulatePlayerCombat(bool fireHeld)
         {
+            if (_sector?.Current.DeadAir?.Active == true) return;
             if (_player.Combat != null)
             {
                 if (_pendingRecharge && CanAffectWorld && CanRecharge)
@@ -660,11 +740,26 @@ namespace Overtime
                 knife.Advance(Step, CanAffectWorld, _player.AimRay, this, _progression?.PlayerEffects);
                 if (swinging)
                 {
+                    _tapRemaining = 0;
                     return;
                 }
 
+                var weapon = _player.Combat.Weapon;
+                bool cancel = !CanAffectWorld || _pendingReload || _pendingWeapon != WeaponSlotInput.None ||
+                    weapon.IsSwitching || weapon.IsReloading || weapon.IsCycling;
+                if (cancel) _tapRemaining = 0;
+                else if (_pendingFire && weapon.CanDeferTap(TapWindow * TemporalTimeline.TickDuration))
+                    _tapRemaining = TapWindow;
+
+                // A single short grace period, bounded by the actual cooldown. Consume
+                // on the first ready tick even when the projectile pool refuses the action.
+                bool tap = _pendingFire || _tapRemaining > 0;
+                if (_tapRemaining > 0) _tapRemaining--;
                 var generation = _playerProjectiles.Generation;
-                _player.Combat.Weapon.Simulate(TemporalTimeline.TickDuration, _pendingFire, _pendingReload, CanAffectWorld, _player.AimRay, _player.AimUp, _playerProjectiles, Mode, _pendingWeapon, fireHeld, _player.CameraRig);
+                weapon.Simulate(TemporalTimeline.TickDuration, tap, _pendingReload, CanAffectWorld, _player.AimRay, _player.AimUp, _playerProjectiles, Mode, _pendingWeapon, fireHeld, _player.CameraRig, _player.WeaponView);
+                if (_tapRemaining > 0 && (!weapon.CanDeferTap(TapWindow * TemporalTimeline.TickDuration) ||
+                    generation != _playerProjectiles.Generation))
+                    _tapRemaining = 0;
                 _worldChangedBetweenSteps |= generation != _playerProjectiles.Generation;
                 return;
             }
@@ -677,7 +772,7 @@ namespace Overtime
             }
         }
 
-        internal DamageResult DamageTarget(ICombatDamageable target, Collider hit, float amount, out bool weakPoint, bool melee = false, Vector3? point = null, Color? tint = null)
+        internal DamageResult DamageTarget(ICombatDamageable target, Collider hit, float amount, out bool weakPoint, bool melee = false, Vector3? point = null, Color? tint = null, bool directKnife = false)
         {
             weakPoint = false;
             if (!CanDamageWorld)
@@ -689,12 +784,17 @@ namespace Overtime
             _worldChangedBetweenSteps |= damage.Amount > 0;
             if (damage.Amount > 0)
             {
-                DamageConfirmed?.Invoke(target, point ?? hit.bounds.center, damage, weakPoint, tint ?? Color.white);
+                if (target is ExecutorBossController executor && point.HasValue) executor.PlaceHitEffect(point.Value);
+                DamageConfirmed?.Invoke(target, point ?? hit.bounds.center, damage, weakPoint,
+                    target is ExecutorBossController boss && boss.State.ArmoredHit ? new Color(.67f, .71f, .75f) : tint ?? Color.white);
             }
 
             if (melee && damage.Amount > 0 && !IsPlayerProtected)
             {
-                _progression?.PlayerEffects.ConfirmMeleeContact();
+                if (directKnife)
+                    _progression?.PlayerEffects.ConfirmDirectKnifeContact(target.RewardId, _player.Combat?.Health);
+                else
+                    _progression?.PlayerEffects.ConfirmMeleeContact();
                 _playerChangedBetweenSteps = true;
             }
 
@@ -702,7 +802,7 @@ namespace Overtime
             {
                 var reward = target switch
                 {
-                    SupervisorBoss boss => boss.KillEnergy,
+                    ExecutorBossController boss => boss.KillEnergy,
                     SecurityEnemy enemy when _sector?.Generated == true => _sector.KillEnergy(enemy.Kind),
                     _ => (float?)null
                 };
@@ -715,8 +815,6 @@ namespace Overtime
                     {
                         _player.Combat.Health.Restore(_player.Combat.Health.Current + heal);
                     }
-
-                    _sector?.TryEmergencyAmmo(hit.transform.position);
                 }
             }
 
@@ -728,11 +826,6 @@ namespace Overtime
             AuditorCharging?.Invoke(origin);
         }
 
-        internal void PlaySupervisorCue(SupervisorCue cue, Vector3 position)
-        {
-            SupervisorSound?.Invoke(cue, position);
-        }
-
         internal void PublishImpact(in ProjectileImpact impact)
         {
             ProjectileHit?.Invoke(impact);
@@ -742,6 +835,9 @@ namespace Overtime
 
         internal bool DamagePlayer(int amount, Vector3? source = null)
         {
+#if UNITY_EDITOR
+            if (ExecutorTestInvulnerable) return false;
+#endif
             if (!CanDamagePlayer)
             {
                 return false;
@@ -757,7 +853,8 @@ namespace Overtime
             _playerChangedBetweenSteps = true;
             if (source.HasValue)
             {
-                DirectionalDamage?.Invoke(source.Value, previous - health.Current);
+                if (_player.Combat.LastShieldDamage > 0) DirectionalShieldDamage?.Invoke(source.Value, _player.Combat.LastShieldDamage);
+                if (previous > health.Current) DirectionalDamage?.Invoke(source.Value, previous - health.Current);
             }
 
             return true;
@@ -778,6 +875,7 @@ namespace Overtime
             }
 
             _playerProjectiles?.Restore(slot);
+            WeaponModEffects?.Restore(slot);
             if (_progression != null)
             {
                 _progression.RestoreWorld(_echoFrames[slot]);
@@ -794,6 +892,7 @@ namespace Overtime
             }
 
             _playerProjectiles?.Capture(slot);
+            WeaponModEffects?.Capture(slot);
             if (_progression != null)
             {
                 _echoFrames[slot] = _progression.Echo;
@@ -819,6 +918,7 @@ namespace Overtime
             }
 
             _playerProjectiles?.Present(WorldTimeline, Mode, !_player.ReducedMotion);
+            WeaponModEffects?.Present();
         }
 
         internal void PresentPlayerTrace(LineRenderer trace)
@@ -909,6 +1009,7 @@ namespace Overtime
             ClearPendingInput();
             _projectileCredit = 0d;
             _playerProjectiles?.ClearProjectiles(releaseRecordedOwners);
+            WeaponModEffects?.Clear(releaseRecordedOwners);
             _sector?.EnemyProjectiles.ClearProjectiles(releaseRecordedOwners);
 
             PlayerTimeline.Clear();
@@ -955,13 +1056,14 @@ namespace Overtime
         {
             ChangeMode(TemporalMode.Normal, TemporalExitReason.Service);
             ClearPendingInput();
-            _blockJumpHold = false;
+            _blockJumpHold = _blockFireHold = false;
             PlayerTimeline.Clear();
             WorldTimeline.Clear();
             SetTimelineRates();
             SimulationTick = 0;
             _projectileCredit = 0d;
             _playerProjectiles?.ResetState();
+            WeaponModEffects?.Clear(true);
 
             foreach (var actor in _worldActors)
             {
@@ -985,9 +1087,24 @@ namespace Overtime
             CaptureWorld(0);
         }
 
+        internal void ReleaseWindowInput()
+        {
+            if (WorldTimeline == null) return;
+            ChangeMode(TemporalMode.Normal, TemporalExitReason.FocusLost);
+            RequireNewFirePress();
+        }
+
+        internal void RequireNewFirePress()
+        {
+            ClearPendingInput();
+            _blockFireHold = true;
+            _player.Input.SuppressFire();
+        }
+
         private void ClearPendingInput()
         {
             _pendingLook = Vector2.zero;
+            _tapRemaining = 0;
             _pendingJump = false;
             _pendingFire = false;
             _pendingReload = false;

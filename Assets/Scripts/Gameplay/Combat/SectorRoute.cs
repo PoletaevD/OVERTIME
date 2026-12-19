@@ -9,12 +9,13 @@ namespace Overtime
     {
         [SerializeField] private EncounterController[] _rooms;
         [SerializeField] private RoomDefinition[] _library;
-        [SerializeField] private RoomDefinition _supervisorChamber;
+        [SerializeField] private RoomDefinition _executorChamber;
         [SerializeField] private RouteTransfer _transfer;
         [SerializeField] private bool _seamless;
+        [SerializeField, Tooltip("Use typed procedural department rooms; requires the complete Blender kit.")] private bool _useDepartmentRooms = false;
         [SerializeField] private Texture _rewardIcons;
         [SerializeField] private GameObject[] _pickupModels;
-        [SerializeField] private Sprite[] _ammoIcons;
+        [SerializeField, HideInInspector] private Sprite[] _ammoIcons; // Retained for the old room builder.
         [SerializeField] private TemporalProjectileEmitter _enemyProjectiles;
         [SerializeField] private RunProgression _progression;
         [SerializeField] private WeaponDefinition[] _secondaryOptions;
@@ -22,7 +23,16 @@ namespace Overtime
         [SerializeField, Min(0f)] private float _heavyEnemyEnergy = 17f;
 
         private readonly HashSet<int> _paidRooms = new();
-        private readonly HashSet<int> _emergencyRooms = new();
+        // Cue acknowledged once per run, outside the reversible combat timeline.
+        private readonly HashSet<(int room, int phase)> _paidPhases = new();
+        private bool _draftAtExit;
+#if UNITY_EDITOR
+        [SerializeField] private RoomRuntime _executorTestRoom;
+#endif
+        private MeridianCampaign _campaign;
+        private RoomDefinition _orientationRoom;
+        private SecurityEnemy _wallCrawlerPoolPrefab;
+        internal MeridianOrientation Orientation { get; private set; }
         private RouteNode[] _visited;
         private Bounds[] _visitedBounds;
         private readonly Pose[] _candidatePlacements = new Pose[2];
@@ -33,7 +43,6 @@ namespace Overtime
         private RoomRuntime _stagedRoom;
         private RoutePassage _passage;
         private EncounterLoot _loot;
-        private WeaponId _cacheType = WeaponId.Directive;
         private WeaponDefinition[] _lootDefinitions;
         private readonly WeaponLootRoll _lootRoll = new();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -71,6 +80,8 @@ namespace Overtime
         internal int PowersUsed { get; private set; }
         internal double Elapsed { get; private set; }
         internal bool Finished { get; private set; }
+        internal bool UsesTerminalResults =>
+            _seamless && TryGetComponent<MeridianShell>(out var shell) && shell.isActiveAndEnabled;
         internal TemporalProjectileEmitter EnemyProjectiles => _enemyProjectiles;
 
         internal TemporalActor[] Prepare(TemporalDirector director, PlaygroundPlayer player)
@@ -81,11 +92,40 @@ namespace Overtime
             {
                 if (_seamless)
                 {
-                    _lootDefinitions = new[] { Weapon.AuthoredPrimary, _secondaryOptions[0], _secondaryOptions[1], _secondaryOptions[2] };
-                    Weapon.StartWithDirective(_lootDefinitions[3]);
+                    // Arc requisitions augment the room reward pool only, not the authored
+                    // starting pistol or the three legacy secondary choices.
+                    _lootDefinitions = ArcArmory.AppendTo(Weapon.AuthoredPrimary, _secondaryOptions[0], _secondaryOptions[1], _secondaryOptions[2]);
+                    Weapon.StartWithWeapon(_secondaryOptions[2]);
                 }
 
-                Plan = new RouteGenerator(_progression.Seed, _library, _seamless ? _supervisorChamber : null).Generate();
+                Plan = new RouteGenerator(_progression.Seed, _library, _seamless ? _executorChamber : null).Generate();
+                if (_seamless && gameObject.scene.name == MeridianShell.RunScene && MeridianShell.TakeOrientationRequest())
+                {
+                    var template = System.Array.Find(_library, x => x != null && x.Id == "checkpoint");
+                    _orientationRoom = template.CampaignRoom("orientation", "Orientation Lobby", "Practice or clock in.", true);
+                    Plan = new RoutePlan(new[] { new[] { new RouteNode(1,1,_orientationRoom,0,RoomReward.None) } });
+                }
+                else if (_seamless && _executorChamber != null && gameObject.scene.name == MeridianShell.RunScene)
+                {
+                    _campaign = new MeridianCampaign();
+                    Plan = _campaign.Compose(Plan, _library, _progression.Seed);
+                    if ((_useDepartmentRooms || System.Environment.GetEnvironmentVariable("OVERTIME_ROOM_GRAMMAR") == "1") && DepartmentKit.Ready) DepartmentRecipe.Assign(Plan, _progression.Seed);
+                }
+#if UNITY_EDITOR
+                if (_executorTestRoom != null)
+                {
+                    var node = new RouteNode(8, 1, _executorChamber, 0, RoomReward.None);
+                    Plan = new RoutePlan(new[] { new[] { node } });
+                    var random = new System.Random();
+                    var standard = new[] { Weapon.AuthoredPrimary, _secondaryOptions[0], _secondaryOptions[1], _secondaryOptions[2] };
+                    var primary = random.Next(standard.Length);
+                    var secondary = (primary + random.Next(1, standard.Length)) % standard.Length;
+                    Weapon.StartWithWeapon(standard[primary]);
+                    Weapon.DebugEquip(standard[secondary]);
+                    Weapon.DebugActivate(0);
+                    RefillExecutorTestAmmo();
+                }
+#endif
                 _visited = new RouteNode[Plan.Count];
                 _visitedBounds = new Bounds[Plan.Count];
                 return PrepareRoom(Plan.At(0)[0]);
@@ -102,6 +142,11 @@ namespace Overtime
 
         internal void Advance(double elapsed, bool interact = false)
         {
+            if (Orientation != null)
+            {
+                if (interact) Orientation.Interact();
+                return;
+            }
             Elapsed += elapsed;
             if (_loot != null)
             {
@@ -116,7 +161,7 @@ namespace Overtime
 
             var room = Current;
             var before = room.State;
-            room.Advance(_director, _player);
+            room.Advance(_director, _player, this);
             if (before == room.State)
             {
                 return;
@@ -151,6 +196,10 @@ namespace Overtime
         {
             if (_seamless)
             {
+                if (gameObject.scene.name == MeridianShell.RunScene && !TryGetComponent<MeridianShell>(out _))
+                {
+                    gameObject.AddComponent<MeridianShell>().Bind(this, _director, _player);
+                }
                 return;
             }
 
@@ -218,22 +267,54 @@ namespace Overtime
         private void ClearRoom(EncounterController room)
         {
             _activeRoom?.DisableHazards();
-            if (room.Boss != null)
+            var id = Generated ? CurrentNode.Id : RoomIndex + 1;
+            var firstClear = _paidRooms.Add(id);
+            if (room.DeadAir != null)
             {
-                EnemiesDefeated += room.FinishBossFight(_player.ReducedMotion);
-                _paidRooms.Add(CurrentNode.Id);
-                room.Complete();
+                if (firstClear) EnemiesDefeated++;
                 _director.SealHistory();
-                CompleteSector();
+                room.UnlockExit(_player);
+                return;
+            }
+            if (room.Registrar is { } registrar)
+            {
+                registrar.CommitDestruction();
+                if (firstClear) EnemiesDefeated++;
+                _director.SealHistory();
+                room.UnlockExit(_player);
+                return;
+            }
+
+            if (room.Boss is { } boss)
+            {
+                boss.CommitDestruction();
+                if (firstClear)
+                {
+                    EnemiesDefeated++;
+                    var drops = _lootRoll.Roll(_progression.Seed, CurrentNode, _lootDefinitions);
+                    _loot?.DropWeapons(CurrentNode.Id, drops, _player.ReducedMotion);
+                }
+                _director.SealHistory();
+                if (_seamless && RoomIndex + 1 < RoomCount) OpenPassage();
+                else room.UnlockExit(_player);
                 return;
             }
 
             _director.SealHistory();
-            var id = Generated ? CurrentNode.Id : RoomIndex + 1;
-            var reward = Generated ? CurrentNode.Reward : RoomReward.None;
-            if (_paidRooms.Add(id))
+            var defeated = 0;
+            foreach (var enemy in room.Enemies)
             {
-                EnemiesDefeated += room.Enemies.Length;
+                // Deployment can close an irrecoverably obstructed slot so
+                // the room remains playable. It was never a defeated actor.
+                if (enemy.Health.Alive) continue;
+                enemy.CommitDeath();
+                defeated++;
+            }
+
+            var reward = Generated ? CurrentNode.Reward : RoomReward.None;
+            if (firstClear)
+            {
+                EnemiesDefeated += defeated;
                 if (!_seamless)
                 {
                     _player.Combat.Weapon.ReplenishRoom(room.ReserveReward);
@@ -250,6 +331,12 @@ namespace Overtime
                 return;
             }
 
+            if (Generated && CurrentNode.Room.IsQuiet)
+            {
+                ResolveReward();
+                return;
+            }
+
             if (_seamless)
             {
                 var drops = _lootRoll.Roll(_progression.Seed, CurrentNode, _lootDefinitions);
@@ -262,6 +349,11 @@ namespace Overtime
                         break;
                     }
                 }
+                // Keep the room playable for field pickups. Only the player's capsule
+                // crossing the corridor throat may open this draft, never the final shot.
+                _draftAtExit = firstClear;
+                OpenPassage();
+                return;
             }
 
             if (RoomIndex + 1 == RoomCount || !OpenReward(id, reward == RoomReward.PriorityProtocol))
@@ -318,7 +410,6 @@ namespace Overtime
             root.transform.SetParent(_activeRoom.transform, false);
             root.transform.SetPositionAndRotation(entrance.position - entrance.up * _activeRoom.EntryHeight, entrance.rotation);
             _passage = root.AddComponent<RoutePassage>();
-            _cacheType = Weapon.ActiveDefinition.Id;
             var options = RouteOptions;
             _passage.Build(_activeRoom, options, _rewardIcons, Weapon);
             for (var index = 0; index < options.Count; index++)
@@ -329,6 +420,8 @@ namespace Overtime
             _director.ReplaceEncounter(new TemporalActor[] { _enemyProjectiles });
             Current.UnlockExit(_player);
             _passage.Open(_player.ReducedMotion);
+            if (_activeRoom.TryGetComponent<AnnexNightLighting>(out var night))
+                night.OpenPassage(_passage);
             _director.SetRewardSelection(false);
         }
 
@@ -341,7 +434,7 @@ namespace Overtime
             }
 
             var placement = prefab.ConnectEntrance(socket);
-            var bounds = prefab.ArenaBounds(placement);
+            var bounds = node.Interior != null ? node.Interior.Bounds(placement) : prefab.ArenaBounds(placement,node.Deck > 0 && MeridianGallery.Supports(node.Room.Id));
             for (var depth = 0; depth <= RoomIndex; depth++)
             {
                 if (bounds.Intersects(_visitedBounds[depth]))
@@ -362,6 +455,12 @@ namespace Overtime
 
             var capsule = _player.Capsule;
             var position = capsule.transform.TransformPoint(capsule.center);
+            if (_draftAtExit && _passage.transform.InverseTransformPoint(position).z >= 0.55f)
+            {
+                _draftAtExit = false;
+                if (OpenReward(CurrentNode.Id, CurrentNode.Reward == RoomReward.PriorityProtocol)) return;
+            }
+
             if (_stagedRoom == null)
             {
                 var branch = _passage.Crossing(position);
@@ -373,7 +472,9 @@ namespace Overtime
                 _next = RouteOptions[branch];
                 var placement = _candidatePlacements[branch];
                 _stagedRoom = Instantiate(_next.Room.Prefab, placement.position, placement.rotation, transform);
-                _stagedRoom.name = _next.Room.Title;
+                _stagedRoom.name = _next.Title;
+                MeridianHall.Fit(_stagedRoom, _next, _progression.Seed, _director,
+                    AnnexNightLighting.Progress(Plan, RoomIndex + 1, _next));
                 _stagedRoom.SetArrivalSeal(false);
                 Physics.SyncTransforms();
                 return;
@@ -398,7 +499,7 @@ namespace Overtime
             previous.gameObject.SetActive(false);
             Destroy(previous.gameObject);
             _director.ReplaceEncounter(actors);
-            Current.Advance(_director, _player);
+            Current.Advance(_director, _player, this);
         }
 
         private bool OpenReward(int reward, bool priority = false)
@@ -414,12 +515,26 @@ namespace Overtime
 
         private TemporalActor[] PrepareRoom(RouteNode node)
         {
-            _activeRoom = Instantiate(node.Room.Prefab, transform.position, Quaternion.identity, transform);
-            _activeRoom.name = node.Room.Title;
+#if UNITY_EDITOR
+            if (_executorTestRoom != null) _activeRoom = _executorTestRoom;
+            else
+#endif
+                _activeRoom = Instantiate(node.Room.Prefab, transform.position, Quaternion.identity, transform);
+            _activeRoom.name = node.Title;
+            if (_seamless)
+                MeridianHall.Fit(_activeRoom, node, _progression.Seed, _director,
+                    AnnexNightLighting.Progress(Plan, RoomIndex, node));
             _visited[RoomIndex] = node;
             RecordRoomBounds();
             var actors = PrepareEncounter(node);
             _player.PlaceAt(_activeRoom.Entry.position, _activeRoom.Entry.rotation);
+            if (node.Room == _orientationRoom)
+            {
+                Orientation = gameObject.AddComponent<MeridianOrientation>();
+                var target = Orientation.Install(this, _activeRoom, _player, _director);
+                System.Array.Resize(ref actors, actors.Length + 1);
+                actors[actors.Length-1] = target;
+            }
             return actors;
         }
 
@@ -429,24 +544,28 @@ namespace Overtime
             _visitedBounds[RoomIndex] = _activeRoom.ArenaBounds(new Pose(room.position, room.rotation));
         }
 
-        internal void TryEmergencyAmmo(Vector3 position)
+        internal void CompleteExecutorPhase(ExecutorPhase phase)
         {
-            var supply = _progression?.Build.Definition(UpgradeId.EmergencySupply);
-            if (_loot == null || supply == null || Weapon.Magazine + Weapon.Reserve > supply.Magnitude || !_emergencyRooms.Add(CurrentNode.Id))
-            {
-                return;
-            }
+            if (phase != ExecutorPhase.Lockdown) CompletePhase((int)phase);
+        }
 
-            _loot.DropEmergencyAmmo(CurrentNode.Id, Weapon.ActiveDefinition.Id, position);
+        internal void CompletePhase(int phase)
+        {
+            if (!_seamless || !_paidPhases.Add((CurrentNode.Id, phase))) return;
+            _director.Sound(FieldCue.Protocol, _player.transform.position);
         }
 
         private TemporalActor[] PrepareEncounter(RouteNode node)
         {
-            var actors = _activeRoom.Prepare(node, _director, _enemyProjectiles, _progression.Seed);
-            if (_seamless)
+            if (_campaign != null && _wallCrawlerPoolPrefab == null)
+                _wallCrawlerPoolPrefab = WallCrawlerRoster.FindCampaignPrefab(_library);
+            var actors = MeridianFracture.AddTo(
+                _activeRoom.Prepare(node, _director, _enemyProjectiles, _progression.Seed, _wallCrawlerPoolPrefab),
+                _activeRoom, node, _director);
+            if (_seamless && node.Room != _orientationRoom)
             {
                 _loot = _activeRoom.gameObject.AddComponent<EncounterLoot>();
-                _loot.Prepare(_activeRoom, node, _progression.Seed, Weapon, _progression.Build.Bonus(UpgradeId.Scavenger), _pickupModels, _ammoIcons, _cacheType);
+                _loot.Prepare(_activeRoom, node, _progression.Seed, this, _director, _pickupModels);
             }
 
             return actors;
@@ -515,12 +634,13 @@ namespace Overtime
         }
         internal bool DebugLootWeapon(WeaponId type, WeaponRarity rarity, int modifiers, int seed, bool equip)
         {
-            if (_loot == null || _director.RewardSelection || Finished || !_director.HasLivingPlayer)
+            if (_loot == null || Weapon.HasBeatGun || _director.RewardSelection || Finished || !_director.HasLivingPlayer)
             {
                 return false;
             }
 
-            var definition = _lootDefinitions[(int)type];
+            var definition = System.Array.Find(_lootDefinitions, candidate => candidate.Id == type);
+            if (definition == null) return false;
             var random = new System.Random(seed);
             var id = ++_debugLootId;
             var instance = modifiers == 0 ? _lootRoll.Create(random, id, definition, rarity) : _lootRoll.CreateSpecified(random, id, definition, rarity, modifiers);
@@ -535,14 +655,10 @@ namespace Overtime
             return true;
         }
 
-        internal bool DebugLootAmmo(WeaponId type, int amount)
+        internal bool DebugLootRecovery(bool chrono)
         {
-            if (_loot == null || _director.RewardSelection || Finished)
-            {
-                return false;
-            }
-
-            _loot.DebugSpawnAmmo(-++_debugLootId, type, amount, _player.AimRay.GetPoint(1.8f));
+            if (_loot == null || _director.RewardSelection || Finished) return false;
+            _loot.DebugSpawnRecovery(chrono, _player.AimRay.GetPoint(1.8f));
             return true;
         }
 
@@ -557,6 +673,23 @@ namespace Overtime
 
             _director.SealHistory();
             return OpenReward(--_debugReward);
+        }
+
+        internal bool DebugTravelCampaign(int index, int branch)
+        {
+            if (_campaign == null || !CanDebugTravel() || index < 0 || index >= Plan.Count) return false;
+            var options=Plan.At(index);
+            if (branch < 0 || branch >= options.Count) return false;
+            BeginTransfer(options[branch],index);
+            return true;
+        }
+
+        internal bool DebugTravelRegistrar()
+        {
+            if (_campaign?.LegacyRegistrar == null || !CanDebugTravel()) return false;
+            var old = Plan.At(Plan.Count - 1)[0];
+            BeginTransfer(new RouteNode(old.Id + 25000, old.Depth, _campaign.LegacyRegistrar, 0, RoomReward.None, 2), Plan.Count - 1);
+            return true;
         }
 
         internal bool DebugTravel(int libraryIndex, int variant)
@@ -589,17 +722,27 @@ namespace Overtime
 
         internal bool DebugClearRoom()
         {
-            if (!CanDebugTravel() || Current.State != EncounterState.Active || _director.Mode != TemporalMode.Normal)
+            if (!CanDebugTravel() || Current.DeadAir != null || Current.State != EncounterState.Active || _director.Mode != TemporalMode.Normal)
             {
                 return false;
             }
 
             Current.DebugReleaseAll();
-            foreach (var enemy in Current.Enemies)
+            for (var pass = 0; pass < 2; pass++)
             {
-                if (enemy.Health.Alive)
+                foreach (var enemy in Current.Enemies)
                 {
-                    _director.DamageTarget(enemy, enemy.Body, 1000f, out _);
+                    if (!enemy.Health.Alive || (pass == 0) != (enemy.Duty == AnnexDuty.Surety))
+                    {
+                        continue;
+                    }
+
+                    // Clear protectors first; an ablative field counts as a separate hit.
+                    var hit = _director.DamageTarget(enemy, enemy.Body, 1000f, out _);
+                    if (hit.Absorbed && enemy.EscalationShield <= 0f)
+                    {
+                        _director.DamageTarget(enemy, enemy.Body, 1000f, out _);
+                    }
                 }
             }
 
@@ -618,39 +761,24 @@ namespace Overtime
             return true;
         }
 
-        internal bool DebugHasSupervisor => _supervisorChamber != null;
+#if UNITY_EDITOR
+        internal const int ExecutorTestAmmoMultiplier = 4;
+        internal void RefillExecutorTestAmmo() => Weapon.DebugRefill(ExecutorTestAmmoMultiplier);
+#endif
 
-        internal bool DebugTravelToSupervisor()
+        internal bool DebugHasExecutor => _executorChamber != null;
+
+        internal bool DebugTravelToExecutor()
         {
-            if (!DebugHasSupervisor || !CanDebugTravel() || Current.Boss != null)
+            if (!DebugHasExecutor || !CanDebugTravel() || Current.Boss != null) return false;
+            for (int index = 0; index < Plan.Count; index++)
             {
-                return false;
+                var node = Plan.At(index)[0];
+                if (node.Room != _executorChamber) continue;
+                BeginTransfer(node, index);
+                return true;
             }
-
-            BeginTransfer(Plan.At(Plan.Count - 1)[0], Plan.Count - 1);
-            return true;
-        }
-
-        internal bool DebugSupervisor(int health, SupervisorAttack? attack)
-        {
-            if (Current.Boss is not { } boss || Current.State != EncounterState.Active || !_director.HasLivingPlayer || Finished || Transferring)
-            {
-                return false;
-            }
-
-            _director.SealHistory();
-            if (health > 0)
-            {
-                boss.DebugSetHealth(health);
-            }
-
-            if (attack.HasValue)
-            {
-                boss.DebugForce(attack.Value);
-            }
-
-            _director.SealHistory();
-            return true;
+            return false;
         }
 
         private bool CanDebugTravel()
@@ -658,6 +786,12 @@ namespace Overtime
             return Generated && !Transferring && !InPassage && !Finished && !_director.RewardSelection && _director.HasLivingPlayer;
         }
 #endif
+
+        private void OnDestroy()
+        {
+            _campaign?.Dispose();
+            if (_orientationRoom != null) Destroy(_orientationRoom);
+        }
 
         internal void CountMode(TemporalMode mode)
         {
@@ -669,6 +803,11 @@ namespace Overtime
 
         internal void Restart()
         {
+            if (Orientation != null && TryGetComponent<MeridianShell>(out var shell))
+            {
+                shell.DepartOrientation(reset:true);
+                return;
+            }
             var scene = gameObject.scene;
 #if UNITY_EDITOR
             if (scene.buildIndex < 0)

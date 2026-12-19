@@ -110,7 +110,7 @@ namespace Overtime
                 var obstacle = Closest(aim.origin, offset, player);
                 if (obstacle != null && obstacle.TryGetComponent<CombatShield>(out var shield))
                 {
-                    shield.React(director.ReducedMotion);
+                    shield.Absorb(damage, director.ReducedMotion);
                     director.PublishImpact(new ProjectileImpact(point, -offset.normalized, default, false, true, true, melee: true));
                     continue;
                 }
@@ -120,24 +120,25 @@ namespace Overtime
                     continue;
                 }
 
-                if (target is SecurityEnemy enemy && enemy.BlockKnife(aim.origin, director.ReducedMotion))
+                if (target is SecurityEnemy enemy && enemy.BlockKnife(aim.origin, damage, director.ReducedMotion))
                 {
                     director.PublishImpact(new ProjectileImpact(point, -offset.normalized, default, false, true, true, melee: true));
                     continue;
                 }
 
                 var hit = obstacle != null ? obstacle : collider;
-                var result = director.DamageTarget(target, hit, damage, out var weak, true, point);
-                if (result.Amount <= 0)
+                var result = director.DamageTarget(target, hit, damage, out var weak, true, point, directKnife: true);
+                if (result.Amount <= 0 && !result.Absorbed)
                 {
                     continue;
                 }
 
+                // Body/weak-point overlap must not hit the same shield twice in one sweep.
                 hits.Add(target.RewardId);
-                director.PublishImpact(new ProjectileImpact(point, -offset.normalized, result, weak, false, true, melee: true));
+                director.PublishImpact(new ProjectileImpact(point, -offset.normalized, result, weak, result.Absorbed, true, melee: true));
             }
 
-            effects?.ResolveMelee(aim, hits, director);
+            effects?.ResolveMelee(aim, hits, director, damage);
         }
 
         private Collider Closest(Vector3 origin, Vector3 offset, Transform owner)

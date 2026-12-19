@@ -19,6 +19,8 @@ namespace Overtime
         private Snapshot _state;
 
         internal override bool AllowsGravityAttachment => false;
+        internal Vector3 DepartmentTravel { get => _travel; set => _travel = value; }
+        internal float DepartmentRotation => _rotationDegrees;
         internal float Phase => _state.Phase;
 
         internal void Bind(TemporalDirector director, EncounterController encounter)
@@ -42,7 +44,7 @@ namespace Overtime
 
         internal override void Simulate(float step)
         {
-            if (_encounter.State != EncounterState.Active || _encounter.Boss is { Phase: SupervisorPhase.SecurityAssessment })
+            if (_encounter.State != EncounterState.Active)
             {
                 return;
             }

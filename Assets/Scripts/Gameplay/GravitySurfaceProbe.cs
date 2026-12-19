@@ -20,9 +20,16 @@ namespace Overtime
         internal bool FindManual(Vector3 center, Vector3 up, Vector3 direction, float distance, float sensitivity, float hysteresis, out RaycastHit best)
         {
             best = default;
+            // A deliberate centre-line hit is stronger intent than a closer fan sample.
+            if (TryManualHit(center, direction, direction, up, distance, sensitivity, hysteresis, out best))
+                return true;
+
+            // A ray can hit without matching the attachment angle. Never leave that rejected
+            // centre-line hit in best when none of the fan samples passes the test.
+            best = default;
             var score = float.NegativeInfinity;
             var side = Vector3.Cross(up, direction);
-            ConsiderManual(center, direction, direction, up, distance, sensitivity, hysteresis, ref best, ref score);
+
             ConsiderManual(center, (direction + side * 0.45f).normalized, direction, up, distance, sensitivity, hysteresis, ref best, ref score);
             ConsiderManual(center, (direction - side * 0.45f).normalized, direction, up, distance, sensitivity, hysteresis, ref best, ref score);
             ConsiderManual(center - up * 0.35f, direction, direction, up, distance, sensitivity, hysteresis, ref best, ref score);
@@ -71,16 +78,10 @@ namespace Overtime
 
         private void ConsiderManual(Vector3 origin, Vector3 ray, Vector3 direction, Vector3 up, float distance, float sensitivity, float hysteresis, ref RaycastHit best, ref float score)
         {
-            if (!Raycast(origin, ray, distance, out var hit))
-            {
+            if (!TryManualHit(origin, ray, direction, up, distance, sensitivity, hysteresis, out var hit))
                 return;
-            }
 
             var alignment = Vector3.Dot(-hit.normal, direction);
-            if (alignment < sensitivity || Vector3.Dot(hit.normal, up) >= hysteresis)
-            {
-                return;
-            }
 
             var candidateScore = alignment - hit.distance / distance * 0.45f;
             if (candidateScore > score)
@@ -89,6 +90,15 @@ namespace Overtime
                 best = hit;
             }
         }
+
+        internal static bool SamePlane(in RaycastHit previous, in RaycastHit current) =>
+            previous.collider != null && Vector3.Dot(previous.normal, current.normal) >= .995f &&
+            Mathf.Abs(Vector3.Dot(current.point - previous.point, previous.normal)) <= .06f;
+
+        private bool TryManualHit(Vector3 origin, Vector3 ray, Vector3 direction, Vector3 up, float distance,
+            float sensitivity, float hysteresis, out RaycastHit hit) =>
+            Raycast(origin, ray, distance, out hit) &&
+            Vector3.Dot(-hit.normal, direction) >= sensitivity && Vector3.Dot(hit.normal, up) < hysteresis;
 
         private bool Raycast(Vector3 origin, Vector3 direction, float distance, out RaycastHit nearest)
         {

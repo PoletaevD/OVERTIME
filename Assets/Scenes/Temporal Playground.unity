@@ -900,7 +900,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: E   OVERRIDE
+  m_text: 2   OVERRIDE
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -2527,7 +2527,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: C   RECALL
+  m_text: 3   RECALL
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -2664,7 +2664,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: LMB  TEST SHOT  /  Q  RESTORE
+  m_text: LMB  TEST SHOT  /  1  RESTORE
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -4821,7 +4821,7 @@ GameObject:
   - component: {fileID: 872345403}
   - component: {fileID: 872345402}
   m_Layer: 0
-  m_Name: E   OVERRIDE
+  m_Name: 2   OVERRIDE
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -5538,7 +5538,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: E  /  REWIND THE AIRLOCK
+  m_text: 2  /  REWIND THE AIRLOCK
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -5922,7 +5922,7 @@ GameObject:
   - component: {fileID: 1014962820}
   - component: {fileID: 1014962819}
   m_Layer: 0
-  m_Name: C  /  RECALL YOUR WALL RUN
+  m_Name: 3  /  RECALL YOUR WALL RUN
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -5967,7 +5967,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: C  /  RECALL YOUR WALL RUN
+  m_text: 3  /  RECALL YOUR WALL RUN
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -7598,7 +7598,7 @@ GameObject:
   - component: {fileID: 1362042095}
   - component: {fileID: 1362042094}
   m_Layer: 0
-  m_Name: C   RECALL
+  m_Name: 3   RECALL
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -8142,7 +8142,7 @@ MonoBehaviour:
   _historySeconds: 4
   _playerForwardRate: 1
   _worldForwardRate: 1
-  _rewindRate: 2
+  _rewindRate: 1.3333334
   _overrideRate: 2
   _recallRate: 2
   _bulletTimeRate: 0.25
@@ -8569,7 +8569,7 @@ GameObject:
   - component: {fileID: 1571620237}
   - component: {fileID: 1571620236}
   m_Layer: 0
-  m_Name: Q   RESET
+  m_Name: 1   RESET
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -10941,7 +10941,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: Q   RESET
+  m_text: 1   RESET
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}

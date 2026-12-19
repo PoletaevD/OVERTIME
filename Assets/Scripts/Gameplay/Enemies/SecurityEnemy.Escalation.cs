@@ -1,0 +1,371 @@
+using UnityEngine;
+
+namespace Overtime
+{
+    internal sealed partial class SecurityEnemy
+    {
+        private const float ReadoutTime = 3.25f;
+        private const float ShieldImpactTime = .32f;
+        [SerializeField, Min(1f)] private float _campaignHealthScale = 1.24f;
+        [SerializeField, Min(1f)] private float _campaignDamageScale = 1.22f;
+        [SerializeField, Range(0f, 1f)] private float _campaignShieldChance = .19f;
+        [SerializeField, Range(.05f, 1f)] private float _campaignShieldRatio = .32f;
+        [SerializeField, Range(0f, 1f)] private float _campaignMagneticChance = .24f;
+
+        private int _baseCampaignMaximum;
+        private float _activeDamageScale = 1f;
+        private float _shieldCapacity;
+        private bool _magneticLocomotion;
+        private AnnexRail.Probe _magneticProbe;
+        private EnemyCombatReadout _combatReadout;
+
+        internal struct EscalationState
+        {
+            internal float Shield;
+            internal float Readout;
+            internal float Impact;
+            internal bool Blocked;
+            internal float OldHealth;
+            internal AnnexRail MagneticRail;
+            internal float RailRun;
+            internal bool RailRetreat;
+            internal float Replan;
+            internal float MountedSearch;
+        }
+
+        internal float EscalationShield => _state.Escalation.Shield;
+        internal float EscalationReadoutRemaining => _state.Escalation.Readout;
+        internal bool HasMagneticLocomotion => _magneticLocomotion;
+        private bool IsMagneticallyMounted => _magneticLocomotion && Vector3.Dot(transform.up, Vector3.up) < .96f;
+
+        internal void ConfigureEscalation(RouteNode room, int seed)
+        {
+            if (_baseCampaignMaximum == 0)
+            {
+                _baseCampaignMaximum = _health.Maximum;
+            }
+
+            var bonus = Mathf.RoundToInt(_baseCampaignMaximum * Mathf.Max(0f, _campaignHealthScale - 1f));
+            _health.SetMaximumBonus(bonus);
+            _activeDamageScale = Mathf.Max(1f, _campaignDamageScale);
+            _shieldCapacity = EligibleForAblation && RollEscalation(seed, room.Id, _rewardId, 0xD6E8FEB9u) < _campaignShieldChance
+                ? Mathf.Max(1, Mathf.RoundToInt(_health.Maximum * _campaignShieldRatio)) : 0f;
+            var builtForTravel = Kind == SecurityEnemyKind.Enforcer ? _enforcer != null && _shield is BoxCollider : _presentation?.GuardRig != null;
+            _magneticLocomotion = CanGrantMagnetic(room.Deck, Kind, Duty) && builtForTravel &&
+                RollEscalation(seed, room.Id, _rewardId, 0xA0761D65u) < _campaignMagneticChance;
+        }
+
+        private bool EligibleForAblation => Kind != SecurityEnemyKind.Enforcer;
+        internal static bool CanGrantMagnetic(int deck, SecurityEnemyKind kind, AnnexDuty duty) =>
+            deck >= 2 && kind is (SecurityEnemyKind.Guard or SecurityEnemyKind.Enforcer) && duty == AnnexDuty.None;
+
+        internal static float RollEscalation(int seed, int node, int reward, uint channel)
+        {
+            unchecked
+            {
+                var value = (uint)seed ^ (uint)node * 0x9E3779B9u ^ (uint)reward * 0x85EBCA6Bu ^ channel;
+                value ^= value >> 16;
+                value *= 0x7FEB352Du;
+                value ^= value >> 15;
+                value *= 0x846CA68Bu;
+                value ^= value >> 16;
+                return (value >> 8) * (1f / 16777216f);
+            }
+        }
+
+        internal static float WeaveSignal(float time, int id)
+        {
+            var cycle = Mathf.Repeat(time * 2.45f + (id & 7) * .073f, 1f);
+            return 1f - 4f * Mathf.Abs(cycle - .5f);
+        }
+
+        internal int ScaledDamage(int damage) => Mathf.RoundToInt(damage * _activeDamageScale);
+
+        private bool InterceptEscalationHit(float amount, bool reducedMotion)
+        {
+            ref var state = ref _state.Escalation;
+            var bond = _surety != null && _surety.Covers(this);
+            if (!bond && state.Shield <= 0f)
+            {
+                return false;
+            }
+
+            if (!bond)
+            {
+                state.Shield = Mathf.Max(0f, state.Shield - amount * (_director?.EnemyShieldDamageScale ?? 1f));
+            }
+
+            ShowCombatReadout(reducedMotion, true);
+            // Absorption still changes the rewindable world, despite dealing zero HP damage.
+            _director?.InvalidateWorldFrame();
+            return true;
+        }
+
+        private void ShowCombatReadout(bool reducedMotion, bool blocked = false)
+        {
+            ref var state = ref _state.Escalation;
+            state.Readout = ReadoutTime;
+            state.Impact = reducedMotion ? .10f : ShieldImpactTime;
+            state.Blocked = blocked;
+        }
+
+        private void TickEscalation(float step)
+        {
+            ref var state = ref _state.Escalation;
+            state.Readout = Mathf.Max(0f, state.Readout - step);
+            state.Impact = Mathf.Max(0f, state.Impact - step);
+            state.OldHealth = state.Readout > 0f
+                ? Mathf.MoveTowards(state.OldHealth, _health.Current, _health.Maximum * step * .7f) : _health.Current;
+            state.Replan = Mathf.Max(0f, state.Replan - step);
+        }
+
+        private void PresentCombatReadout(float time)
+        {
+            if (!_health.Alive || !_encounterReady || _deathCommitted)
+            {
+                _combatReadout?.Hide();
+                return;
+            }
+
+            var state = _state.Escalation;
+            if (state.Shield <= 0f && state.Readout <= 0f)
+            {
+                _combatReadout?.Hide();
+                return;
+            }
+
+            _combatReadout ??= new EnemyCombatReadout(transform, _body);
+            var denominator = Mathf.Max(1, _health.Maximum);
+            var shield = state.Shield / Mathf.Max(1f, _shieldCapacity);
+            var recent = Mathf.Max(_health.Current, state.OldHealth);
+            _combatReadout.Draw(_health.Current / (float)denominator, recent / denominator, shield,
+                Mathf.SmoothStep(0f, 1f, state.Readout / .62f), state.Impact / ShieldImpactTime, state.Blocked, time,
+                _director?.ReducedMotion == true);
+        }
+
+        private bool TryMagneticTravel(Vector3 target, Vector3 playerUp, float step)
+        {
+            if (!_magneticLocomotion)
+            {
+                return false;
+            }
+
+            ref var state = ref _state.Escalation;
+            var groundPlayer = Vector3.Dot(playerUp, Vector3.up) >= .9f;
+            var mountedGuard = Kind == SecurityEnemyKind.Guard && IsMagneticallyMounted && groundPlayer;
+            if (!mountedGuard) state.MountedSearch = 0f;
+            else if (state.MagneticRail == null) state.MountedSearch = Mathf.Min(6f, state.MountedSearch + step);
+            if (state.MagneticRail == null)
+            {
+                var enforcerBusy = _enforcer != null && (_state.EnforcerBash || _state.State == SecurityEnemyState.Attacking && _state.PhaseRemaining > 0f);
+                if (state.Replan > 0f || !_director.HasLivingPlayer || _state.DispatchLeft > 0f || enforcerBusy ||
+                    _state.ShotsRemaining > 0 || !IsMagneticallyMounted && !_state.SeesPlayer && !_state.GuardPursuingPlayer)
+                {
+                    return false;
+                }
+
+                state.Replan = .62f;
+                // With a real firing line, use this wall instead of chasing the player's
+                // default floor again. The ordinary guard state machine owns aim/reload/fire.
+                if (mountedGuard && GuardHasFiringLine(transform.position, target))
+                {
+                    state.MountedSearch = 0f;
+                    return false;
+                }
+
+                state.MagneticRail = PlanMagneticRail(target, playerUp);
+                state.RailRun = 0f;
+                state.RailRetreat = false;
+                if (state.MagneticRail == null)
+                {
+                    return false;
+                }
+            }
+
+            var rail = state.MagneticRail;
+            if (_enforcer != null)
+            {
+                // Both the clearance samples and the actual first turn use the
+                // same carried posture, not a lingering overhead shotgun pitch.
+                _state.Pitch = Mathf.Clamp(_state.Pitch, -21f, 21f);
+            }
+
+            if (state.RailRun <= 0f && !state.RailRetreat)
+            {
+                var desired = rail[0].Pose.rotation;
+                var rotation = Quaternion.RotateTowards(transform.rotation, desired, _yawSpeed * step);
+                if (!_magneticProbe.Valid(new Pose(transform.position, rotation), false))
+                {
+                    state.MagneticRail = null;
+                    return false;
+                }
+
+                transform.rotation = rotation;
+                if (Quaternion.Angle(rotation, desired) > 1f)
+                {
+                    return true;
+                }
+            }
+
+            var run = Mathf.MoveTowards(state.RailRun, state.RailRetreat ? 0f : rail.Length, _moveSpeed * 1.15f * step);
+            var next = rail.At(run);
+            if (!_magneticProbe.Valid(next, true) || MovesIntoNeighbor(transform.position, next.position))
+            {
+                // Yield on a stable face. If interrupted inside a bank, do not
+                // drop the actor through the seam or restart an incompatible route.
+                if (_magneticProbe.Valid(new Pose(transform.position, transform.rotation), false))
+                {
+                    state.MagneticRail = null;
+                }
+                else
+                {
+                    state.RailRetreat = true;
+                }
+
+                return true;
+            }
+
+            transform.SetPositionAndRotation(next.position, next.rotation);
+            _state.State = SecurityEnemyState.Moving;
+            _state.Aim = transform.forward;
+            _state.GuardFollowingPath = false;
+            if (_enforcer != null)
+            {
+                _state.EnforcerFollowingPath = false;
+            }
+
+            state.RailRun = run;
+            if (state.RailRetreat ? run <= .001f : run >= rail.Length - .001f)
+            {
+                state.MagneticRail = null;
+                state.MountedSearch = 0f;
+                state.Replan = IsMagneticallyMounted ? 1.65f : 5.3f;
+            }
+
+            return true;
+        }
+
+        private AnnexRail PlanMagneticRail(Vector3 target, Vector3 playerUp)
+        {
+            if (Kind == SecurityEnemyKind.Guard && IsMagneticallyMounted && Vector3.Dot(playerUp, Vector3.up) >= .9f)
+            {
+                var reposition = FindMagneticRail(target, playerUp, holdCurrentFace: true);
+                if (reposition != null || _state.Escalation.MountedSearch < 1.65f)
+                {
+                    return reposition;
+                }
+
+                // A sealed viewing angle should not leave a guard parked forever.
+                // The original grounded recovery remains available after briefly
+                // seeking a supported shooting position on the wall first.
+            }
+
+            return FindMagneticRail(target, playerUp, holdCurrentFace: false);
+        }
+
+        private AnnexRail FindMagneticRail(Vector3 target, Vector3 playerUp, bool holdCurrentFace)
+        {
+            var start = new Pose(transform.position, transform.rotation);
+            var up = transform.up;
+            if (_magneticProbe == null)
+            {
+                if (!Physics.Raycast(start.position, -up, out var floor, 1.35f, _geometry, QueryTriggerInteraction.Ignore) ||
+                    floor.distance < .45f || !floor.transform.IsChildOf(transform.parent))
+                {
+                    return null;
+                }
+
+                _magneticProbe = _enforcer == null ? new AnnexRail.Probe(this, floor.distance) :
+                    new AnnexRail.Probe(this, floor.distance, pose => _state.EnforcerShieldDropped ||
+                        _enforcer.MagneticShieldClear(pose, 0f, _geometry), .27f);
+            }
+
+            var mounted = IsMagneticallyMounted;
+            var seekingPlayerFace = !holdCurrentFace && Vector3.Dot(playerUp, up) < .87f &&
+                (mounted || Vector3.Dot(playerUp, Vector3.up) < .90f);
+            var horizontal = Vector3.ProjectOnPlane(target - start.position, up);
+            if (!mounted && !seekingPlayerFace && horizontal.sqrMagnitude < 3f * 3f)
+            {
+                return null;
+            }
+
+            var direct = horizontal.sqrMagnitude > .025f ? horizontal.normalized : transform.forward;
+            AnnexRail best = null;
+            var bestScore = float.PositiveInfinity;
+            var scanDistance = _enforcer != null && seekingPlayerFace ? 18f : 13f;
+            for (var index = 0; index < 12; index++)
+            {
+                var offset = index == 0 ? 0f : ((index + 1) / 2) * (index % 2 == 0 ? -30f : 30f);
+                var heading = Quaternion.AngleAxis(offset, up) * direct;
+                var rotation = Quaternion.LookRotation(heading, up);
+                if (!_magneticProbe.CanTurn(start, rotation) || _magneticProbe.Scan(new Pose(start.position, rotation), scanDistance) < .9f)
+                {
+                    continue;
+                }
+
+                var route = _magneticProbe.Keep();
+                var selected = 0;
+                for (var i = 1; i < route.Count; i++)
+                {
+                    var knot = route[i];
+                    var poseUp = knot.Pose.rotation * Vector3.up;
+                    var changed = Vector3.Dot(poseUp, up) < .64f;
+                    var goal = seekingPlayerFace ? Vector3.Dot(poseUp, playerUp) > .85f : !mounted
+                        ? changed && Mathf.Abs(Vector3.Dot(poseUp, Vector3.up)) < .18f : !changed;
+                    if (!goal || !seekingPlayerFace && mounted && (knot.Run < 1.15f || route.Banked) ||
+                        !mounted && !seekingPlayerFace && knot.Pose.position.y < start.position.y + 1.25f ||
+                        !_magneticProbe.Valid(knot.Pose, false))
+                    {
+                        continue;
+                    }
+
+                    var from = knot.Pose.position + knot.Pose.rotation * _attackOrigin;
+                    bool ordinaryGuard = Kind == SecurityEnemyKind.Guard;
+                    bool clearFire = ordinaryGuard ? GuardCanFireAtRailPose(knot.Pose, target) :
+                        !Physics.Linecast(from, target, _geometry, QueryTriggerInteraction.Ignore);
+                    if (holdCurrentFace && !clearFire)
+                    {
+                        continue;
+                    }
+                    var score = Vector3.Distance(knot.Pose.position, target) + .43f * knot.Run +
+                        (clearFire ? 0f : ordinaryGuard ? 4.8f : 2f);
+                    if (score >= bestScore)
+                    {
+                        continue;
+                    }
+
+                    bestScore = score;
+                    selected = i + 1;
+                }
+
+                if (selected > 1)
+                {
+                    best = _magneticProbe.Keep(selected);
+                }
+            }
+
+            return best;
+        }
+
+        private bool GuardCanFireAtRailPose(Pose pose, Vector3 target)
+        {
+            var up = pose.up;
+            var horizontal = Vector3.ProjectOnPlane(target - pose.position, up);
+            if (horizontal.sqrMagnitude < .04f) return false;
+            var basis = Quaternion.LookRotation(horizontal, up);
+            // Match the guard's lateral barrel offset, using the candidate wall
+            // basis rather than the actor's current floor orientation.
+            float correction = Mathf.Asin(Mathf.Clamp01(SecurityGuardRig.BarrelSideOffset / horizontal.magnitude)) *
+                Mathf.Rad2Deg;
+            basis = Quaternion.AngleAxis(-correction, up) * basis;
+            var origin = pose.position + basis * Vector3.Scale(_attackOrigin, transform.lossyScale);
+            var barrel = origin + basis * Vector3.right * SecurityGuardRig.BarrelSideOffset;
+            float range = _stagedEncounter ? _detectionRange * 1.35f : _detectionRange;
+            return (target - origin).sqrMagnitude <= range * range &&
+                !Physics.Linecast(origin, target, _geometry, QueryTriggerInteraction.Ignore) &&
+                !Physics.Linecast(origin, barrel, _geometry, QueryTriggerInteraction.Ignore) &&
+                !Physics.Linecast(barrel, target, _geometry, QueryTriggerInteraction.Ignore);
+        }
+    }
+}
+

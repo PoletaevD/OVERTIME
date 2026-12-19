@@ -1,0 +1,18 @@
+# Blender 5.2.0 LTS MTL File: 'ComplianceEnforcer_Rigged.blend'
+# www.blender.org
+
+newmtl MERIDIAN_|_PBR_Atlas
+Ks 0.290000 0.290000 0.290000
+Ni 1.500000
+d 1.000000
+illum 2
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd Textures/ComplianceEnforcer_BaseColor.png
+map_Pm Textures/ComplianceEnforcer_Metallic.png
+map_Pr Textures/ComplianceEnforcer_Roughness.png
+map_Ke Textures/ComplianceEnforcer_Emission_Atlas.png
+map_Bump Textures/ComplianceEnforcer_Normal.png

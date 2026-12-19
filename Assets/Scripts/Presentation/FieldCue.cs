@@ -35,6 +35,7 @@ namespace Overtime
         GuardHit,
         DroneHit,
         AuditorHit,
-        EnforcerHit
+        EnforcerHit,
+        Dispatch
     }
 }

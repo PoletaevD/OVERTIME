@@ -7,12 +7,12 @@ namespace Overtime.Tests
 {
     public sealed class Stage05BTests
     {
-        private const string ChamberPath = "Assets/Prefabs/Security Route/Rooms/Supervisor Chamber.asset";
+        private const string ChamberPath = "Assets/Prefabs/Security Route/Rooms/Temporal Containment Chamber.asset";
 
         [Test]
-        public void SupervisorIsTheOnlyNewRouteNodeAndPreservesSeededBranches()
+        public void ExecutorIsTheOnlyNewRouteNodeAndPreservesSeededBranches()
         {
-            var rooms = AssetDatabase.FindAssets("t:RoomDefinition", new[] { "Assets/Prefabs/Security Route/Rooms" }).Select(guid => AssetDatabase.LoadAssetAtPath<RoomDefinition>(AssetDatabase.GUIDToAssetPath(guid))).Where(room => room.Category != RoomCategory.Supervisor).ToArray();
+            var rooms = AssetDatabase.FindAssets("t:RoomDefinition", new[] { "Assets/Prefabs/Security Route/Rooms" }).Select(guid => AssetDatabase.LoadAssetAtPath<RoomDefinition>(AssetDatabase.GUIDToAssetPath(guid))).Where(room => room.Category != RoomCategory.Executor).ToArray();
             var chamber = AssetDatabase.LoadAssetAtPath<RoomDefinition>(ChamberPath);
             Assert.That(rooms, Has.Length.EqualTo(16));
             Assert.That(chamber, Is.Not.Null);
@@ -35,22 +35,20 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void ChamberAuthorsFourCoresTwoDeflectorsAndEightReinforcements()
+        public void ChamberContainsTheImportedExecutorAndNoEnemySpawns()
         {
             var chamber = AssetDatabase.LoadAssetAtPath<RoomDefinition>(ChamberPath);
             Assert.That(chamber, Is.Not.Null);
             var room = chamber.Prefab;
             var boss = room.Encounter.Boss;
-            Assert.That(boss.Health.Maximum, Is.EqualTo(1800));
+            Assert.That(boss.Health.Maximum, Is.EqualTo(boss.Tuning.MaximumHealth));
             Assert.That(room.WorldActors, Does.Contain(boss));
-            Assert.That(room.WorldActors.OfType<ArenaMechanism>().Count(), Is.EqualTo(2));
-            Assert.That(room.WorldActors.OfType<ArenaHazard>().Count(), Is.EqualTo(1));
-            Assert.That(room.Markers, Has.Length.EqualTo(8));
-            Assert.That(room.Markers.Select(marker => marker.Enemy.Kind).Distinct().Count(), Is.EqualTo(2));
-            Assert.That(boss.GetComponentsInChildren<CombatShield>(), Has.Length.EqualTo(2));
-            Assert.That(boss.GetComponentsInChildren<Collider>().Count(collider => collider.name.EndsWith(" Core", System.StringComparison.Ordinal)), Is.EqualTo(4));
-            Assert.That(room.Encounter.CombatZone.size.x, Is.EqualTo(32f));
-            Assert.That(room.Encounter.CombatZone.size.y, Is.InRange(12f, 15f));
+            Assert.That(room.Markers, Is.Empty);
+            Assert.That(chamber.Variants.Single().Markers, Is.Empty);
+            Assert.That(boss.Rig.Nodes, Has.Length.EqualTo(6));
+            Assert.That(boss.Rig.Legs, Has.Length.EqualTo(4));
+            Assert.That(boss.GetComponentsInChildren<MeshRenderer>().Length, Is.GreaterThan(450));
+            Assert.That(room.GetComponent<ExecutorArena>().Radius, Is.EqualTo(20f));
         }
 
         private string[] NodeSignature(RoutePlan route, int depth)

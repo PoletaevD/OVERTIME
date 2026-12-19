@@ -93,18 +93,30 @@ namespace Overtime.Editor
 
                 var count = Mathf.RoundToInt(total * 2f / 3f);
                 var selected = SelectSpawnSlots(assigned, count);
+                var initialActive = Mathf.RoundToInt(initial * 2f / 3f);
+                // Every route opens at the checkpoint. Introduce the crawler in its first wave.
+                var crawlerSlot = id == "checkpoint"
+                    ? Array.FindIndex(selected, 0, initialActive, slot => assigned[slot].Kind == SecurityEnemyKind.Guard)
+                    : -1;
                 var markers = new int[count];
                 for (var slot = 0; slot < count; slot++)
                 {
                     markers[slot] = roster.Count;
-                    roster.Add(assigned[selected[slot]]);
+                    var spawn = assigned[selected[slot]];
+                    if (slot == crawlerSlot)
+                    {
+                        var position = spawn.Position;
+                        position.y = WallCrawlerNavigation.Clearance;
+                        spawn = new SpawnSpec(SecurityEnemyKind.WallCrawler, position, spawn.Yaw, Vector3.zero, Array.Empty<Vector3>());
+                    }
+                    roster.Add(spawn);
                 }
 
                 var tier = id == "checkpoint" ? 1 : id == "containment" ? 5 : total <= 14 ? 2 + index / 2 : total <= 17 ? 3 + index / 2 : 4 + index / 2;
                 var mask = id is "live-wire" or "lockdown" or "containment" ? index switch { 0 => 5, 1 => 6, _ => 7 } : -1;
                 var threshold = Mathf.RoundToInt(Mathf.Max(2, initial - 3) * 2f / 3f);
                 var batch = id == "containment" ? 3 : index == 0 ? 1 : 2;
-                result[index] = new VariantSpec(definition.Title, tier, markers, Mathf.RoundToInt(initial * 2f / 3f), threshold, batch, mask);
+                result[index] = new VariantSpec(definition.Title, tier, markers, initialActive, threshold, batch, mask);
             }
 
             return result;
@@ -209,7 +221,10 @@ namespace Overtime.Editor
             var rotation = Quaternion.Euler(0f, yaw, 0f);
             var center = position + rotation * body.center;
             var extent = body.size * 0.5f;
-            if (Physics.CheckBox(center, extent - Vector3.one * 0.024f, rotation, 1, QueryTriggerInteraction.Ignore))
+            // Airborne bodies need clearance on all faces, including the undersides of galleries.
+            // Leave ground seating unchanged and do not rely on a shrunken drone hitbox for authoring.
+            var margin = kind == SecurityEnemyKind.Drone ? .05f : -.024f;
+            if (Physics.CheckBox(center, extent + Vector3.one * margin, rotation, 1, QueryTriggerInteraction.Ignore))
             {
                 return false;
             }

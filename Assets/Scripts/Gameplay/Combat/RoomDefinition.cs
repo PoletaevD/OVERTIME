@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Overtime
@@ -10,7 +11,7 @@ namespace Overtime
         Logistics,
         Assessment,
         Containment,
-        Supervisor
+        Executor
     }
 
     [Flags]
@@ -53,6 +54,57 @@ namespace Overtime
         internal int ReinforcementThreshold => _reinforcementThreshold;
         internal int ReinforcementBatch => _reinforcementBatch;
         internal int HazardMask => _hazardMask;
+
+        internal EncounterVariant AnnexCut(EnemySpawn[] spawns, string identity, int variant)
+        {
+            var cap = identity switch
+            {
+                "annex-index" or "annex-spool" => 6 + variant % 2,
+                "annex-relay" or "annex-cold" => 7 + variant % 2,
+                "annex-audit" or "annex-dispatch" => 9,
+                _ => 8
+            };
+            var chosen = new List<int>(cap);
+            var count = new Dictionary<SecurityEnemyKind, int>();
+            void Include(int index)
+            {
+                if (chosen.Count >= cap || chosen.Contains(index)) return;
+                var kind = spawns[index].Enemy.Kind;
+                count.TryGetValue(kind, out var same);
+                var limit = kind switch
+                {
+                    SecurityEnemyKind.Auditor => 1,
+                    SecurityEnemyKind.Guard => identity == "annex-audit" || identity == "annex-dispatch" ? 3 : 2,
+                    SecurityEnemyKind.Drone => identity == "annex-negative" || identity == "annex-relay" ? 3 : 2,
+                    _ => 2
+                };
+                if (same >= limit) return;
+                chosen.Add(index);
+                count[kind] = same + 1;
+            }
+
+            // Put the new roles on the floor at the start, then fill the remaining
+            // positions in their authored order. Keep their original collision clearance.
+            foreach (var marker in _markers)
+                if (spawns[marker].Enemy.Kind == SecurityEnemyKind.Auditor) { Include(marker); break; }
+            foreach (var marker in _markers)
+                if (spawns[marker].Enemy.Kind == SecurityEnemyKind.Guard) { Include(marker); break; }
+            foreach (var marker in _markers) Include(marker);
+            int reserve = identity is "annex-dispatch" or "annex-audit" ? 2 : 0;
+            return new EncounterVariant
+            {
+                _title = _title, _difficulty = _difficulty, _markers = chosen.ToArray(),
+                _hazardMask = _hazardMask, _initialActive = Mathf.Max(1, chosen.Count - reserve),
+                _reinforcementThreshold = 3, _reinforcementBatch = 2
+            };
+        }
+
+        internal static EncounterVariant Quiet() => new()
+        {
+            _title = "Transfer",
+            _markers = Array.Empty<int>(),
+            _hazardMask = 0
+        };
     }
 
     internal sealed class RoomDefinition : ScriptableObject
@@ -80,6 +132,27 @@ namespace Overtime
         internal int Difficulty => _difficulty;
         internal EncounterVariant[] Variants => _variants;
         internal RoomReward[] Rewards => _rewards;
+
+        internal bool IsQuiet { get; private set; }
+
+        internal RoomDefinition CampaignRoom(string id, string title, string description, bool quiet)
+        {
+            var room = Instantiate(this);
+            room.name = title;
+            room.hideFlags = HideFlags.DontSave;
+            room._id = id;
+            room._title = title;
+            room._description = description;
+            room.IsQuiet = quiet;
+            if (quiet) room._variants = new[] { EncounterVariant.Quiet() };
+            else
+            {
+                room._variants = new EncounterVariant[_variants.Length];
+                for (int i = 0; i < _variants.Length; i++)
+                    room._variants[i] = _variants[i].AnnexCut(_prefab.Markers, id, i);
+            }
+            return room;
+        }
 
         internal bool AllowsDepth(int depth)
         {

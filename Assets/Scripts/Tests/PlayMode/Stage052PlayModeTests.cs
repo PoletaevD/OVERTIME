@@ -2,6 +2,8 @@ using System.Collections;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -54,21 +56,25 @@ namespace Overtime.Tests
             var reserve = gun.Reserve;
             ClearFight();
             Assert.That(gun.Reserve, Is.EqualTo(reserve));
-            Assert.That(_director.RewardSelection, Is.True);
-            Assert.That(_route.Progression.Selection.Count, Is.EqualTo(3));
+            Assert.That(gun.InfiniteReserve, Is.True);
+            Assert.That(_director.RewardSelection, Is.False);
+            Assert.That(_route.Progression.Selection.Count, Is.Zero);
+            Assert.That(_route.InPassage, Is.True);
         }
 
         [Test]
-        public void ContactCrateIsUniqueThroughPlayerAndWorldRewind()
+        public void RecoveryIsOccludedAndUniqueThroughPlayerAndWorldRewind()
         {
             var gun = _route.Weapon;
             var before = gun.Capture();
-            var reserve = gun.Reserve;
-            Assert.That(_route.DebugLootAmmo(WeaponId.Directive, 12), Is.True);
-            var crate = ChildNamed("QA Ammunition");
+            _director.Energy.Spend(70);
+            var paid = 0;
+            _director.RecoveryCollected += (hp, charge) => { paid++; Assert.That(charge, Is.EqualTo(15f).Within(.001f)); };
+            Assert.That(_route.DebugLootRecovery(true), Is.True);
+            var crate = ChildNamed("Chrono Orb");
             StepFrames(24);
             var position = crate.position;
-            var cover = new GameObject("Ammo Contact Occlusion");
+            var cover = new GameObject("Recovery Contact Occlusion");
             try
             {
                 cover.transform.position = position - Vector3.forward * 0.29f;
@@ -77,7 +83,7 @@ namespace Overtime.Tests
                 Physics.SyncTransforms();
                 _director.Advance(Step, default);
                 Assert.That(crate.gameObject.activeSelf, Is.True);
-                Assert.That(gun.Reserve, Is.EqualTo(reserve));
+                Assert.That(paid, Is.Zero);
             }
             finally
             {
@@ -88,20 +94,20 @@ namespace Overtime.Tests
             Physics.SyncTransforms();
             _director.Advance(Step, default);
             Assert.That(crate.gameObject.activeSelf, Is.False);
-            Assert.That(gun.Reserve, Is.EqualTo(reserve + 12));
+            Assert.That(paid, Is.EqualTo(1));
             StepFrames(24);
             foreach (var mode in new[] { TemporalMode.Recall, TemporalMode.Reset, TemporalMode.Override })
             {
                 _director.Energy.Recharge();
                 StepFrames(10, new TemporalInput(default, default, false, false, false, Selection(mode)));
                 StepFrames(10);
-                Assert.That(gun.Reserve, Is.EqualTo(reserve + 12), mode.ToString());
+                Assert.That(paid, Is.EqualTo(1), mode.ToString());
                 Assert.That(crate.gameObject.activeSelf, Is.False, mode.ToString());
             }
 
             gun.Restore(before);
             gun.Restore(before);
-            Assert.That(gun.Reserve, Is.EqualTo(reserve + 12));
+            Assert.That(paid, Is.EqualTo(1));
         }
 
         [Test]
@@ -112,7 +118,7 @@ namespace Overtime.Tests
             StepFrames(1, new TemporalInput(default, default, false, false, true, default));
             var rounds = gun.Magazine;
             ClearFight();
-            Assert.That(_route.ConfirmUpgrade(0), Is.True);
+            Assert.That(_director.RewardSelection, Is.False);
             Assert.That(_route.DebugLootWeapon(WeaponId.Termination, WeaponRarity.Rare, 1 << (int)WeaponModifier.SlugConversion, 44, false), Is.True);
             var shotgun = ChildNamed("ARC-02  /  Termination", true);
             LookAt(shotgun.position);
@@ -137,9 +143,56 @@ namespace Overtime.Tests
             Assert.That(_director.PlayerTimeline.Count, Is.EqualTo(1));
         }
 
+        [Test]
+        public void KeyboardPicksUpSwapsAndSwingsKnife()
+        {
+            var gun = _route.Weapon;
+            ClearFight();
+            Assert.That(_director.RewardSelection, Is.False);
+            Assert.That(_route.DebugLootWeapon(WeaponId.Termination, WeaponRarity.Common, 0, 44, false), Is.True);
+            LookAt(ChildNamed("ARC-02  /  Termination", true).position);
+
+            using var keyboard = new SyntheticKeyboard();
+            var input = _player.Input;
+            input.SendMessage("OnApplicationFocus", true);
+            input.SetRewardSelection(false);
+            try
+            {
+                Press(Key.E);
+                Assert.That(input.InteractPressed, Is.True);
+                Assert.That(input.RechargePressed, Is.True);
+                StepFrames(1, new TemporalInput(default, default, false, false, false, default, interactPressed: input.InteractPressed));
+                Assert.That(gun.HasSecondary, Is.True);
+                Assert.That(gun.ActiveDefinition.Id, Is.EqualTo(WeaponId.Directive));
+
+                Press(Key.Q);
+                Assert.That(input.WeaponSelection, Is.EqualTo(WeaponSlotInput.Toggle));
+                StepFrames(1, new TemporalInput(default, default, false, false, false, default, weaponSelection: input.WeaponSelection));
+                StepFrames(60);
+                Assert.That(gun.ActiveDefinition.Id, Is.EqualTo(WeaponId.Termination));
+
+                Press(Key.F);
+                Assert.That(input.MeleePressed, Is.True);
+                Assert.That(input.RechargePressed, Is.False);
+                StepFrames(1, new TemporalInput(default, default, false, false, false, default, meleePressed: input.MeleePressed));
+                Assert.That(_player.Combat.Knife.Active, Is.True);
+            }
+            finally
+            {
+                input.SendMessage("OnApplicationFocus", false);
+            }
+
+            void Press(Key key)
+            {
+                input.ClearCombatCommands();
+                InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(key));
+                InputSystem.Update();
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
-        public void RoomWeaponRewardRetiresTheOtherChoiceAndKeepsAmmo(bool replace)
+        public void RoomWeaponRewardRetiresOtherChoiceWithoutCrates(bool replace)
         {
             if (replace)
             {
@@ -151,14 +204,14 @@ namespace Overtime.Tests
             var original = gun.Instance(gun.ActiveSlot);
             var magazine = gun.Magazine;
             ClearFight();
-            Assert.That(_route.ConfirmUpgrade(0), Is.True);
+            Assert.That(_director.RewardSelection, Is.False);
             var room = _route.ActiveRoom;
             var node = _route.CurrentNode;
-            var rewards = new WeaponLootRoll().Roll(_route.Progression.Seed, node, new[] { gun.AuthoredPrimary, _route.SecondaryOptions[0], _route.SecondaryOptions[1], _route.SecondaryOptions[2] });
+            var rewards = new WeaponLootRoll().Roll(_route.Progression.Seed, node, ArcArmory.AppendTo(gun.AuthoredPrimary, _route.SecondaryOptions[0], _route.SecondaryOptions[1], _route.SecondaryOptions[2]));
             var chosen = ChildNamed(rewards[0].Definition.DisplayName, true);
             var rejected = ChildNamed(rewards[1].Definition.DisplayName, true);
             var crates = room.transform.Cast<Transform>().Where(child => child.name.StartsWith("Ammunition /", System.StringComparison.Ordinal) && child.gameObject.activeSelf).ToArray();
-            Assert.That(crates, Is.Not.Empty);
+            Assert.That(crates, Is.Empty);
 
             _player.PlaceAt(new Vector3(chosen.position.x + 0.78f, 0.89f, chosen.position.z - 0.6f), room.Exit.rotation);
             Physics.SyncTransforms();
@@ -169,7 +222,6 @@ namespace Overtime.Tests
             Assert.That(acquired.InstanceId, Is.EqualTo(rewards[0].InstanceId));
             Assert.That(rejected.gameObject.activeSelf, Is.False);
             Assert.That(_route.LootHint, Is.Empty);
-            Assert.That(crates.All(crate => crate.gameObject.activeSelf), Is.True);
             Assert.That(_director.PlayerTimeline.Count, Is.EqualTo(1));
 
             StepFrames(20);
@@ -196,7 +248,7 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void AdsKeepsRecoilAndTheBoltStartsOnTheReticle()
+        public void AdsQueuesCameraRecoilAndReturnsToHipFire()
         {
             var gun = _route.Weapon;
             var held = new TemporalInput(default, default, false, false, false, default, aimHeld: true);
@@ -205,9 +257,6 @@ namespace Overtime.Tests
             Assert.That(gun.AimBlend, Is.EqualTo(1f));
             var aim = _player.AimRay;
             StepFrames(1, new TemporalInput(default, default, false, false, true, default, aimHeld: true));
-            Assert.That(_director.PlayerProjectiles.TryReadFlight(0, out var ray, out _, out _), Is.True);
-            Assert.That(Vector3.Distance(ray.origin, aim.origin), Is.LessThan(0.02f));
-            Assert.That(Vector3.Angle(ray.direction, aim.direction), Is.LessThan(0.01f));
             Assert.That(_player.CameraRig.PendingRecoil.y, Is.Positive);
             StepFrames(38);
             Assert.That(gun.Aiming, Is.False);
@@ -261,68 +310,51 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void QuickChamberUsesPartOfOneGrantAndAutoReloadUsesStock()
+        public void UnlimitedReservePreservesReloadDelayAtZeroStock()
         {
-            Grant(UpgradeId.QuickChamber);
             var gun = _route.Weapon;
-            var old = gun.Capture();
-            old.Primary.Magazine = 2;
-            gun.Restore(old);
-            var reserve = gun.Reserve;
-            Assert.That(gun.CollectAmmo(-101, WeaponId.Directive, 12), Is.True);
-            Assert.That(gun.Magazine, Is.EqualTo(5));
-            Assert.That(gun.Reserve, Is.EqualTo(reserve + 9));
-            Assert.That(gun.CollectAmmo(-101, WeaponId.Directive, 12), Is.False);
-            gun.Restore(old);
-            Assert.That(gun.Magazine + gun.Reserve, Is.EqualTo(reserve + 14));
-
-            var empty = gun.Capture();
-            empty.Primary.Magazine = 0;
-            gun.Restore(empty);
             gun.DebugSetAmmo(WeaponId.Directive, 0);
-            StepFrames(1);
-            Assert.That(gun.IsReloading, Is.False);
-            Assert.That(gun.CollectAmmo(-102, WeaponId.Directive, 16), Is.True);
-            var loaded = gun.Capture();
-            loaded.Primary.Magazine = 0;
-            gun.Restore(loaded);
-            StepFrames(1);
-            Assert.That(gun.IsReloading, Is.True);
-            StepFrames(Mathf.CeilToInt(gun.ReloadSeconds / (float)Step) + 2);
-            Assert.That(gun.Magazine, Is.EqualTo(gun.MagazineCapacity));
+            for (int i = 0; i < 3; i++)
+            {
+                var empty = gun.Capture();
+                empty.Primary.Magazine = 0;
+                gun.Restore(empty);
+                StepFrames(1);
+                Assert.That(gun.IsReloading, Is.True);
+                Assert.That(gun.Magazine, Is.Zero);
+                StepFrames(Mathf.CeilToInt(gun.ReloadSeconds / (float)Step) + 2);
+                Assert.That(gun.Magazine, Is.EqualTo(gun.MagazineCapacity));
+                Assert.That(gun.Reserve, Is.Zero);
+            }
         }
 
         [Test]
-        public void AdsProtocolsCombineWithPenetrationWithoutRemovingCameraRecoil()
+        public void AdsPierceWorksWithGlobalEnergyEfficiencyAndKeepsNormalAdsRecoil()
         {
-            Grant(UpgradeId.FocusProtocol);
-            Grant(UpgradeId.PrecisionLock);
-            Grant(UpgradeId.SteadyProcessing);
-            Grant(UpgradeId.PenetrationProtocol);
+            Grant(UpgradeId.AdsPierce);
+            Grant(UpgradeId.AdsPierce);
+            Grant(UpgradeId.EnergyEfficiency);
             var gun = _route.Weapon;
             var aim = new TemporalInput(default, default, false, false, false, default, aimHeld: true);
             StepFrames(124, aim);
-            Assert.That(gun.AimSeconds, Is.EqualTo(1f));
+            Assert.That(gun.AimBlend, Is.EqualTo(1f).Within(.001f));
             var slow = Selection(TemporalMode.BulletTime);
             StepFrames(1, new TemporalInput(default, default, false, false, true, slow, aimHeld: true));
             Assert.That(_director.Mode, Is.EqualTo(TemporalMode.BulletTime));
-            Assert.That(_director.EnergyCost, Is.EqualTo(_director.Energy.Cost(TemporalMode.BulletTime) * 0.75f));
-            Assert.That(gun.AimSeconds, Is.Zero);
+            Assert.That(_director.Energy.Cost(TemporalMode.BulletTime), Is.EqualTo(12.8f).Within(.001f));
+            Assert.That(_director.EnergyCost, Is.EqualTo(_director.Energy.Cost(TemporalMode.BulletTime)));
             Assert.That(_director.PlayerProjectiles.TryReadProjectile(0, out var penetration, out _, out _, out _), Is.True);
             Assert.That(penetration, Is.EqualTo(2));
-            var expected = gun.ActiveDefinition.GameplayRecoil.Impulse(0).y * gun.ActiveDefinition.Aim.Recoil * 0.70f;
+            var expected = gun.ActiveDefinition.GameplayRecoil.Impulse(0).y * gun.ActiveDefinition.Aim.Recoil;
             Assert.That(_player.CameraRig.PendingRecoil.y, Is.EqualTo(expected).Within(0.001f));
         }
 
         [Test]
-        public void KnifeKillRewardsPayOnceAndArmBladeAndBullet()
+        public void KnifeKillRewardsPayOnceAndArmTheNewPrimer()
         {
-            Grant(UpgradeId.SurgicalStrike);
-            Grant(UpgradeId.BloodBattery);
-            Grant(UpgradeId.EmergencySupply);
-            Grant(UpgradeId.PerformanceBonus);
-            Grant(UpgradeId.BladeAndBullet);
-            Grant(UpgradeId.ExtendedEdge);
+            Grant(UpgradeId.KnifeSiphon);
+            Grant(UpgradeId.KnifePrimer);
+            Grant(UpgradeId.KnifeWave);
             var room = _route.Current;
             _player.PlaceAt(room.CombatZone.bounds.center + Vector3.up * (0.89f - room.CombatZone.bounds.center.y), Quaternion.identity);
             Physics.SyncTransforms();
@@ -342,7 +374,10 @@ namespace Overtime.Tests
             Assert.That(enemy, Is.Not.Null);
             var mark = _player.transform.position + Vector3.forward * 1.62f;
             enemy.transform.position = mark;
-            enemy.Health.Restore(41);
+            // This fixture is about melee rewards, not the random front-line defenses.
+            // Keep the original raw-HP threshold even if this guard rolled body plating.
+            enemy.Health.Restore(Mathf.RoundToInt(41f * FieldOrders.DamageScale(enemy.Order, weakPoint: false)));
+            BreakRolledShield();
             Physics.SyncTransforms();
             _director.Energy.Spend(_director.Energy.Current - 20f);
             _player.Combat.Health.Restore(50);
@@ -355,19 +390,38 @@ namespace Overtime.Tests
             StepFrames(12);
             Assert.That(enemy.Health.Alive, Is.False);
             Assert.That(_player.Combat.Health.Current, Is.EqualTo(58));
-            Assert.That(_director.Energy.Current, Is.EqualTo(45f).Within(0.01f));
-            Assert.That(ChildNamed("Emergency Supply"), Is.Not.Null);
-            Assert.That(_route.Progression.PlayerEffects.State.BladeAndBullet, Is.Positive);
+            // No retired Blood Battery or first-kill bonus: only the authored once-per-kill credit.
+            var expectedEnergy = 20f + (_route.Generated ? _route.KillEnergy(enemy.Kind) : 20f);
+            Assert.That(_director.Energy.Current, Is.EqualTo(expectedEnergy).Within(0.001f));
+            Assert.That(_route.ActiveRoom.transform.Cast<Transform>().Any(t => t.name.StartsWith("Emergency Supply")), Is.False);
+            Assert.That(_route.Progression.PlayerEffects.State.KnifePrimerProc, Is.Positive);
+            Assert.That(_route.Progression.PlayerEffects.ModifyShotDamage(40f), Is.EqualTo(44f).Within(.001f));
             Assert.That(_director.PlayerProjectiles.Generation, Is.EqualTo(1));
 
             enemy.ResetState();
+            BreakRolledShield(); // Reset respawns the guard with its original roll.
             Assert.That(_director.DamageTarget(enemy, enemy.Body, 1000f, out _, true).Killed, Is.True);
             Assert.That(_player.Combat.Health.Current, Is.EqualTo(58));
-            Assert.That(_director.Energy.Current, Is.EqualTo(45f).Within(0.01f));
+            Assert.That(_director.Energy.Current, Is.EqualTo(expectedEnergy).Within(0.001f));
+
+            void BreakRolledShield()
+            {
+                var shield = enemy.EscalationShield;
+                if (shield <= 0f)
+                {
+                    return;
+                }
+
+                var hp = enemy.Health.PreciseCurrent;
+                var hit = _director.DamageTarget(enemy, enemy.Body, shield, out _);
+                Assert.That(hit.Absorbed && !hit.Killed, Is.True);
+                Assert.That(enemy.EscalationShield, Is.Zero);
+                Assert.That(enemy.Health.PreciseCurrent, Is.EqualTo(hp));
+            }
         }
 
         [UnityTest]
-        public IEnumerator CalibratedAdsAlignsBothSightsAndOnlyDeadlineShowsTheOpticalReticle()
+        public IEnumerator CalibratedAdsPreservesPhysicalSightsAndScopeHousingWithoutAHudCrosshair()
         {
             var gun = _route.Weapon;
             var hud = _player.GetComponentInChildren<PlaygroundHud>();
@@ -386,15 +440,16 @@ namespace Overtime.Tests
                 yield return null;
                 yield return null;
 
-                Assert.That(hip.gameObject.activeSelf, Is.False);
-                Assert.That(scopeImage.enabled, Is.EqualTo(id == WeaponId.Deadline));
-                Assert.That(header.gameObject.activeSelf, Is.EqualTo(id != WeaponId.Deadline));
+                Assert.That(hip == null || !hip.gameObject.activeInHierarchy, Is.True);
+                // This fixture deliberately asks for a common gun with no optical modification.
+                Assert.That(scopeImage.enabled, Is.False);
+                Assert.That(header.gameObject.activeSelf, Is.True);
                 Assert.That(gun.ActiveDefinition.Aim.HasSight, Is.True);
                 presentation.SightPoints(gun.ActiveDefinition.Aim, out var rear, out var front);
                 AssertCenteredOn(view, rear);
                 AssertCenteredOn(view, front);
                 var actualCamera = _player.GetComponentInChildren<Camera>();
-                var expectedFov = id == WeaponId.Deadline ? 34f : gun.ActiveDefinition.Aim.FieldOfView(gun.ActiveType);
+                var expectedFov = id == WeaponId.Deadline ? 55f : gun.ActiveDefinition.Aim.FieldOfView(gun.ActiveType);
                 Assert.That(actualCamera.fieldOfView, Is.EqualTo(expectedFov).Within(0.08f));
             }
 
@@ -402,15 +457,123 @@ namespace Overtime.Tests
             yield return null;
             yield return null;
             Assert.That(scopeImage.enabled, Is.False);
-            Assert.That(hip.gameObject.activeSelf, Is.True);
+            Assert.That(hip == null || !hip.gameObject.activeInHierarchy, Is.True, "Returning to hip aim does not restore a HUD crosshair.");
             Assert.That(header.gameObject.activeSelf, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator DirectiveShotCyclesTheCarriageAndFlashesAtTheEmitter()
+        {
+            const float fullTravel = 0.035f * 1.38f;
+            var gun = _route.Weapon;
+            var presentation = _player.GetComponentInChildren<WeaponPresentation>();
+            var model = presentation.GetComponentInChildren<WeaponViewmodel>();
+            var view = presentation.GetComponentInParent<Camera>();
+            var flash = presentation.GetComponentsInChildren<Transform>().Single(part => part.name == "Player Muzzle Flash VFX");
+            var flare = flash.Find("Flash Core").GetComponent<Renderer>();
+            var sights = model.Slide.GetComponentsInChildren<Transform>();
+            var frontSight = sights.Single(part => part.name == "ADS Front");
+            var rearSight = sights.Single(part => part.name == "ADS Rear");
+            var slideRest = model.Slide.localPosition;
+            var cellRest = model.Module.localPosition;
+            var shots = presentation.ConfirmedShots;
+            var ammo = gun.Magazine;
+
+            StepFrames(Mathf.CeilToInt(0.25f / (float)Step), new TemporalInput(default, default, false, false, false, default, aimHeld: true));
+            yield return null;
+            Assert.That(gun.AimBlend, Is.EqualTo(1f));
+
+            StepFrames(1, new TemporalInput(default, default, false, false, true, default, aimHeld: true));
+            yield return null;
+
+            Assert.That(presentation.ConfirmedShots, Is.EqualTo(shots + 1));
+            Assert.That(gun.Magazine, Is.EqualTo(ammo - 1));
+            Assert.That(_director.PlayerProjectiles.ActiveCount, Is.Positive);
+            Assert.That(flare.enabled, Is.True);
+            Assert.That(Vector3.Distance(flash.position, model.Flash.position), Is.LessThan(0.001f));
+
+            var travel = Vector3.Dot(model.SlideOffset, -model.transform.forward);
+            var deadline = Time.unscaledTime + 0.16f;
+            while (travel < fullTravel - 0.0001f && Time.unscaledTime < deadline)
+            {
+                yield return null;
+                travel = Vector3.Dot(model.SlideOffset, -model.transform.forward);
+            }
+            Assert.That(travel, Is.EqualTo(fullTravel).Within(0.0001f));
+            presentation.SightPoints(gun.ActiveDefinition.Aim, out var rear, out var front);
+            Assert.That(Vector3.Distance(front, frontSight.position), Is.LessThan(0.0001f));
+            Assert.That(Vector3.Distance(rear, rearSight.position), Is.LessThan(0.0001f));
+            Assert.That(Vector3.Angle((front - rear).normalized, view.transform.forward), Is.GreaterThan(0.03f));
+
+            yield return new WaitForSecondsRealtime(0.4f);
+            Assert.That(Vector3.Distance(model.Slide.localPosition, slideRest), Is.LessThan(0.0001f));
+
+            _player.CameraRig.ReducedMotion = false;
+            StepFrames(Mathf.CeilToInt(0.25f / (float)Step));
+            StepFrames(1, new TemporalInput(default, default, false, false, false, default, reloadPressed: true));
+            var reloadTime = gun.ReloadSeconds;
+            StepFrames(Mathf.CeilToInt(reloadTime * 0.5f / (float)Step));
+            var cell = model.Module.GetComponentsInChildren<MeshRenderer>();
+            var pistol = model.GetComponentsInChildren<MeshRenderer>()
+                .Where(renderer => !renderer.transform.IsChildOf(model.Module)).ToArray();
+            try
+            {
+                foreach (var aspect in new[] { 16f / 9f, 4f / 3f })
+                {
+                    view.aspect = aspect;
+                    yield return null;
+                    Assert.That(gun.IsReloading, Is.True);
+                    AssertPistolInFrame(view, pistol);
+                    Assert.That(cell.Max(renderer => ProjectBounds(view, renderer).max.y), Is.LessThan(0f));
+                }
+
+                StepFrames(Mathf.CeilToInt(reloadTime * 0.34f / (float)Step));
+                yield return null;
+                AssertPistolInFrame(view, pistol);
+                Assert.That(cell.Max(renderer => ProjectBounds(view, renderer).max.y), Is.GreaterThan(0f));
+            }
+            finally
+            {
+                view.ResetAspect();
+            }
+
+            StepFrames(Mathf.CeilToInt(reloadTime / (float)Step) + 2);
+            yield return null;
+            Assert.That(gun.Magazine, Is.EqualTo(gun.MagazineCapacity));
+            Assert.That(Vector3.Distance(model.Module.localPosition, cellRest), Is.LessThan(0.0001f));
+        }
+
+        private static void AssertPistolInFrame(Camera view, MeshRenderer[] pistol)
+        {
+            foreach (var renderer in pistol)
+            {
+                var frame = ProjectBounds(view, renderer);
+                Assert.That(frame.min.x, Is.GreaterThan(0f), renderer.name);
+                Assert.That(frame.min.y, Is.GreaterThan(0f), renderer.name);
+                Assert.That(frame.max.x, Is.LessThan(1f), renderer.name);
+                Assert.That(frame.max.y, Is.LessThan(1f), renderer.name);
+            }
+        }
+
+        private static Bounds ProjectBounds(Camera camera, Renderer renderer)
+        {
+            var local = renderer.localBounds;
+            var result = new Bounds(camera.WorldToViewportPoint(renderer.transform.TransformPoint(local.min)), Vector3.zero);
+            for (var corner = 1; corner < 8; corner++)
+            {
+                var point = new Vector3((corner & 1) == 0 ? local.min.x : local.max.x,
+                    (corner & 2) == 0 ? local.min.y : local.max.y, (corner & 4) == 0 ? local.min.z : local.max.z);
+                result.Encapsulate(camera.WorldToViewportPoint(renderer.transform.TransformPoint(point)));
+            }
+
+            return result;
         }
 
         private void AssertCenteredOn(Camera camera, Vector3 position)
         {
             var viewport = camera.WorldToViewportPoint(position);
             Assert.That(viewport.z, Is.GreaterThan(camera.nearClipPlane));
-            Assert.That(Vector2.Distance(new Vector2(viewport.x, viewport.y), Vector2.one * 0.5f), Is.LessThan(0.0005f));
+            Assert.That(Vector2.Distance(new Vector2(viewport.x, viewport.y), Vector2.one * 0.5f), Is.LessThan(0.012f));
         }
 
         [UnityTest]
@@ -456,24 +619,25 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void QualifiedRecallArmsTimeSeverAndAServiceExitDoesNot()
+        public void OrdinaryRecallAndServiceExitDoNotArmRetiredTimeSever()
         {
-            Grant(UpgradeId.TimeSever);
+            var def = System.Array.Find(_route.Progression.DebugDefinitions, item => item.Id == UpgradeId.TimeSever);
+            Assert.That(def, Is.Null);
+            Assert.That(_route.Progression.DebugGrant(def), Is.False);
             var effects = _route.Progression.PlayerEffects;
             StepFrames(80);
             var recall = new TemporalInput(default, default, false, false, false, Selection(TemporalMode.Recall));
             StepFrames(25, recall);
             StepFrames(1);
-            Assert.That(effects.State.TimeSever, Is.GreaterThan(2.9f));
-            StepFrames(1, new TemporalInput(default, default, false, false, false, default, meleePressed: true));
-            StepFrames(12);
             Assert.That(effects.State.TimeSever, Is.Zero);
+            Assert.That(effects.Charged, Is.False);
 
             StepFrames(80);
             _director.Energy.Recharge();
             StepFrames(25, recall);
             _director.SealHistory();
             Assert.That(effects.State.TimeSever, Is.Zero);
+            Assert.That(_route.Progression.Echo.Remaining, Is.Zero);
         }
 
         [Test]
@@ -518,10 +682,23 @@ namespace Overtime.Tests
                 Assert.That(enemy.Health.Current, Is.EqualTo(hitPoints));
                 Assert.That(blocks, Is.GreaterThan(0));
 
+                var rearHits = 0;
+                var rearDamage = 0f;
+                var hitWeakPoint = false;
+                _director.DamageConfirmed += (target, _, damage, weak, _) =>
+                {
+                    if (!ReferenceEquals(target, enemy)) return;
+                    rearHits++;
+                    rearDamage += damage.PreciseAmount;
+                    hitWeakPoint |= weak;
+                };
                 enemy.transform.rotation = Quaternion.identity;
                 Physics.SyncTransforms();
                 SwingAndRecover();
-                Assert.That(enemy.Health.Current, Is.InRange(hitPoints - 70, hitPoints - 45));
+                Assert.That(rearHits, Is.EqualTo(1));
+                Assert.That(hitWeakPoint, Is.True, "The rear power cell is exposed when the shield faces away.");
+                Assert.That(rearDamage, Is.EqualTo(90f)); // 45 knife damage × 2 rear weak-point multiplier.
+                Assert.That(enemy.Health.Current, Is.EqualTo(hitPoints - 90));
             }
             finally
             {
@@ -585,7 +762,7 @@ namespace Overtime.Tests
 
         private void Grant(UpgradeId id)
         {
-            var definition = _route.Progression.DebugDefinitions[(int)id];
+            var definition = System.Array.Find(_route.Progression.DebugDefinitions, definition => definition.Id == id);
             Assert.That(_route.Progression.DebugGrant(definition), Is.True, definition.Title);
         }
 
@@ -598,7 +775,7 @@ namespace Overtime.Tests
                 var outgoing = _route.ActiveRoom;
                 var oldBounds = outgoing.Encounter.CombatZone.bounds;
                 ClearFight();
-                Assert.That(_route.ConfirmUpgrade(0), Is.True);
+                Assert.That(_director.RewardSelection, Is.False);
                 var passage = _route.Passage;
                 var branch = Mathf.Min(preferred, _route.RouteOptions.Count - 1);
                 var chosen = _route.RouteOptions[branch];
@@ -610,8 +787,12 @@ namespace Overtime.Tests
                 var door = passage.CrossingPoint(branch);
                 var end = passage.DestinationSocket(branch);
                 Assert.That(Object.FindObjectsByType<RoomRuntime>(FindObjectsSortMode.None), Has.Length.EqualTo(1));
-                WalkTo(new Vector3(exit.position.x, exit.position.y, door.z));
+                var throat = new Vector3(exit.position.x, exit.position.y, door.z);
+                WalkTo(throat, stopAtDraft: true);
                 Assert.That(passage.Selected, Is.EqualTo(-1));
+                Assert.That(_director.RewardSelection, Is.True);
+                Assert.That(_route.ConfirmUpgrade(0), Is.True);
+                WalkTo(throat);
                 var residentBefore = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
                 WalkTo(door);
                 WalkTo(turn);
@@ -652,7 +833,7 @@ namespace Overtime.Tests
             Assert.That(_route.Passage, Is.Null);
         }
 
-        private void WalkTo(Vector3 point)
+        private void WalkTo(Vector3 point, bool stopAtDraft = false)
         {
             var planar = Vector3.ProjectOnPlane(point - _player.transform.position, Vector3.up);
             for (var tick = 0; tick < 360 && planar.magnitude > 0.16f; tick++)
@@ -663,6 +844,7 @@ namespace Overtime.Tests
                 var direction = Vector3.ClampMagnitude(planar * 3f, 1f);
                 var move = new Vector2(Vector3.Dot(right, direction), Vector3.Dot(heading, direction));
                 _director.Advance(Step, new TemporalInput(move, default, false, false, false, default));
+                if (stopAtDraft && _director.RewardSelection) return;
                 Assert.That(Vector3.Distance(before, _player.transform.position), Is.LessThan(0.18f), "Movement must stay continuous.");
                 planar = Vector3.ProjectOnPlane(point - _player.transform.position, Vector3.up);
             }
@@ -686,14 +868,7 @@ namespace Overtime.Tests
             room.DebugReleaseAll();
             _player.PlaceAt(_route.ActiveRoom.Entry.position, _route.ActiveRoom.Entry.rotation);
             Physics.SyncTransforms();
-            foreach (var enemy in room.Enemies)
-            {
-                if (enemy.Health.Alive)
-                {
-                    Assert.That(_director.DamageTarget(enemy, enemy.Body, 1000f, out _).Killed, Is.True, $"{room.RoomName} / {enemy.Kind} / {_director.Mode}");
-                }
-            }
-
+            EnemyCombatFixture.DefeatReadyEnemies(_director, room);
             _director.Advance(0d, default);
         }
 

@@ -64,11 +64,12 @@ namespace Overtime
             }
 
             entry ??= Begin(target, point);
-            entry.Amount += damage.Amount;
+            entry.Amount += damage.PreciseAmount;
             entry.Weak |= weak;
+            var armored = target is ExecutorBossController boss && boss.State.ArmoredHit && !entry.Weak;
             entry.Label.color = entry.Weak ? new Color(1f, 0.81f, 0.37f) : color;
-            entry.Label.fontSize = entry.Weak ? 41f : 32f;
-            entry.Label.SetText(damage.Killed ? "{0:0}!" : "{0:0}", entry.Amount);
+            entry.Label.fontSize = entry.Weak ? 41f : armored ? 21f : 32f;
+            entry.Label.SetText(damage.Killed ? "{0:0}!" : armored ? "{0:0.00}" : "{0:0}", entry.Amount);
         }
 
         private Slot Begin(ICombatDamageable target, Vector3 point)
@@ -131,7 +132,7 @@ namespace Overtime
             internal ICombatDamageable Target;
             internal Vector3 Point;
             internal float Start;
-            internal int Amount;
+            internal float Amount;
             internal bool Weak;
             internal bool Open;
 

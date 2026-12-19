@@ -163,6 +163,43 @@ namespace Overtime.Tests
             Assert.That(_motor.Up, Is.EqualTo(Vector3.down));
         }
 
+        [TestCase(.12f)]
+        [TestCase(.18f)]
+        public void SlowInputAfterImpactStillTurnsOntoConnectedCeiling(float input)
+        {
+            AttachNorthWall();
+            StepUntil(() => _motor.Grounded && !_motor.Transitioning, Vector2.zero, false, 60);
+            var forward = Vector2.up * input;
+            // Both inputs cap steady speed below the normal automatic-corner threshold.
+            StepUntil(() => _motor.Up == Vector3.down, forward, false, 1100);
+            Assert.That(_motor.CurrentTransitionReason, Is.EqualTo(GravityMotor.TransitionReason.InnerCorner));
+            Assert.That(_motor.AutomaticCandidate?.name, Is.EqualTo("Ceiling"));
+            StepUntil(() => _motor.Grounded && !_motor.Transitioning, forward, false, 120);
+            Assert.That(_motor.Surface?.name, Is.EqualTo("Ceiling"));
+            var position = _motor.transform.position;
+            Step(forward, false, 60);
+            Assert.That(Vector3.Distance(position, _motor.transform.position), Is.GreaterThan(.3f));
+        }
+
+        [Test]
+        public void SlowInputDoesNotTurnOntoABlockerWithoutAContinuousSeam()
+        {
+            AttachNorthWall();
+            StepUntil(() => _motor.Grounded && !_motor.Transitioning, Vector2.zero, false, 60);
+            // Obstruct the capsule mid-body, but leave a real gap beside its support plane.
+            CreateBox("Raised obstruction", new Vector3(0f, 3f, 3.75f), new Vector3(5f, .5f, 1.1f));
+            Physics.SyncTransforms();
+            Step(Vector2.up * .16f, false, 450);
+            Assert.That(_motor.transform.position.y - _origin.y, Is.InRange(2.2f, 2.45f));
+            Assert.That(_motor.Up, Is.EqualTo(Vector3.back));
+            Assert.That(_motor.Surface, Is.SameAs(_northWall));
+            Assert.That(_motor.Obstructed, Is.True);
+
+            var position = _motor.transform.position;
+            Step(Vector2.down * .16f, false, 60);
+            Assert.That(position.y - _motor.transform.position.y, Is.GreaterThan(.45f));
+        }
+
         [Test]
         public void OuterCornerOntoHorizontalFaceEndsMagneticMode()
         {
@@ -548,26 +585,15 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void GravityProtocolsUseCompletedTransitionsAndActualSurfaceSupport()
+        public void WallAndCeilingTransitionsDoNotArmRetiredBonusesOrFeedAmmo()
         {
             var catalog = AssetDatabase.LoadAssetAtPath<RunUpgradeCatalog>("Assets/Settings/Run Upgrades.asset");
-            var build = new RunUpgradeState();
-            foreach (var id in new[] { UpgradeId.KineticCharge, UpgradeId.MagneticAcceleration, UpgradeId.AutoFeed, UpgradeId.Freefall, UpgradeId.MagneticExecution })
-            {
-                build.Acquire(catalog.Definitions[(int)id]);
-            }
-
+            var build = new RunUpgradeState(catalog);
+            foreach (var retired in new[] {UpgradeId.KineticCharge, UpgradeId.MagneticAcceleration, UpgradeId.AutoFeed, UpgradeId.Freefall, UpgradeId.MagneticExecution})
+                Assert.That(catalog.Lookup(retired), Is.Null, retired.ToString());
             var gun = _motor.gameObject.AddComponent<CombatWeapon>();
             gun.BindUpgrades(build, null);
-            var startingAmmo = new CombatWeapon.Snapshot
-            {
-                Primary = new WeaponState
-                {
-                    Magazine = 20,
-                    Reserve = 4
-                }
-            };
-            gun.Restore(startingAmmo);
+            gun.Restore(new CombatWeapon.Snapshot {Primary = new WeaponState {Magazine = 20, Reserve = 4}});
             var effects = new PlayerUpgradeEffects(build, _motor, gun);
             _motor.BindUpgrades(build);
             try
@@ -576,36 +602,21 @@ namespace Overtime.Tests
                 Assert.That(_motor.MovementSpeed, Is.EqualTo(9f));
                 Step(Vector2.up, true, HoldSteps - 1);
                 Assert.That(effects.Charged, Is.False);
-                Assert.That(effects.MeleeExtraReach, Is.Zero);
                 Assert.That(gun.Magazine, Is.EqualTo(20));
-
-                StepUntil(() => effects.Charged, Vector2.up, true, 100);
-                Assert.That(_motor.Transitioning, Is.False);
-                Assert.That(_motor.MovementSpeed, Is.EqualTo(10.35f).Within(0.001f));
-                Assert.That(gun.Magazine, Is.EqualTo(23));
-                Assert.That(gun.Reserve, Is.EqualTo(1));
-                Assert.That(effects.State.AutoFeed, Is.EqualTo(1f));
-                Assert.That(effects.MeleeExtraReach, Is.EqualTo(1f));
-                Assert.That(effects.MeleeDamageMultiplier, Is.EqualTo(1.60f));
-                var timed = effects.State;
-                effects.Simulate(2.01f);
+                StepUntil(() => _motor.Up == Vector3.back && !_motor.Transitioning, Vector2.up, true, 100);
+                Assert.That(_motor.Magnetic, Is.True);
+                Assert.That(effects.Charged, Is.False);
                 Assert.That(effects.MeleeExtraReach, Is.Zero);
-                effects.Restore(timed);
-                Assert.That(effects.MeleeExtraReach, Is.EqualTo(1f));
-                StepUntil(() => _motor.Grounded, Vector2.up, false, 35);
-                effects.ConfirmShot();
-                Assert.That(effects.ModifyShotDamage(12f), Is.EqualTo(12f));
+                Assert.That(effects.MeleeDamageMultiplier, Is.EqualTo(1f));
+                Assert.That(_motor.MovementSpeed, Is.EqualTo(9f));
+                Assert.That(gun.Magazine, Is.EqualTo(20));
+                Assert.That(gun.Reserve, Is.EqualTo(4));
 
                 StepUntil(() => _motor.Up == Vector3.down && !_motor.Transitioning, Vector2.up, false, 170);
-                Assert.That(effects.Charged, Is.True);
-                Assert.That(gun.Magazine, Is.EqualTo(23));
-                Assert.That(gun.Reserve, Is.EqualTo(1));
-
-                effects.Simulate(1.1f);
-                AttachNorthWall();
-                StepUntil(() => !_motor.Transitioning, Vector2.up, true, 90);
-                Assert.That(gun.Magazine, Is.EqualTo(24));
-                Assert.That(gun.Reserve, Is.Zero);
+                Assert.That(_motor.Magnetic, Is.True);
+                Assert.That(effects.Charged, Is.False);
+                Assert.That(gun.Magazine, Is.EqualTo(20));
+                Assert.That(gun.Reserve, Is.EqualTo(4));
             }
             finally
             {
@@ -614,11 +625,11 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void VerticalAdvantageRequiresMagneticSupportAwayFromTheFloor()
+        public void GravityDamageRequiresMagneticSupportAwayFromTheFloor()
         {
             var catalog = AssetDatabase.LoadAssetAtPath<RunUpgradeCatalog>("Assets/Settings/Run Upgrades.asset");
             var build = new RunUpgradeState();
-            build.Acquire(catalog.Definitions[(int)UpgradeId.VerticalAdvantage]);
+            Assert.That(build.Acquire(catalog.Lookup(UpgradeId.GravityDamage)), Is.True);
             var gun = _motor.gameObject.AddComponent<CombatWeapon>();
             var effects = new PlayerUpgradeEffects(build, _motor, gun);
             try
@@ -631,7 +642,7 @@ namespace Overtime.Tests
                 StepUntil(() => _motor.Grounded && !_motor.Transitioning, Vector2.up, false, 95);
                 Assert.That(_motor.Magnetic, Is.True);
                 Assert.That(_motor.Up, Is.EqualTo(Vector3.back));
-                Assert.That(effects.ModifyShotDamage(12f), Is.EqualTo(15f));
+                Assert.That(effects.ModifyShotDamage(12f), Is.EqualTo(13.2f).Within(.001f));
             }
             finally
             {
@@ -671,6 +682,43 @@ namespace Overtime.Tests
             Assert.That(Vector3.Distance(_motor.transform.position, origin), Is.GreaterThan(1f));
             Assert.That(gun.ChargeProgress, Is.EqualTo(40f / 84f).Within(0.0001f));
             Assert.That(gun.Magazine, Is.EqualTo(4));
+        }
+
+        [Test]
+        public void PerkLandingNeedsRealDetachAndARealFloorAndDoesNotRepeat()
+        {
+            var catalog = AssetDatabase.LoadAssetAtPath<RunUpgradeCatalog>("Assets/Settings/Run Upgrades.asset");
+            var build = new RunUpgradeState();
+            Assert.That(build.Acquire(System.Array.Find(catalog.Definitions, x => x.Id == UpgradeId.LandingBlast)), Is.True);
+            Assert.That(build.Acquire(System.Array.Find(catalog.Definitions, x => x.Id == UpgradeId.GravityDamage)), Is.True);
+            var effects = new PlayerUpgradeEffects(build, _motor, _motor.gameObject.AddComponent<CombatWeapon>());
+            try
+            {
+                _motor.QueueJump();
+                Step(Vector2.zero, false, 1);
+                StepUntil(() => _motor.Grounded, Vector2.zero, false, 160);
+                Assert.That(effects.TryCompleteFloorReturn(true), Is.False);
+                Assert.That(effects.ModifyShotDamage(100), Is.EqualTo(100));
+
+                AttachNorthWall();
+                StepUntil(() => _motor.Grounded && !_motor.Transitioning, Vector2.up, false, 90);
+                Assert.That(_motor.Up, Is.EqualTo(Vector3.back));
+                Assert.That(effects.ModifyShotDamage(100), Is.EqualTo(110).Within(.0001));
+                Assert.That(_motor.DropFromMagneticSurface(_heading), Is.True);
+                Assert.That(effects.TryCompleteFloorReturn(true), Is.False);
+                var fall = effects.State;
+                Assert.That(fall.LandingProc, Is.Positive);
+                StepUntil(() => _motor.Grounded && _motor.ContactNormal.y > .72f, Vector2.zero, false, 150);
+                Assert.That(effects.TryCompleteFloorReturn(true), Is.True);
+                Assert.That(effects.TryCompleteFloorReturn(true), Is.False);
+                effects.Restore(fall);
+                Assert.That(effects.TryCompleteFloorReturn(true), Is.False, "A recalled air frame cannot pay the same landing twice.");
+                Assert.That(effects.ModifyShotDamage(100), Is.EqualTo(100));
+            }
+            finally
+            {
+                effects.Unbind();
+            }
         }
 
         private void AttachNorthWall()

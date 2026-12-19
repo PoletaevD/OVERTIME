@@ -18,7 +18,7 @@ namespace Overtime
         private RunUpgradeState _upgrades;
 
         internal float Current => (float)_current;
-        internal float Maximum => _maximum + (_upgrades?.Bonus(UpgradeId.ExtendedBattery) ?? 0f);
+        internal float Maximum => _maximum + (_upgrades?.Bonus(UpgradeId.EnergyCapacity) ?? 0f);
         internal bool Empty => _current <= 0d;
 
         internal void BindUpgrades(RunUpgradeState upgrades)
@@ -44,9 +44,15 @@ namespace Overtime
 
         internal bool Reward(int id, float? amount = null, float bonus = 0f)
         {
+            return CreditOnce(id, (amount ?? _targetReward) + bonus);
+        }
+
+        // Hazard transfers share the non-rewound ledger, not the takedown bonus.
+        internal bool CreditOnce(int id, float amount)
+        {
             if (id > 0 && _paidTargets.Add(id))
             {
-                AddEnergy((amount ?? _targetReward) + (_upgrades?.Bonus(UpgradeId.PerformanceBonus) ?? 0f) + bonus);
+                AddEnergy(amount);
                 return true;
             }
 
@@ -67,16 +73,24 @@ namespace Overtime
             }
         }
 
+        internal double TimeUntilPriceChange(TemporalMode mode,double costPerSecond)
+        {
+            if(mode!=TemporalMode.BulletTime || costPerSecond<=0d || _upgrades?.Powered(Circuit.FlexibleHours)!=true || _current<=25.000001d)
+                return double.PositiveInfinity;
+            return (_current-25d)/costPerSecond;
+        }
         internal float Cost(TemporalMode mode)
         {
-            return mode switch
+            var raw = mode switch
             {
                 TemporalMode.Reset => _resetCost,
                 TemporalMode.Override => _overrideCost,
-                TemporalMode.Recall => _recallCost * Mathf.Max(0.01f, 1f - (_upgrades?.Bonus(UpgradeId.EfficientRecall) ?? 0f)),
+                TemporalMode.Recall => _recallCost,
                 TemporalMode.BulletTime => _bulletTimeCost,
                 _ => 0f
             };
+            var normal=raw * (1f - (_upgrades?.Bonus(UpgradeId.EnergyEfficiency) ?? 0f));
+            return mode==TemporalMode.BulletTime && _current<=25.000001d && _upgrades?.Powered(Circuit.FlexibleHours)==true ? normal*.9f : normal;
         }
     }
 }

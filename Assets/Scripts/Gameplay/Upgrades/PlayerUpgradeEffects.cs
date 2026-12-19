@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Overtime
@@ -10,29 +11,57 @@ namespace Overtime
         private Snapshot _state;
         private bool _canFeed = true;
 
+        // A player-only rewind can restore an armed pose, never an already-spent reward.
+        private readonly HashSet<int> _knifeSiphonTargets = new();
+        private readonly HashSet<long> _spentPerkProcs = new();
+        private long _nextPerkProc;
+
         internal PlayerUpgradeEffects(RunUpgradeState build, GravityMotor motor, CombatWeapon weapon)
         {
             _build = build;
             _motor = motor;
             _weapon = weapon;
             _motor.SurfaceChanged += OnSurfaceChanged;
+            _motor.GravityChanged += OnGravityChanged;
         }
 
         internal Snapshot State => _state;
-        internal bool Charged => _state.Kinetic > 0f || _state.SecondDraft > 0f || _state.Exchange > 0f || _state.BladeAndBullet > 0f;
+        internal bool Charged => ActivePerkProc(_state.KnifePrimerProc) || ActivePerkProc(_state.SwapShotProc) ||
+            _state.Orbit > 0f || _state.Kinetic > 0f || _state.SecondDraft > 0f || _state.Exchange > 0f || _state.BladeAndBullet > 0f;
         internal float MeleeExtraReach => _state.MagneticExecution > 0f ? _build.Definition(UpgradeId.MagneticExecution)?.Radius ?? 0f : 0f;
-        internal float MeleeDamageMultiplier => Boost(_state.MagneticExecution, UpgradeId.MagneticExecution);
+        private bool OffFloor => _motor.SurfaceLock == null && _motor.Magnetic &&
+            Vector3.Dot(_motor.Up, Vector3.up) < .72f;
 
-        internal void ResolveMelee(Ray aim, in RoomTargetMask hits, TemporalDirector director)
+        private float GravityBonus => OffFloor ? _build.Bonus(UpgradeId.GravityDamage) : 0f;
+
+        internal float MeleeDamageMultiplier => (1f + _build.Bonus(UpgradeId.GeneralDamage)) *
+            (1f + GravityBonus) * Boost(_state.MagneticExecution, UpgradeId.MagneticExecution);
+
+        internal void ResolveMelee(Ray aim, in RoomTargetMask hits, TemporalDirector director, float swingDamage = 0f)
         {
+            var wave = _build.Bonus(UpgradeId.KnifeWave);
+            if (wave > 0f && swingDamage > 0f)
+            {
+                director.PlayerProjectiles.LaunchKnifeWave(aim, 9f, swingDamage * wave, hits, piercing: true);
+                return;
+            }
+
             _state.MagneticExecution = 0f;
+            _state.Cloak = 0f;
             if (_state.TimeSever > 0f && _build.Definition(UpgradeId.TimeSever) is { } sever)
             {
                 _state.TimeSever = 0f;
                 director.PlayerProjectiles.Explode(aim.origin, sever.Radius, sever.Magnitude, director.PlayerCapsule.transform, true);
             }
 
-            if (_build.Definition(UpgradeId.ExtendedEdge) is { } edge)
+            // Keep a single wave and the direct hit mask even when both wave sources are armed.
+            var edge = _build.Definition(UpgradeId.ExtendedEdge);
+            if (_state.Aftercut > 0f)
+            {
+                _state.Aftercut = 0f;
+                director.PlayerProjectiles.LaunchKnifeWave(aim, Mathf.Max(ProtocolCircuits.WaveRange, edge?.Radius ?? 0f), Mathf.Max(ProtocolCircuits.WaveDamage, edge?.Magnitude ?? 0f), hits);
+            }
+            else if (edge != null)
             {
                 director.PlayerProjectiles.LaunchKnifeWave(aim, edge.Radius, edge.Magnitude, hits);
             }
@@ -43,25 +72,58 @@ namespace Overtime
             _state.BladeAndBullet = Duration(UpgradeId.BladeAndBullet);
         }
 
-        internal float IncomingDamageMultiplier => Protection(_state.QualityAssurance, UpgradeId.QualityAssurance) * Protection(_state.SafeReturn, UpgradeId.SafeReturn);
-
-        internal float ModifyShotDamage(float damage)
+        internal void ConfirmDirectKnifeContact(int rewardId, CombatHealth health)
         {
+            ConfirmMeleeContact();
+            if (_build.Bonus(UpgradeId.KnifePrimer) > 0f)
+                _state.KnifePrimerProc = ++_nextPerkProc;
+
+            // "First hit" is per actual target, not per ownership/rank of the perk.
+            if (rewardId <= 0 || !_knifeSiphonTargets.Add(rewardId)) return;
+            var heal = Mathf.RoundToInt(_build.Bonus(UpgradeId.KnifeSiphon));
+            if (heal > 0 && health != null && health.Alive)
+                health.RestorePrecise(health.PreciseCurrent + heal);
+        }
+
+        internal float IncomingDamageMultiplier => Protection(_state.QualityAssurance, UpgradeId.QualityAssurance) * Protection(_state.SafeReturn, UpgradeId.SafeReturn) * (_state.Cloak > 0f ? ProtocolCircuits.GuardScale : 1f);
+
+        internal float ModifyShotDamage(float damage, float extraBonus = 0f)
+        {
+            // Damage-from-this-shot bonuses share a single additive bucket.
+            var shotBonus = extraBonus + GravityBonus;
+            if (ActivePerkProc(_state.KnifePrimerProc)) shotBonus += _build.Bonus(UpgradeId.KnifePrimer);
+            if (ActivePerkProc(_state.SwapShotProc)) shotBonus += _build.Bonus(UpgradeId.SwapShot);
+            damage *= 1f + shotBonus;
             var freefall = _motor.Grounded ? 1f : 1f + _build.Bonus(UpgradeId.Freefall);
             var vertical = _motor.Magnetic && _motor.Grounded && Vector3.Dot(_motor.Up, Vector3.up) < 0.5f ? 1f + _build.Bonus(UpgradeId.VerticalAdvantage) : 1f;
-            return damage * Boost(_state.Kinetic, UpgradeId.KineticCharge) * Boost(_state.SecondDraft, UpgradeId.SecondDraft) * Boost(_state.ExploitWindow, UpgradeId.ExploitWindow) * Boost(_state.Exchange, UpgradeId.TacticalExchange) * Boost(_state.BladeAndBullet, UpgradeId.BladeAndBullet) * freefall * vertical;
+            var closing = extraBonus > 0f && _weapon.Magazine==1 && ActivePerkProc(_state.KnifePrimerProc) && _build.Powered(Circuit.ClosingArgument)
+                ? _weapon.Tuning(_weapon.ActiveSlot).Damage*.15f : 0f;
+            return closing + damage * Boost(_state.Kinetic, UpgradeId.KineticCharge) * Boost(_state.SecondDraft, UpgradeId.SecondDraft) * Boost(_state.ExploitWindow, UpgradeId.ExploitWindow) * Boost(_state.Exchange, UpgradeId.TacticalExchange) * Boost(_state.BladeAndBullet, UpgradeId.BladeAndBullet) * freefall * vertical;
         }
 
         internal void ConfirmShot()
         {
+            SpendPerkProc(ref _state.KnifePrimerProc);
+            SpendPerkProc(ref _state.SwapShotProc);
             _state.Kinetic = 0f;
             _state.SecondDraft = 0f;
             _state.Exchange = 0f;
             _state.BladeAndBullet = 0f;
+            _state.Cloak = 0f;
+            _state.Orbit = 0f;
+
+            // CombatWeapon confirms once per successful volley, after magazine consumption.
+            if (_state.ReserveCooldown <= 0f && _build.Powered(Circuit.Reserve) && _weapon.Magazine == 0 && _weapon.TryAutoFeed(ProtocolCircuits.FeedRounds))
+            {
+                _state.ReserveCooldown = ProtocolCircuits.FeedCooldown;
+            }
         }
 
         internal void CompleteSwitch()
         {
+            if (_build.Bonus(UpgradeId.SwapShot) > 0f)
+                _state.SwapShotProc = ++_nextPerkProc;
+
             if (_state.ExchangeCooldown <= 0f && _build.Definition(UpgradeId.TacticalExchange) is { } exchange)
             {
                 _state.Exchange = exchange.Seconds;
@@ -72,6 +134,10 @@ namespace Overtime
         internal void Simulate(float step, bool canFeed = true)
         {
             _canFeed = canFeed;
+            _state.Cloak = Mathf.Max(0f, _state.Cloak - step);
+            _state.Aftercut = Mathf.Max(0f, _state.Aftercut - step);
+            _state.Orbit = Mathf.Max(0f, _state.Orbit - step);
+            _state.ReserveCooldown = Mathf.Max(0f, _state.ReserveCooldown - step);
             _state.Exchange = Mathf.Max(0f, _state.Exchange - step);
             _state.ExchangeCooldown = Mathf.Max(0f, _state.ExchangeCooldown - step);
             _state.Kinetic = Mathf.Max(0f, _state.Kinetic - step);
@@ -92,14 +158,20 @@ namespace Overtime
                 case TemporalMode.Reset:
                     _state.SecondDraft = Duration(UpgradeId.SecondDraft);
                     _state.QualityAssurance = Duration(UpgradeId.QualityAssurance);
-                    return _state.SecondDraft > 0f || _state.QualityAssurance > 0f;
+                    if (_build.Powered(Circuit.Reprint))
+                    {
+                        _weapon.TryAutoFeed(Mathf.Max(1, _weapon.MagazineCapacity / 3));
+                    }
+                    return _state.SecondDraft > 0f || _state.QualityAssurance > 0f || _build.Powered(Circuit.Reprint);
                 case TemporalMode.Override:
                     _state.ExploitWindow = Duration(UpgradeId.ExploitWindow);
-                    return _state.ExploitWindow > 0f;
+                    _state.Cloak = _build.Powered(Circuit.Cloak) ? ProtocolCircuits.GuardDuration : 0f;
+                    return _state.ExploitWindow > 0f || _state.Cloak > 0f;
                 case TemporalMode.Recall:
                     _state.SafeReturn = Duration(UpgradeId.SafeReturn);
                     _state.TimeSever = Duration(UpgradeId.TimeSever);
-                    return _state.SafeReturn > 0f || _state.TimeSever > 0f;
+                    _state.Aftercut = _build.Powered(Circuit.Aftercut) ? ProtocolCircuits.WaveDuration : 0f;
+                    return _state.SafeReturn > 0f || _state.TimeSever > 0f || _state.Aftercut > 0f;
                 default:
                     return false;
             }
@@ -110,9 +182,48 @@ namespace Overtime
             _state = snapshot;
         }
 
+        // Called once after motor simulation, when the capsule and its support are current.
+        // Landed is an audio/impact event gated on speed and can miss shallow floor returns.
+        internal bool TryCompleteFloorReturn(bool worldInteractive)
+        {
+            if (_state.LandingProc == 0) return false;
+            if (_motor.SurfaceLock != null || _motor.CurrentTransitionReason == GravityMotor.TransitionReason.Spawn ||
+                (_motor.Magnetic && Vector3.Dot(_motor.Up, Vector3.up) < .72f))
+            {
+                _state.LandingProc = 0;
+                return false;
+            }
+
+            if (!_motor.Grounded || Vector3.Dot(_motor.ContactNormal, Vector3.up) < .72f)
+                return false;
+
+            var active = ActivePerkProc(_state.LandingProc);
+            SpendPerkProc(ref _state.LandingProc);
+            // Do not bank a ground impact that happened while the world was rewinding.
+            return active && worldInteractive;
+        }
+
         internal void Unbind()
         {
             _motor.SurfaceChanged -= OnSurfaceChanged;
+            _motor.GravityChanged -= OnGravityChanged;
+        }
+
+        private void OnGravityChanged(Quaternion transit)
+        {
+            var previousUp = Quaternion.Inverse(transit) * _motor.Up;
+            if (_build.Level(UpgradeId.LandingBlast) > 0 && Vector3.Dot(previousUp, Vector3.up) < .72f &&
+                Vector3.Dot(_motor.Up, Vector3.up) >= .72f &&
+                _motor.CurrentTransitionReason is GravityMotor.TransitionReason.ManualRelease or GravityMotor.TransitionReason.EdgeRelease)
+                _state.LandingProc = ++_nextPerkProc;
+        }
+
+        private bool ActivePerkProc(long id) => id != 0 && !_spentPerkProcs.Contains(id);
+
+        private void SpendPerkProc(ref long id)
+        {
+            if (id != 0) _spentPerkProcs.Add(id);
+            id = 0;
         }
 
         private void OnSurfaceChanged()
@@ -121,6 +232,7 @@ namespace Overtime
             if (_canFeed && _motor.Magnetic)
             {
                 _state.MagneticExecution = Duration(UpgradeId.MagneticExecution);
+                _state.Orbit = _build.Powered(Circuit.Orbit) ? ProtocolCircuits.OrbitDuration : 0f;
             }
 
             var feed = _build.Definition(UpgradeId.AutoFeed);
@@ -147,6 +259,13 @@ namespace Overtime
 
         internal struct Snapshot
         {
+            internal long KnifePrimerProc;
+            internal long SwapShotProc;
+            internal long LandingProc;
+            internal float Cloak;
+            internal float Aftercut;
+            internal float Orbit;
+            internal float ReserveCooldown;
             internal float Kinetic;
             internal float AutoFeed;
             internal float SecondDraft;

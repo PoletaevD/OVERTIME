@@ -43,6 +43,7 @@ namespace Overtime
             FloorAndCeiling(0f, 0f, Width, ForkFar);
             HorizontalWall(0f, ForkFar + Wall * 0.5f, Width + Wall * 2f);
 
+            var boards = new RectTransform[_count];
             for (var index = 0; index < 2; index++)
             {
                 var sign = index == 0 ? -1f : 1f;
@@ -53,8 +54,11 @@ namespace Overtime
                     continue;
                 }
 
-                BuildBranch(index, sign, options[index], iconAtlas, weapon);
+                boards[index] = BuildBranch(index, sign, options[index], iconAtlas, weapon);
             }
+
+            if (room.TryGetComponent<MeridianHall>(out _))
+                gameObject.AddComponent<MeridianCrossing>().Build(boards, options[0].Deck == 2);
         }
 
         internal void Open(bool reducedMotion)
@@ -153,7 +157,7 @@ namespace Overtime
             panel.DOLocalMoveY(Height * 1.5f, 0.28f).SetEase(Ease.OutCubic).SetUpdate(true).SetLink(gameObject);
         }
 
-        private void BuildBranch(int index, float sign, RouteNode destination, Texture atlas, CombatWeapon weapon)
+        private RectTransform BuildBranch(int index, float sign, RouteNode destination, Texture atlas, CombatWeapon weapon)
         {
             var inner = BranchCenter - Width * 0.5f;
             var outer = BranchCenter + Width * 0.5f;
@@ -171,46 +175,86 @@ namespace Overtime
             _barriers[index].center = center;
             _barriers[index].size = dimensions;
             Block("Route Door Light", new Vector3(sign * (edge - 0.16f), Height - 0.12f, Center), new Vector3(0.045f, 0.10f, Width - 0.12f), _accent, false);
-            Sign(sign, destination, atlas, weapon);
+            return Sign(sign, destination, atlas, weapon);
         }
 
-        private void Sign(float sign, RouteNode destination, Texture atlas, CombatWeapon weapon)
+        private RectTransform Sign(float sign, RouteNode destination, Texture atlas, CombatWeapon weapon)
         {
             var reward = destination.Reward;
-            var root = new GameObject("Reward Sign", typeof(RectTransform), typeof(Canvas));
+            var root = new GameObject("Reward Sign", typeof(RectTransform), typeof(Canvas), typeof(Image));
             var rect = (RectTransform)root.transform;
             rect.SetParent(transform, false);
-            rect.localPosition = new Vector3(sign * (Width * 0.5f - 0.2f), 2.8f, Center);
+            rect.localPosition = new Vector3(sign * (Width * 0.5f - 0.175f), 2.79f, Center);
             rect.localRotation = Quaternion.Euler(0f, sign * 90f, 0f);
             rect.localScale = Vector3.one * 0.006f;
-            rect.sizeDelta = new Vector2(520f, 108f);
+            rect.sizeDelta = new Vector2(492f, 124f);
             root.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
-            var textRoot = new GameObject("Reward", typeof(RectTransform), typeof(TextMeshProUGUI));
-            var textRect = (RectTransform)textRoot.transform;
-            textRect.SetParent(rect, false);
-            textRect.anchoredPosition = new Vector2(54f, 0f);
-            textRect.sizeDelta = new Vector2(405f, 96f);
-            var label = textRoot.GetComponent<TextMeshProUGUI>();
-            label.text = destination.Room.Category == RoomCategory.Supervisor ? "SUPERVISOR CHAMBER\nCENTRAL SECURITY" : RouteCard.RewardText(reward, weapon).Replace("   ", "\n");
-            label.alignment = TextAlignmentOptions.Left;
-            label.fontSize = 29f;
-            label.color = new Color(0.75f, 0.98f, 1f);
-            label.raycastTarget = false;
-            if (atlas == null || reward == RoomReward.None)
+            // Matte enamel is opaque even on the fallback material path. The card fronts the
+            // luminaires and has a static metal carrier baked into the crossing, not the door.
+            var matte = root.GetComponent<Image>();
+            matte.color = MeridianPalette.Ink;
+            matte.raycastTarget = false;
+            var annex = destination.Deck == 2;
+            Color32 white = annex ? MeridianPalette.Pigment(0xf0f0fb) : MeridianPalette.Pearl;
+
+            if (destination.Room.Id == DeadAirArena.RoomId || destination.Room.Category == RoomCategory.Executor)
             {
-                return;
+                // Warn about the interrupted carrier, not what's waiting on the other side.
+                var warning = destination.Room.Id == DeadAirArena.RoomId;
+                Letter(rect, "Reward", warning ? "MERIDIAN\nSIGNAL LOST" : "MERIDIAN\nTEMPORAL CONTAINMENT", Vector2.zero,
+                    new Vector2(450f, 104f), warning ? 33f : 27f, white, TextAlignmentOptions.Center, FontStyles.Bold);
+                return rect;
             }
 
-            var iconRoot = new GameObject("Reward Icon", typeof(RectTransform), typeof(RawImage));
-            var iconRect = (RectTransform)iconRoot.transform;
-            iconRect.SetParent(rect, false);
-            iconRect.anchoredPosition = new Vector2(-207f, 0f);
-            iconRect.sizeDelta = Vector2.one * 82f;
-            var icon = iconRoot.GetComponent<RawImage>();
-            var frame = (int)reward - 1;
-            icon.texture = atlas;
-            icon.uvRect = new Rect((frame & 1) * 0.5f, frame < 2 ? 0.5f : 0f, 0.5f, 0.5f);
-            icon.raycastTarget = false;
+            var dispatch = RouteCard.RewardText(reward, weapon);
+            var divider = dispatch.IndexOf("   ", System.StringComparison.Ordinal);
+            var withIcon = atlas != null && reward != RoomReward.None;
+            var x = withIcon ? 49f : 0f;
+            var width = withIcon ? 350f : 448f;
+            Letter(rect, "Department", annex ? "02    /    RECORDS ANNEX" : destination.Deck == 1 ? "01    /    SECURITY" : "MERIDIAN    /    TRANSFER",
+                new Vector2(0f, 41f), new Vector2(444f, 22f), 13f,
+                MeridianPalette.Pigment(annex ? 0xbdb7e5 : 0x9ec8c6), TextAlignmentOptions.Left).characterSpacing = 9f;
+            Letter(rect, "Reward", dispatch.Substring(0, divider), new Vector2(x, 5f), new Vector2(width, 39f),
+                26f, white, TextAlignmentOptions.Left, FontStyles.Bold);
+            Letter(rect, "Detail", dispatch.Substring(divider + 3), new Vector2(x, -32f), new Vector2(width, 25f),
+                19f, MeridianPalette.Pigment(annex ? 0xc3cade : 0xbfcbd0), TextAlignmentOptions.Left);
+
+            if (withIcon)
+            {
+                var iconRoot = new GameObject("Reward Icon", typeof(RectTransform), typeof(RawImage));
+                var iconRect = (RectTransform)iconRoot.transform;
+                iconRect.SetParent(rect, false);
+                iconRect.anchoredPosition = new Vector2(-185f, -12f);
+                iconRect.sizeDelta = Vector2.one * 69f;
+                var icon = iconRoot.GetComponent<RawImage>();
+                // Slot 3 was a crate in pre-shift assets. Use the existing medical glyph instead.
+                var slot = weapon?.InfiniteReserve == true && reward == RoomReward.AmmunitionCache ? RoomReward.MedicalSupplies : reward;
+                var frame = (int)slot - 1;
+                icon.texture = atlas;
+                icon.uvRect = new Rect((frame & 1) * 0.5f, frame < 2 ? 0.5f : 0f, 0.5f, 0.5f);
+                icon.raycastTarget = false;
+            }
+
+            return rect;
+        }
+
+        private static TextMeshProUGUI Letter(RectTransform panel, string name, string text, Vector2 position, Vector2 size,
+            float fontSize, Color32 color, TextAlignmentOptions align, FontStyles style = FontStyles.Normal)
+        {
+            var root = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
+            var rect = (RectTransform)root.transform;
+            rect.SetParent(panel, false);
+            rect.anchoredPosition = position;
+            rect.sizeDelta = size;
+            var label = root.GetComponent<TextMeshProUGUI>();
+            label.text = text;
+            label.color = color;
+            label.fontSize = fontSize;
+            label.fontStyle = style;
+            label.alignment = align;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.raycastTarget = false;
+            return label;
         }
 
         private void FloorAndCeiling(float x, float start, float width, float end)

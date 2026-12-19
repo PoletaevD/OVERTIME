@@ -7,12 +7,15 @@ namespace Overtime
     {
         private static readonly int s_emission = Shader.PropertyToID("_EmissionColor");
         private static readonly int s_baseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int s_beamTint = Shader.PropertyToID("_Tint");
+        private static readonly int s_beamStyle = Shader.PropertyToID("_FlightStyle");
         private static readonly Color s_scan = new(1f, 0.44f, 0.1f, 0.8f);
         private static readonly Color s_locked = new(1f, 0.12f, 0.045f, 1f);
         private static readonly Color s_beam = new(1f, 0.83f, 0.52f, 1f);
 
         [SerializeField] private SecurityEnemyKind _kind;
         [SerializeField] private Transform _model;
+        [SerializeField] private Transform _fixedBase;
         [SerializeField] private Transform _aimPivot;
         [SerializeField] private Transform _recoilPivot;
         [SerializeField] private Transform _wreck;
@@ -21,6 +24,8 @@ namespace Overtime
         [SerializeField] private Renderer _lens;
         [SerializeField] private LineRenderer _beam;
         [SerializeField, Min(0f)] private float _beamMuzzleOffset = 0.72f;
+        [SerializeField] private SecurityGuardRig _guard;
+        [SerializeField] private ComplianceEnforcerRig _enforcer;
 
         private Breakaway[] _panels;
         private bool _separated;
@@ -28,8 +33,11 @@ namespace Overtime
         private Vector3[] _legRest;
         private LineRenderer _aperture;
         private Tween _hitFlash;
+        private Transform _droneMuzzle;
+        private MuzzleFlashVfx _droneFlash;
         private MaterialPropertyBlock _shellProperties;
         private MaterialPropertyBlock _lensProperties;
+        private MaterialPropertyBlock _beamProperties;
         private Color _shellColor;
         private Color _lensEmission;
         private Vector3 _recoilRest;
@@ -39,13 +47,28 @@ namespace Overtime
         private bool _unstable;
         private float _flash;
 
+        internal Transform FixedBase => _fixedBase;
+        internal SecurityGuardRig GuardRig => _guard;
+
         private void Awake()
         {
+            _shellProperties = new MaterialPropertyBlock();
+            _shellColor = _shell.sharedMaterial.GetColor(s_baseColor);
+            _ruptureScale = _rupture.localScale;
+            _hitFlash = DOVirtual.Float(1f, 0f, 0.18f, ApplyHitFlash).SetUpdate(true).SetEase(Ease.OutQuad).SetAutoKill(false).Pause();
+            if (_guard != null || _enforcer != null)
+            {
+                return;
+            }
+
             var panels = new System.Collections.Generic.List<Breakaway>();
             var legs = new System.Collections.Generic.List<Transform>();
             foreach (var part in _model.GetComponentsInChildren<Transform>())
             {
-                if (part.name is "Sensor Brow" or "Weapon Shroud" or "Stabilizer" or "Thrust Strip" or "Cooling Cheek" or "Emitter Cheek Inlay" or "Load Bearing Shoulder" or "Containment Harness")
+                if (part.name is "Sensor Brow" or "Weapon Shroud" or "Stabilizer" or "Thrust Strip"
+                    or "Left Pod" or "Right Pod" or "Left Stabilizer" or "Right Stabilizer"
+                    or "Cooling Cheek Left" or "Cooling Cheek Right"
+                    or "Cooling Cheek" or "Emitter Cheek Inlay" or "Load Bearing Shoulder" or "Containment Harness")
                 {
                     if (part.GetComponentInChildren<Collider>(true) == null)
                     {
@@ -67,9 +90,18 @@ namespace Overtime
                 _legRest[index] = _legs[index].localPosition;
             }
 
-            _shellProperties = new MaterialPropertyBlock();
+            if (_kind == SecurityEnemyKind.Auditor && _beam != null)
+            {
+                var ink = Resources.Load<Material>("Projectile Forms/Flight Tracer");
+                if (ink != null)
+                {
+                    _beam.sharedMaterial = ink;
+                    _beam.numCapVertices = 0;
+                    _beamProperties = new MaterialPropertyBlock();
+                }
+            }
+
             _lensProperties = new MaterialPropertyBlock();
-            _shellColor = _shell.sharedMaterial.GetColor(s_baseColor);
             _lensEmission = _lens.sharedMaterial.GetColor(s_emission);
             var iris = new GameObject("Charge Aperture");
             iris.transform.SetParent(_model, false);
@@ -88,28 +120,60 @@ namespace Overtime
                 _aperture.SetPosition(index, new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f));
             }
             _recoilRest = _recoilPivot.localPosition;
-            _ruptureScale = _rupture.localScale;
             _wreckRest = _wreck.localPosition;
-            _hitFlash = DOVirtual.Float(1f, 0f, 0.18f, ApplyHitFlash).SetUpdate(true).SetEase(Ease.OutQuad).SetAutoKill(false).Pause();
+        }
+
+        private void OnDisable()
+        {
+            _droneFlash?.Clear();
         }
 
         private void OnDestroy()
         {
             _hitFlash?.Kill();
+            _droneFlash?.Dispose();
         }
 
         internal void SetDeployed(bool deployed)
         {
             Toggle(_model, deployed);
+            if (_fixedBase != null)
+            {
+                Toggle(_fixedBase, deployed);
+            }
+
             if (!deployed)
             {
-                Toggle(_wreck, false);
+                ClearShot();
+                if (_wreck != null)
+                {
+                    Toggle(_wreck, false);
+                }
                 Toggle(_rupture, false);
                 if (_beam != null)
                 {
                     _beam.enabled = false;
                 }
             }
+        }
+
+        internal void PlayDroneShot(float muzzleOffset, uint shot, bool reducedMotion)
+        {
+            if (_droneFlash == null)
+            {
+                _droneMuzzle = new GameObject("Drone Muzzle").transform;
+                _droneMuzzle.SetParent(_recoilPivot, false);
+                _droneMuzzle.localPosition = Vector3.forward * muzzleOffset;
+                _droneFlash = new MuzzleFlashVfx(transform, gameObject.layer, "Drone Muzzle Flash VFX", hostile: true);
+            }
+
+            _droneFlash.Play(_droneMuzzle, shot, reducedMotion, WeaponId.Compliance);
+        }
+
+        internal void ClearShot()
+        {
+            _guard?.ClearShot();
+            _droneFlash?.Clear();
         }
 
         internal void ReactToHit(bool reducedMotion)
@@ -125,16 +189,12 @@ namespace Overtime
             ApplyHitFlash(0f);
         }
 
-        internal void Present(Vector3 travel, float time, Vector3 aim, Vector3 origin, float recoil, float deathTime, SecurityEnemyState state, bool aiming, bool firing, float charge, bool locked, float beamDistance, bool unstable)
+        internal void Present(Vector3 travel, float time, Vector3 aim, float headYaw, Vector3 origin, float recoil, float deathTime, SecurityEnemyState state, bool aiming, bool firing, float charge, bool locked, float beamDistance, bool unstable)
         {
             var dead = state == SecurityEnemyState.Dead;
             var collapsing = dead && deathTime < 0.42f;
-            var showInstability = !dead && unstable;
-            if (_unstable != showInstability)
-            {
-                _unstable = showInstability;
-                ApplyHitFlash(_flash);
-            }
+            PresentInstability(!dead && unstable);
+
             Toggle(_model, !dead || collapsing);
             Toggle(_wreck, dead && !collapsing && deathTime < 1.3f);
             Toggle(_rupture, dead && deathTime < 0.30f);
@@ -166,9 +226,11 @@ namespace Overtime
                 var hover = _kind == SecurityEnemyKind.Drone ? Mathf.Sin(time * 5f) * 0.075f : _kind == SecurityEnemyKind.Guard ? Mathf.Sin(time * 6f) * 0.022f : 0f;
                 _model.localPosition = Vector3.up * hover;
                 _model.localRotation = _kind == SecurityEnemyKind.Drone ? Quaternion.Euler(Mathf.Clamp(travel.z * 3f, -12f, 12f), 0f, Mathf.Clamp(-travel.x * 4f, -16f, 16f)) : Quaternion.identity;
-                _aimPivot.rotation = AimRotation(aim);
+                _aimPivot.rotation = AimRotation(aim, headYaw);
                 _recoilPivot.localPosition = _recoilRest - Vector3.forward * (recoil * 0.085f);
             }
+
+            _droneFlash?.Present(Camera.main, time);
 
             var telegraph = state == SecurityEnemyState.Alert || state == SecurityEnemyState.Aiming;
             var beamColor = firing ? s_beam : Color.Lerp(s_scan, s_locked, charge);
@@ -178,8 +240,10 @@ namespace Overtime
             _aperture.enabled = telegraph && !dead;
             if (_aperture.enabled)
             {
-                _aperture.transform.SetPositionAndRotation(origin + aim * 0.09f, AimRotation(aim) * Quaternion.AngleAxis(45f * charge, Vector3.forward));
-                var radius = _kind == SecurityEnemyKind.Enforcer ? 0.33f : _kind == SecurityEnemyKind.Auditor ? 0.24f : 0.18f;
+                var auditor = _kind == SecurityEnemyKind.Auditor;
+                var apertureOrigin = _kind is SecurityEnemyKind.Drone or SecurityEnemyKind.Auditor ? _lens.bounds.center : origin;
+                _aperture.transform.SetPositionAndRotation(apertureOrigin + aim * (auditor ? 0.015f : 0.09f), AimRotation(aim, headYaw) * Quaternion.AngleAxis(45f * charge, Vector3.forward));
+                var radius = _kind == SecurityEnemyKind.Enforcer ? 0.33f : auditor ? 0.085f : 0.18f;
                 _aperture.transform.localScale = Vector3.one * Mathf.Lerp(radius, radius * 0.51f, charge);
                 _aperture.widthMultiplier = Mathf.Lerp(0.015f, 0.029f, charge);
                 _aperture.SetPropertyBlock(_lensProperties);
@@ -188,6 +252,33 @@ namespace Overtime
             if (_beam != null)
             {
                 PresentBeam(aim, origin, aiming, firing, charge, locked, beamDistance, beamColor);
+            }
+        }
+
+        internal void PresentGuard(Vector3 origin, float time, float preview, in SecurityEnemy.AiState state)
+        {
+            PresentArmored(state);
+            _guard.Present(origin, time, preview, state);
+        }
+
+        internal void PresentArmored(in SecurityEnemy.AiState state)
+        {
+            var dead = state.State == SecurityEnemyState.Dead;
+            PresentInstability(!dead && state.InstabilityRemaining > 0f);
+            var rupturing = dead && state.DeathTime < 0.30f;
+            Toggle(_rupture, rupturing);
+            if (rupturing)
+            {
+                PresentRupture(state.DeathTime);
+            }
+        }
+
+        private void PresentInstability(bool unstable)
+        {
+            if (_unstable != unstable)
+            {
+                _unstable = unstable;
+                ApplyHitFlash(_flash);
             }
         }
 
@@ -214,9 +305,14 @@ namespace Overtime
             }
         }
 
-        private Quaternion AimRotation(Vector3 aim)
+        private Quaternion AimRotation(Vector3 aim, float headYaw)
         {
-            var right = transform.right;
+            if (_kind == SecurityEnemyKind.Drone)
+            {
+                return Quaternion.FromToRotation(transform.forward, aim) * transform.rotation;
+            }
+
+            var right = _kind == SecurityEnemyKind.Auditor ? Quaternion.AngleAxis(headYaw, Vector3.up) * Vector3.right : transform.right;
             return Quaternion.LookRotation(aim, Vector3.Cross(aim, right));
         }
 
@@ -231,29 +327,48 @@ namespace Overtime
                 SecurityEnemyKind.Enforcer => Quaternion.Euler(-44f * fall * fall, 0f, 12f * fall),
                 _ => Quaternion.Euler(fall * fall * 26f, 0f, fall * fall * 58f)
             };
-            var burst = Mathf.Clamp01(time / 0.30f);
-            _rupture.localRotation = Quaternion.Euler(burst * 85f, 45f + burst * 80f, 40f);
-            _rupture.localScale = _ruptureScale * ((1f - burst) * (0.35f + burst * 3.8f));
+            PresentRupture(time);
             var wreckAge = Mathf.Max(0f, time - 0.42f);
             var drop = _kind == SecurityEnemyKind.Drone ? Mathf.Min(wreckAge * wreckAge * 2f, Mathf.Max(0f, transform.position.y - 1.65f)) : 0f;
             _wreck.localPosition = _wreckRest - Vector3.up * drop;
             _wreck.localScale = Vector3.one * (1f - Mathf.InverseLerp(0.94f, 1.30f, time));
         }
 
+        private void PresentRupture(float time)
+        {
+            var burst = Mathf.Clamp01(time / 0.30f);
+            _rupture.localRotation = Quaternion.Euler(burst * 85f, 45f + burst * 80f, 40f);
+            _rupture.localScale = _ruptureScale * ((1f - burst) * (0.35f + burst * 3.8f));
+        }
+
         private void PresentBeam(Vector3 aim, Vector3 origin, bool aiming, bool firing, float charge, bool locked, float distance, Color color)
         {
-            _beam.enabled = (aiming || firing) && distance > _beamMuzzleOffset;
-            if (!_beam.enabled)
+            if (!aiming && !firing)
             {
+                _beam.enabled = false;
                 return;
             }
 
+            var muzzleOffset = Mathf.Max(0f, _beamMuzzleOffset + _recoilPivot.localPosition.z - _recoilRest.z);
+            _beam.enabled = distance > muzzleOffset;
             var width = firing ? 0.23f : Mathf.Lerp(0.026f, locked ? 0.085f : 0.048f, charge);
+            if (_beamProperties != null)
+            {
+                // Leave room for the carbon edge at distance. Only the screen-space ink
+                // contracts on a close pass; keep both recorded endpoints and the live cue.
+                if (!firing)
+                {
+                    width *= 1.65f;
+                }
+                _beamProperties.SetVector(s_beamTint, color);
+                _beamProperties.SetVector(s_beamStyle, new Vector4(13f, 0f, locked ? 1f : 0f, firing ? 1f : 0f));
+                _beam.SetPropertyBlock(_beamProperties);
+            }
             _beam.startWidth = width;
             _beam.endWidth = firing ? width * 0.8f : width * 0.65f;
             _beam.startColor = color;
             _beam.endColor = color;
-            _beam.SetPosition(0, origin + aim * _beamMuzzleOffset);
+            _beam.SetPosition(0, origin + aim * Mathf.Min(muzzleOffset, distance));
             _beam.SetPosition(1, origin + aim * distance);
         }
 

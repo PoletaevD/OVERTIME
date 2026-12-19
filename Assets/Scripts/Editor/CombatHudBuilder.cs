@@ -13,7 +13,7 @@ namespace Overtime.Editor
             var root = movement.transform;
             var controls = root.Find("Controls");
             var hints = controls.Find("Bindings").GetComponent<TMP_Text>();
-            hints.text = "WASD  MOVE   MOUSE  LOOK\nSPACE  JUMP / GRAVITY   LMB  FIRE\nR  RELOAD   F  CHARGE   F5  RESTART\nQ  RESET   E  OVERRIDE   C  RECALL\nSHIFT  BULLET TIME   ESC  RELEASE\nF3  DEBUG   F4  MOTION   H  HINTS";
+            hints.text = "WASD  MOVE   MOUSE  LOOK\nSPACE  JUMP / GRAVITY   LMB  FIRE\nE  CHARGE   R  RELOAD   F  KNIFE\n1  RESET   2  OVERRIDE   3  RECALL\nSHIFT  SLOW   Q  SWAP   ESC  RELEASE\nF5  RESTART   F3  DEBUG   F4  MOTION   H  HINTS";
 
             var left = Rect("Combat Vitals", root, Vector2.zero, new Vector2(40f, 29f), new Vector2(382f, 124f));
             var health = Label("Health", left, new Vector2(15f, 79f), new Vector2(345f, 57f), string.Empty, 46f, s_paper);
@@ -26,7 +26,7 @@ namespace Overtime.Editor
             CombatHudLayout.SetCombatDefaults(root, health, energy, player, director);
 
             var center = Vector2.one * 0.5f;
-            var station = CenterLabel("Recharge Prompt", root, new Vector2(0f, -160f), new Vector2(440f, 36f), "F  /  RECHARGE CHRONO ENERGY", 20f, s_cyan);
+            var station = CenterLabel("Recharge Prompt", root, new Vector2(0f, -160f), new Vector2(440f, 36f), "E  /  RECHARGE CHRONO ENERGY", 20f, s_cyan);
             AddOverlayGroup(station.gameObject);
 
             var markerRoot = Rect("Hit Feedback", root, center, Vector2.zero, Vector2.zero);
@@ -81,7 +81,7 @@ namespace Overtime.Editor
         internal void BuildSector(PlaygroundHud movement, CombatHud combat, PlaygroundPlayer player, TemporalDirector director, SectorRoute route, Camera view)
         {
             var root = movement.transform;
-            root.Find("Controls/Bindings").GetComponent<TMP_Text>().text = "WASD  MOVE   MOUSE  LOOK\nSPACE  JUMP / GRAVITY   LMB  FIRE\nR  RELOAD   F5  RETRY SECTOR\nQ  RESET   E  OVERRIDE   C  RECALL\nSHIFT  BULLET TIME   ESC  RELEASE\nF3  DEBUG   F4  MOTION   H  HINTS";
+            root.Find("Controls/Bindings").GetComponent<TMP_Text>().text = "WASD  MOVE   MOUSE  LOOK\nSPACE  JUMP / GRAVITY   LMB  FIRE\nE  PICK UP   R  RELOAD   F  KNIFE\n1  RESET   2  OVERRIDE   3  RECALL\nSHIFT  SLOW   Q  SWAP   ESC  RELEASE\nF5  RETRY   F3  DEBUG   F4  MOTION   H  HINTS";
             InstallDamageArcs(root, combat);
             var card = Panel("Sector Encounter", root, Vector2.up, Vector2.zero, new Vector2(357f, 113f), new Color(0.035f, 0.051f, 0.061f, 0.45f)).rectTransform;
             card.pivot = Vector2.up;

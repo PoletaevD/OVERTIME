@@ -73,7 +73,23 @@ namespace Overtime.Editor
                 _ => (new Vector3(0f, 0.132f, 0.361f), new Vector3(0f, 0.131f, 0.033f), 0.23f, 55f)
             };
 
-            SaveSightGeometry(weapon, front, rear);
+            var viewmodel = weapon.Viewmodel.transform;
+            var frontAnchor = FindChild(viewmodel, "ADS Front");
+            var rearAnchor = FindChild(viewmodel, "ADS Rear");
+            if (frontAnchor != null && rearAnchor != null)
+            {
+                front = viewmodel.InverseTransformPoint(frontAnchor.position);
+                rear = viewmodel.InverseTransformPoint(rearAnchor.position);
+                var eye = FindChild(viewmodel, "ADS Eye");
+                if (eye != null)
+                {
+                    eyeRelief = Vector3.Distance(rear, viewmodel.InverseTransformPoint(eye.position));
+                }
+            }
+            else
+            {
+                SaveSightGeometry(weapon, front, rear);
+            }
             var data = new SerializedObject(weapon);
             var aim = data.FindProperty("_aim");
             aim.FindPropertyRelative("_frontSight").vector3Value = front;

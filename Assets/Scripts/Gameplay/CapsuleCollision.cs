@@ -4,7 +4,7 @@ namespace Overtime
 {
     internal sealed class CapsuleCollision
     {
-        private const float Skin = 0.022f;
+        internal const float Skin = 0.022f;
         private const int SolverPasses = 5;
 
         private readonly CapsuleCollider _shape;
@@ -22,7 +22,7 @@ namespace Overtime
             _mask = mask;
         }
 
-        internal bool Cast(Vector3 center, Vector3 axis, Vector3 direction, float distance, out RaycastHit nearest)
+        internal bool Cast(Vector3 center, Vector3 axis, Vector3 direction, float distance, out RaycastHit nearest, Transform excluded = null, float minimumOpposition = 0.001f)
         {
             var offset = axis * Segment;
             var count = Physics.CapsuleCastNonAlloc(center + offset, center - offset, _shape.radius, direction, _hits, distance + Skin, _mask, QueryTriggerInteraction.Ignore);
@@ -31,7 +31,8 @@ namespace Overtime
             for (var i = 0; i < count; i++)
             {
                 var hit = _hits[i];
-                if (hit.collider == _shape || hit.distance >= best || Vector3.Dot(direction, hit.normal) > -0.001f || TemporalCollision?.Ignores(hit.collider) == true)
+                if (hit.collider == _shape || hit.distance >= best || Vector3.Dot(-direction, hit.normal) < minimumOpposition ||
+                    (excluded != null && hit.collider.transform.IsChildOf(excluded)) || TemporalCollision?.Ignores(hit.collider) == true)
                 {
                     continue;
                 }
@@ -43,7 +44,7 @@ namespace Overtime
             return nearest.collider != null;
         }
 
-        internal bool Move(ref Vector3 center, Vector3 axis, ref Vector3 velocity, float deltaTime)
+        internal bool Move(ref Vector3 center, Vector3 axis, ref Vector3 velocity, float deltaTime, Transform excluded = null)
         {
             var remaining = velocity * deltaTime;
             var collided = false;
@@ -51,7 +52,7 @@ namespace Overtime
             {
                 var length = remaining.magnitude;
                 var direction = remaining / length;
-                if (!Cast(center, axis, direction, length, out var hit))
+                if (!Cast(center, axis, direction, length, out var hit, excluded))
                 {
                     center += remaining;
                     break;

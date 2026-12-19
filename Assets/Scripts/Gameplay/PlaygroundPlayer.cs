@@ -19,6 +19,7 @@ namespace Overtime
         private Vector3 _spawnPosition;
         private Quaternion _spawnRotation;
         private float _accumulator;
+        private bool _skipSuspendedDelta;
         private CapsuleCollider _capsule;
         private bool _capsuleWasTrigger;
 
@@ -26,11 +27,15 @@ namespace Overtime
         internal PlayerCombat Combat => _combat;
         internal GravityMotor Motor => _motor;
         internal PlaygroundInput Input => _input;
+        internal bool Suspended { get; set; }
         internal CapsuleCollider Capsule => _capsule;
+        internal WeaponPresentation WeaponView { get; private set; }
 
+        internal TemporalProjectileEmitter Projectiles => _temporalDirector?.PlayerProjectiles;
         internal Ray AimRay => _cameraRig.AimRay;
         internal Vector3 AimUp => _cameraRig.AimUp;
         internal bool ReducedMotion => _cameraRig.ReducedMotion;
+        internal double CosmeticWorldTime => _temporalDirector?.WorldTimeline?.Position ?? Time.unscaledTimeAsDouble;
 
         private void Start()
         {
@@ -39,6 +44,7 @@ namespace Overtime
             _cameraRig.ResetView(_spawnRotation);
             _input.UseCombatBindings(_combat != null);
             _combat?.ResetState();
+            WeaponView = GetComponentInChildren<WeaponPresentation>();
 
             if (_temporalDirector != null)
             {
@@ -48,16 +54,27 @@ namespace Overtime
             }
         }
 
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused) return;
+            // In a standalone build the next Update may be after the user returns.
+            _skipSuspendedDelta = !ShiftSettings.RunInBackground;
+            _temporalDirector?.ReleaseWindowInput();
+        }
+
         private void Update()
         {
+            if (Suspended) return;
             _input.Poll();
-            var deltaTime = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+            var elapsed = _skipSuspendedDelta && !ShiftSettings.RunInBackground ? 0f : Time.unscaledDeltaTime;
+            if (ShiftSettings.AllowsSimulation(_input.Focused)) _skipSuspendedDelta = false;
+            var deltaTime = Mathf.Min(elapsed, 0.05f);
             if (_temporalDirector != null)
             {
                 var look = _input.ReadLook(deltaTime);
                 var input = new TemporalInput(Vector2.ClampMagnitude(_input.Move, 1f), look, _input.JumpPressed, _input.JumpHeld, _input.FirePressed, _input.TakeTemporalSelection(), _input.ResetPressed, _input.Focused, _input.FireHeld, _input.ReloadPressed, _input.RechargePressed, _input.WeaponSelection, _input.InteractPressed, _input.MeleePressed, _input.AimHeld);
                 _input.ClearCombatCommands();
-                if (!_temporalDirector.Advance(Time.unscaledDeltaTime, input))
+                if (!_temporalDirector.Advance(elapsed, input))
                 {
                     _input.SuppressFire();
                 }
@@ -65,6 +82,7 @@ namespace Overtime
                 return;
             }
 
+            if (!ShiftSettings.AllowsSimulation(_input.Focused)) return;
             if (_input.ResetPressed)
             {
                 ResetAtSpawn();
@@ -141,13 +159,18 @@ namespace Overtime
 
         internal void Restore(in Snapshot snapshot)
         {
-            _motor.Restore(snapshot.Motor);
+            if (!_motor.Restore(snapshot.Motor)) return;
             _cameraRig.Restore(snapshot.Camera);
             _combat?.Restore(snapshot.Combat);
         }
 
         internal void Preview(in Snapshot older, float fraction)
         {
+            if (older.Motor.Lock != _motor.SurfaceLock)
+            {
+                _cameraRig.ClearPreview();
+                return;
+            }
             _cameraRig.Preview(older.Motor.Position, older.Camera, fraction);
         }
 

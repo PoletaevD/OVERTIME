@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: 3d6381961ab44ff6a1264231e23620b7
+ModelImporter:
+  serializedVersion: 22200
+  meshes:
+    globalScale: 1
+    addColliders: 0
+    useFileScale: 1
+    bakeAxisConversion: 0
+    isReadable: 0
+    preserveHierarchy: 1
+  importAnimation: 0
+  animationType: 0
+  materialImportMode: 1

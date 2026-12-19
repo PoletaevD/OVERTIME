@@ -28,7 +28,7 @@ namespace Overtime
             }
         }
 
-        internal void Signal(GravityCamera camera, Vector3 source, int damage, bool reducedMotion)
+        internal void Signal(GravityCamera camera, Vector3 source, int damage, bool reducedMotion, bool shield = false)
         {
             var bearing = Angle(camera, source);
             var slot = _arcs[0];
@@ -39,7 +39,7 @@ namespace Overtime
                 {
                     free ??= arc;
                 }
-                else if (Mathf.Abs(Mathf.DeltaAngle(Angle(camera, arc.Source), bearing)) < 17f)
+                else if (arc.Shield == shield && Mathf.Abs(Mathf.DeltaAngle(Angle(camera, arc.Source), bearing)) < 17f)
                 {
                     slot = arc;
                     free = null;
@@ -52,7 +52,7 @@ namespace Overtime
                 }
             }
 
-            (free ?? slot).Show(source, bearing, Mathf.Lerp(0.54f, 1f, Mathf.Clamp01(damage / 28f)), reducedMotion);
+            (free ?? slot).Show(source, bearing, Mathf.Lerp(0.54f, 1f, Mathf.Clamp01(damage / 28f)), reducedMotion, shield);
         }
 
         internal void Orient(GravityCamera camera)
@@ -104,6 +104,7 @@ namespace Overtime
 
             internal Vector3 Source { get; private set; }
             internal float Strength { get; private set; }
+            internal bool Shield { get; private set; }
 
             internal Indicator(Image image)
             {
@@ -115,8 +116,11 @@ namespace Overtime
                     .Pause();
             }
 
-            internal void Show(Vector3 source, float bearing, float strength, bool reducedMotion)
+            internal void Show(Vector3 source, float bearing, float strength, bool reducedMotion, bool shield)
             {
+                Shield = shield;
+                // Two concentric arcs on an overflow hit: neither color overwrites the other.
+                _image.rectTransform.sizeDelta=Vector2.one*(shield?252f:284f);
                 Source = source;
                 Orient(bearing);
                 _peak = strength;
@@ -152,7 +156,7 @@ namespace Overtime
             private void SetStrength(float value)
             {
                 Strength = value;
-                _image.color = new Color(1f, 0.16f + value * 0.09f, 0.105f, value);
+                _image.color = Shield ? new Color(.26f,.64f,1f,value) : new Color(1f, 0.16f + value * 0.09f, 0.105f, value);
                 _image.rectTransform.localScale = Vector3.one * Mathf.Lerp(1.075f, 1f, value);
                 _image.enabled = value > 0f;
             }

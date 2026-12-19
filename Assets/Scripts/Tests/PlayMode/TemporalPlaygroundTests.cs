@@ -53,7 +53,7 @@ namespace Overtime.Tests
             var camera = _rig.Capture();
             Tick(60, run);
 
-            Rewind(60);
+            RewindRecorded(60);
             Assert.That(_motor.transform.position, Is.EqualTo(playerPose));
             Assert.That(target.position, Is.EqualTo(targetPose));
             Assert.That(_rig.Capture().Yaw, Is.EqualTo(camera.Yaw));
@@ -70,7 +70,7 @@ namespace Overtime.Tests
             var branchTarget = target.position;
             var branchYaw = _rig.Capture().Yaw;
             Tick(32, newRoute);
-            Rewind(32);
+            RewindRecorded(32);
 
             Assert.That(_motor.transform.position, Is.EqualTo(branchPose));
             Assert.That(target.position, Is.EqualTo(branchTarget));
@@ -89,7 +89,7 @@ namespace Overtime.Tests
             Tick(29);
             var later = _door.transform.localPosition;
             Tick(130);
-            Rewind(159);
+            RewindRecorded(159);
 
             Assert.That(_door.transform.localPosition, Is.EqualTo(midway));
             Release();
@@ -112,7 +112,7 @@ namespace Overtime.Tests
             Assert.That(damaged.activeSelf, Is.True);
 
             var rewindAndFire = new TemporalInput(default, default, false, false, true, true, false);
-            Assert.That(_director.Advance(Step / 2d, rewindAndFire), Is.False);
+            Assert.That(_director.Advance(Step * 0.75d, rewindAndFire), Is.False);
             Assert.That(intact.activeSelf, Is.True);
             Assert.That(damaged.activeSelf, Is.False);
             Assert.That(intact.GetInstanceID(), Is.EqualTo(originalInstance));
@@ -133,14 +133,14 @@ namespace Overtime.Tests
             var beforeExpiry = slot.position;
             Tick(20);
             Assert.That(slot.gameObject.activeSelf, Is.False);
-            Rewind(20);
+            RewindRecorded(20);
             Assert.That(slot.gameObject.activeSelf, Is.True);
             Assert.That(slot.position, Is.EqualTo(beforeExpiry));
             Assert.That(slot.GetInstanceID(), Is.EqualTo(originalInstance));
 
             var trace = slot.GetComponent<LineRenderer>();
             Assert.That(trace.enabled, Is.True);
-            Rewind(170);
+            RewindRecorded(170);
             Assert.That(slot.gameObject.activeSelf, Is.False);
             Release();
             Tick(8);
@@ -215,7 +215,7 @@ namespace Overtime.Tests
             var nextPosition = _motor.transform.position;
             var nextVelocity = _motor.Velocity;
             Tick(11, coast);
-            Rewind(12);
+            RewindRecorded(12);
 
             Assert.That(_motor.transform.position, Is.EqualTo(position));
             Assert.That(_motor.Velocity, Is.EqualTo(velocity));
@@ -230,7 +230,7 @@ namespace Overtime.Tests
             Assert.That(_motor.transform.position, Is.EqualTo(nextPosition));
             Assert.That(_motor.Velocity, Is.EqualTo(nextVelocity));
 
-            Rewind((int)(_director.PlayerTimeline.Cursor - cornerTick));
+            RewindRecorded((int)(_director.PlayerTimeline.Cursor - cornerTick));
             Assert.That(_motor.Transitioning && _motor.Magnetic, Is.True);
             Assert.That(_motor.CurrentTransitionReason, Is.EqualTo(GravityMotor.TransitionReason.InnerCorner));
             Assert.That(_motor.transform.rotation, Is.EqualTo(cornerPose));
@@ -241,7 +241,7 @@ namespace Overtime.Tests
         }
 
         [UnityTest]
-        public IEnumerator NewInputSystemQStartsAndReleasesReset()
+        public IEnumerator NewInputSystemDigitOneStartsAndReleasesReset()
         {
             Tick(120);
             using var synthetic = new SyntheticKeyboard();
@@ -252,7 +252,7 @@ namespace Overtime.Tests
 
             try
             {
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Q));
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Digit1));
                 InputSystem.Update();
                 yield return null;
                 Assert.That(_director.IsRewinding, Is.True);
@@ -295,9 +295,10 @@ namespace Overtime.Tests
                     _director.Advance(elapsed, rewind);
                 }
 
-                Assert.That(_director.PlayerTimeline.Cursor, Is.EqualTo(120));
-                Assert.That(_director.WorldTimeline.Cursor, Is.EqualTo(120));
-                Assert.That(_director.PlayerTimeline.Depth, Is.EqualTo(2d).Within(0.00001d));
+                const int restored = 160; // 120 world ticks/s at authored 4/3 Reset for one real second.
+                Assert.That(_director.PlayerTimeline.Cursor, Is.EqualTo(360 - restored));
+                Assert.That(_director.WorldTimeline.Cursor, Is.EqualTo(360 - restored));
+                Assert.That(_director.PlayerTimeline.Depth, Is.EqualTo(restored * Step).Within(0.00001d));
                 if (frameRate == frameRates[0])
                 {
                     position = _motor.transform.position;
@@ -574,7 +575,7 @@ namespace Overtime.Tests
         public void ModeSwitchesCommitOnlyDepartingReverseTracksAndKeepCursorsIndependent()
         {
             Tick(180);
-            Tick(5, WithMode(TemporalMode.Reset));
+            Rewind(10);
             AssertCursors(170, 170);
 
             Tick(5, WithMode(TemporalMode.Override));
@@ -645,8 +646,8 @@ namespace Overtime.Tests
             Assert.That(_destructible.transform.Find("Intact Target").gameObject.activeSelf, Is.True);
 
             _director.Advance(33d, WithMode(TemporalMode.Reset));
-            Assert.That(_director.PlayerSteps, Is.EqualTo(24));
-            Assert.That(_director.WorldSteps, Is.EqualTo(24));
+            Assert.That(_director.PlayerSteps, Is.EqualTo(16));
+            Assert.That(_director.WorldSteps, Is.EqualTo(16));
         }
 
         [Test]
@@ -675,22 +676,27 @@ namespace Overtime.Tests
 
             try
             {
-                SetKeys(keyboard, Key.Q);
+                SetKeys(keyboard, Key.Digit1);
                 yield return null;
                 Assert.That(_director.Mode, Is.EqualTo(TemporalMode.Reset));
-                SetKeys(keyboard, Key.Q, Key.E);
+                SetKeys(keyboard, Key.Digit1, Key.Digit2);
                 yield return null;
                 Assert.That(_director.Mode, Is.EqualTo(TemporalMode.Override));
-                SetKeys(keyboard, Key.Q, Key.E, Key.C);
+                SetKeys(keyboard, Key.Digit1, Key.Digit2, Key.Digit3);
                 yield return null;
                 Assert.That(_director.Mode, Is.EqualTo(TemporalMode.Recall));
-                SetKeys(keyboard, Key.Q, Key.E, Key.C, Key.LeftShift);
+                SetKeys(keyboard, Key.Digit1, Key.Digit2, Key.Digit3, Key.LeftShift);
                 yield return null;
                 Assert.That(_director.Mode, Is.EqualTo(TemporalMode.BulletTime));
-                SetKeys(keyboard, Key.Q, Key.E);
+                SetKeys(keyboard, Key.Digit1, Key.Digit2, Key.Digit3, Key.LeftShift, Key.RightShift);
+                yield return null;
+                SetKeys(keyboard, Key.Digit1, Key.Digit2, Key.Digit3, Key.RightShift);
+                yield return null;
+                Assert.That(_director.Mode, Is.EqualTo(TemporalMode.BulletTime));
+                SetKeys(keyboard, Key.Digit1, Key.Digit2);
                 yield return null;
                 Assert.That(_director.Mode, Is.EqualTo(TemporalMode.Override));
-                SetKeys(keyboard, Key.Q);
+                SetKeys(keyboard, Key.Digit1);
                 yield return null;
                 Assert.That(_director.Mode, Is.EqualTo(TemporalMode.Reset));
                 input.SendMessage("OnApplicationFocus", false);
@@ -700,7 +706,7 @@ namespace Overtime.Tests
                 yield return null;
                 Assert.That(_director.Mode, Is.EqualTo(TemporalMode.Normal));
                 SetKeys(keyboard);
-                SetKeys(keyboard, Key.Q);
+                SetKeys(keyboard, Key.Digit1);
                 yield return null;
                 Assert.That(_director.Mode, Is.EqualTo(TemporalMode.Reset));
             }
@@ -799,13 +805,28 @@ namespace Overtime.Tests
             }
         }
 
+        private void RewindRecorded(int ticks)
+        {
+            var start = _director.PlayerTimeline.Cursor;
+            var input = new TemporalInput(default, default, false, false, false, true, false);
+            var wall = Step * ticks * 0.75d;
+            while (wall > 0.00000001d)
+            {
+                var chunk = System.Math.Min(wall, Step);
+                _director.Advance(chunk, input);
+                wall -= chunk;
+            }
+
+            Assert.That(_director.PlayerTimeline.Cursor, Is.EqualTo(start - ticks));
+        }
+
         private void Rewind(int ticks)
         {
             var input = WithMode(TemporalMode.Reset);
             while (ticks > 0)
             {
                 var frame = Math.Min(ticks, 20);
-                _director.Advance(frame * Step / 2d, input);
+                _director.Advance(frame * Step / (2f / 1.5f), input);
                 ticks -= frame;
             }
         }
