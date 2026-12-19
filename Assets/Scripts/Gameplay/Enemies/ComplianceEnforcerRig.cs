@@ -127,11 +127,11 @@ namespace Overtime
             _shield.SetPositionAndRotation(pose.position, pose.rotation);
         }
 
-        internal bool MagneticShieldClear(Pose pose, float pitch, int geometry)
+        internal bool MagneticShieldClear(Pose pose, int geometry)
         {
             // Use the real mounted box, not the smaller Enforcer torso. Its
             // broad rim must clear the seam throughout a climb and a wall turn.
-            var rotation = pose.rotation * Quaternion.Euler(-Mathf.Max(0f, pitch - 21f), 0f, 0f);
+            var rotation = pose.rotation;
             var center = pose.position + pose.rotation * _shieldRest + rotation * _shieldCollider.center;
             var half = _shieldCollider.size * .5f - new Vector3(.012f, .039f, .012f);
             return !Physics.CheckBox(center, half, rotation, geometry, QueryTriggerInteraction.Ignore);
@@ -151,9 +151,8 @@ namespace Overtime
 
             var strike = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, BashContact, swing)) *
                 Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(BashContact, BashSwing, swing));
-            var lift = Mathf.Max(0f, state.Pitch - 21f);
             var offset = new Vector3(-0.15f * draw + 0.09f * strike, 0.035f * draw + 0.08f * strike, -0.10f * draw + 0.135f * strike);
-            var rotation = Quaternion.Euler(-lift - 8f * draw - 5f * strike, -17f * draw + 10f * strike, -10f * draw + 8f * strike);
+            var rotation = Quaternion.Euler(-8f * draw - 5f * strike, -17f * draw + 10f * strike, -10f * draw + 8f * strike);
             return new Pose(transform.TransformPoint(_shieldRest + offset), transform.rotation * rotation);
         }
 

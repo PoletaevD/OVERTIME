@@ -351,6 +351,10 @@ namespace Overtime
             {
                 _state.GuardPursuingPlayer = true;
             }
+            if (_director?.PlayerCapsule is { } sourceCapsule)
+            {
+                RememberGoapContact(sourceCapsule.transform.TransformPoint(sourceCapsule.center));
+            }
 
             if (result.Killed)
             {
@@ -374,8 +378,9 @@ namespace Overtime
                 SetHitboxes(false);
             }
 
-            if (!result.Killed && result.Amount >= _health.Maximum * 0.28f)
+            if (!result.Killed && _state.Escalation.HitVoiceRemaining <= 0f)
             {
+                _state.Escalation.HitVoiceRemaining = HitVoiceSeconds;
                 _director?.Sound(_kind == SecurityEnemyKind.WallCrawler ? FieldCue.AuditorHit : FieldCue.GuardHit + (int)_kind, transform.position);
             }
 
@@ -473,7 +478,8 @@ namespace Overtime
             if (_enforcer != null)
             {
                 _state.EnforcerBashCooldown = Mathf.Max(0f, _state.EnforcerBashCooldown - step);
-                if (!TryMagneticTravel(target, capsule.transform.up, step))
+                if (!(UsesGoap ? ExecuteGoapMovement(target, capsule.transform.up, step) :
+                    TryMagneticTravel(target, capsule.transform.up, step)))
                 {
                     SimulateEnforcer(capsule, target, step);
                 }
@@ -484,7 +490,8 @@ namespace Overtime
             else if (_presentation.GuardRig is { } guard)
             {
                 AdvanceGuardReload(guard.Weapon(_state.Loadout).Tuning.Magazine, step);
-                if (!TryMagneticTravel(target, capsule.transform.up, step))
+                if (!(UsesGoap ? ExecuteGoapMovement(target, capsule.transform.up, step) :
+                    TryMagneticTravel(target, capsule.transform.up, step)))
                 {
                     SimulateGuard(guard, target, sawPlayer, step);
                 }
@@ -520,8 +527,7 @@ namespace Overtime
             var angle = Vector3.Angle(transform.forward, heading);
             var turn = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(heading, up), _yawSpeed * step);
             var next = new Pose(transform.position, turn);
-            if (!mounted || _magneticProbe.Valid(next, false) && (_state.EnforcerShieldDropped ||
-                _enforcer.MagneticShieldClear(next, _state.Pitch, _geometry)))
+            if (!mounted || _magneticProbe.Valid(next, false))
             {
                 transform.rotation = turn;
             }
@@ -531,12 +537,6 @@ namespace Overtime
             var lift = Vector3.Dot(aim, up);
             var pitch = Mathf.Atan2(lift, lift > 0f ? Vector3.Dot(aim, transform.forward) : Vector3.ProjectOnPlane(aim, up).magnitude) * Mathf.Rad2Deg;
             pitch = Mathf.MoveTowards(_state.Pitch, Mathf.Clamp(pitch, -21f, 105f), _pitchSpeed * step);
-            if (mounted && !_state.EnforcerShieldDropped &&
-                !_enforcer.MagneticShieldClear(new Pose(transform.position, transform.rotation), pitch, _geometry))
-            {
-                pitch = Mathf.Min(pitch, 21f);
-            }
-
             _state.Pitch = pitch;
             _state.Aim = transform.rotation * Quaternion.Euler(-_state.Pitch, 0f, 0f) * Vector3.forward;
 
@@ -1675,6 +1675,7 @@ namespace Overtime
             internal MillState Mill;
             internal AnnexWreckState Wreck;
             internal EscalationState Escalation;
+            internal GoapMemory Goap;
             internal Vector3 DroneVelocity;
             internal Vector3 DroneDetourVelocity;
             internal float DroneDetourRemaining;

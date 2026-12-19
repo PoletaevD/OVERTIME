@@ -73,6 +73,18 @@ namespace Overtime
         private Vector3 _abilityOrigin;
         private bool _rewardSelection;
 
+        [SerializeField] private bool _useSecurityGoap = true;
+        private SecurityGoapPlanner _securityGoap;
+        internal bool UsesSecurityGoap
+        {
+            get => _useSecurityGoap;
+            set => _useSecurityGoap = value;
+        }
+
+        internal SecurityGoapPlanner SecurityGoap => _securityGoap ??= new SecurityGoapPlanner();
+
+        private void OnDestroy() => _securityGoap?.Dispose();
+
         internal event Action<TemporalMode> ModeChanged;
         internal event Action<TemporalMode, Vector3> AbilityStarted;
         internal event Action<TemporalMode, Vector3> AbilityCompleted;

@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "com.crashkonijn.goap": "https://github.com/crashkonijn/GOAP.git?path=/Package#b9409d7537cf0bba3f6075fe4cc6472f135c522a",
     "com.unity.ai.navigation": "2.0.12",
     "com.unity.cinemachine": "3.1.7",
     "com.unity.collab-proxy": "2.12.4",
