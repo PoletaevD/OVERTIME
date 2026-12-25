@@ -36,9 +36,7 @@ namespace Overtime.Editor
                 image.sprite = definition.Icon;
                 image.preserveAspect = true;
                 Label("Weapon Name", card.transform, new Vector2(24f, 154f), new Vector2(492f, 40f), definition.DisplayName, 32f, s_paper).fontStyle = FontStyles.Bold;
-                var tuning = definition.Tuning;
-                var feature = definition.Type == WeaponType.Scatter ? $"{tuning.Pellets} Р“вЂ” {tuning.Damage} DMG    /    {tuning.Magazine} MAG    /    {tuning.Spread:0}Р’В° SPREAD" : definition.Type == WeaponType.SemiAutomatic ? $"{tuning.Damage} DMG    /    {tuning.Magazine} MAG    /    SEMI-AUTO" : $"{tuning.Damage} DMG    /    {tuning.Magazine} MAG    /    {tuning.Targets} TARGETS";
-                Label("Weapon Specs", card.transform, new Vector2(24f, 117f), new Vector2(492f, 32f), feature, 20f, tint);
+                Label("Weapon Specs", card.transform, new Vector2(24f, 117f), new Vector2(492f, 32f), WeaponSelectionHud.Specs(definition), 20f, tint);
                 var description = Label("Weapon Role", card.transform, new Vector2(24f, 67f), new Vector2(492f, 46f), definition.Description, 19f, s_muted);
                 description.textWrappingMode = TextWrappingModes.Normal;
                 var plate = Panel("Equip Weapon", card.transform, Vector2.zero, new Vector2(24f, 15f), new Vector2(492f, 42f), new Color(0.13f, 0.24f, 0.29f));

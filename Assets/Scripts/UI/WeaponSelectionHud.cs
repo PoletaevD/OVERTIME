@@ -1,4 +1,5 @@
 using DG.Tweening;
+using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
@@ -19,10 +20,22 @@ namespace Overtime
             for (var index = 0; index < _buttons.Length; index++)
             {
                 var choice = index;
+                if (_buttons[index].transform.parent.Find("Weapon Specs")?.GetComponent<TMP_Text>() is { } specs)
+                    specs.text = Specs(_route.SecondaryOptions[index]);
                 _buttons[index].onClick.AddListener(() => { if (_director.ControlledPlayer.Input.Focused) Choose(choice); });
             }
 
             _overlay.gameObject.SetActive(false);
+        }
+
+        internal static string Specs(WeaponDefinition definition)
+        {
+            var tuning = definition.Tuning;
+            var body = Mathf.RoundToInt(tuning.Damage * SecurityEnemy.BodyHitScale);
+            var volley = definition.Type == WeaponType.Scatter ? $"{tuning.Pellets} × {body}" : body.ToString();
+            var feature = definition.Type == WeaponType.Scatter ? $"{tuning.Spread:0}° SPREAD" :
+                definition.Type == WeaponType.SemiAutomatic ? "SEMI-AUTO" : $"{tuning.Targets} TARGETS";
+            return $"{volley} BODY DMG    /    {tuning.Magazine} MAG    /    {feature}";
         }
 
         private void OnDestroy()

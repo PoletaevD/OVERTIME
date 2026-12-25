@@ -158,10 +158,9 @@ namespace Overtime
             _title.text = definition.DisplayName;
             _rarity.text = _hovered.Rarity.ToString().ToUpperInvariant();
             var damage = weapon.CompareDirect(_hovered);
-            var current = _equipped != null ? weapon.CompareDirect(_equipped)
-                : weapon.DamageFor(weapon.ActiveSlot) * weapon.PelletsFor(weapon.ActiveSlot);
+            var current = weapon.DisplayDamageFor(weapon.ActiveSlot);
             var aim = _hovered.AimProfile;
-            _volleyLabel.text = definition.Id == WeaponId.Restructuring ? "PEAK BLAST / CENTRE" : "BASE DMG / VOLLEY";
+            _volleyLabel.text = definition.Id == WeaponId.Restructuring ? "PEAK BLAST / CENTRE" : "BODY DMG / VOLLEY";
             _volley.text = _equipped == null ? $"<b><i>{damage:0.#}</i></b>" : $"<b><i>{damage:0.#}</i></b> <size=70%>vs {current:0.#} held</size>";
             _pattern.text = Behavior(definition.Id);
             _handling.text = $"[RMB]  {aim.FieldOfView:0}°   /   {aim.Transition * 1000f:0} ms     MAG   +{definition.Tuning.MagazinePerLevel} per level";
@@ -173,7 +172,7 @@ namespace Overtime
             _outgoingSlot.text = _replace ? $"SLOT {_destinationSlot+1:00}  /  WILL BE REPLACED" : "SLOT 02  /  AVAILABLE";
             _outgoingName.text = _equipped?.Definition.DisplayName ?? "Empty weapon slot";
             _outgoingStats.text = _equipped==null ? "Your equipped weapon stays" :
-                $"{_equipped.Rarity}   /   {current:0.#} DMG   /   {(_equipped.UnlimitedMagazine ? "\u221e" : weapon.Capacity(_destinationSlot).ToString())} MAG" + (_equipped.HasGlyph ? "   /   GLYPH" : "");
+                $"{_equipped.Rarity}   /   {current:0.#} {CombatWeapon.DisplayDamageLabel(_equipped.Definition.Id)}   /   {(_equipped.UnlimitedMagazine ? "\u221e" : weapon.Capacity(_destinationSlot).ToString())} MAG" + (_equipped.HasGlyph ? "   /   GLYPH" : "");
             _outgoingArt.sprite=_equipped?.Definition.Icon;
             _outgoingArt.enabled=_outgoingArt.sprite!=null;
 

@@ -338,7 +338,7 @@ namespace Overtime
                 if(!string.IsNullOrWhiteSpace(item.Definition.Description))_selectionCopy.text=item.Definition.Description;
                 int slot=gun.HasSecondary?gun.ActiveSlot:1;
                 var magLabel = item.UnlimitedMagazine ? WeaponReadout.UnlimitedDisplay : item.Definition.Tuning.Magazine.ToString();
-                _pair.text=$"{gun.CompareDirect(item):0.#} DMG   /   {magLabel} BASE MAG" +
+                _pair.text=$"{gun.CompareDirect(item):0.#} {CombatWeapon.DisplayDamageLabel(item.Definition.Id)}   /   {magLabel} BASE MAG" +
                     (item.HasGlyph?"   /   GLYPH":"");
                 if(item.Signature != WeaponSignature.None)
                     _selectionCopy.text=$"{LegendaryArmory.Name(item.Signature)} · {LegendaryArmory.Detail(item.Signature)}";

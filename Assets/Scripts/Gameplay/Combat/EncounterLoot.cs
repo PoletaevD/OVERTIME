@@ -193,11 +193,10 @@ namespace Overtime
             }
 
             var damage = _weapon.CompareDirect(instance);
-            var held = _weapon.Instance(_weapon.ActiveSlot);
-            var equippedDamage = held != null ? _weapon.CompareDirect(held) : _weapon.DamageFor(_weapon.ActiveSlot) * _weapon.PelletsFor(_weapon.ActiveSlot);
+            var equippedDamage = _weapon.DisplayDamageFor(_weapon.ActiveSlot);
             var comparison = _weapon.HasSecondary ? $" � replaces {_weapon.ActiveName}" : " � fills slot 2";
             var countLabel = instance.UnlimitedMagazine ? "\u221e" : instance.Stored.Magazine.ToString();
-            return text + $"\n{damage:0.#} BASE / trigger ({equippedDamage:0.#} equipped)   {countLabel} MAG   {AmmoName(definition.Id)}\n[E] PICK UP{comparison}";
+            return text + $"\n{damage:0.#} {CombatWeapon.DisplayDamageLabel(definition.Id)} / trigger ({equippedDamage:0.#} equipped)   {countLabel} MAG   {AmmoName(definition.Id)}\n[E] PICK UP{comparison}";
         }
 
         internal static string AmmoName(WeaponId type)

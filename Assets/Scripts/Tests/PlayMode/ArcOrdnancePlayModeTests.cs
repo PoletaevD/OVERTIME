@@ -230,7 +230,7 @@ namespace Overtime.Tests
             var before = guards.Select(guard => guard.Health.PreciseCurrent).ToArray();
             Assert.That(Shoot(WeaponId.ChainOfCommand, new Ray(s_range, Vector3.forward), damage: 20f), Is.True);
             for (var i = 0; i < 16; i++) _pool.SimulateArc(Tick);
-            Assert.That(before[0] - guards[0].Health.PreciseCurrent, Is.EqualTo(20f).Within(.03f));
+            Assert.That(before[0] - guards[0].Health.PreciseCurrent, Is.EqualTo(14f), "Direct torso hit");
             // The chain attenuation is fractional; the guard resolves its final hit as integer HP.
             Assert.That(ArcProfile.CommandRetention(0), Is.EqualTo(.62f).Within(.0001f));
             Assert.That(before[1] - guards[1].Health.PreciseCurrent, Is.EqualTo(12f));
@@ -241,7 +241,7 @@ namespace Overtime.Tests
             Box(new Vector3(0f, 0f, 3.6f), new Vector3(4f, 4f, .32f));
             Assert.That(Shoot(WeaponId.ChainOfCommand, new Ray(s_range, Vector3.forward), damage: 20f), Is.True);
             for (var i = 0; i < 16; i++) _pool.SimulateArc(Tick);
-            Assert.That(before[0] - guards[0].Health.PreciseCurrent, Is.EqualTo(20f).Within(.03f));
+            Assert.That(before[0] - guards[0].Health.PreciseCurrent, Is.EqualTo(14f), "Direct torso hit");
             Assert.That(guards[1].Health.PreciseCurrent, Is.EqualTo(before[1]));
         }
 

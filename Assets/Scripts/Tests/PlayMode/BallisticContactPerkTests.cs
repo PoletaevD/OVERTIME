@@ -65,6 +65,74 @@ namespace Overtime.Tests
         }
 
         [UnityTest]
+        public IEnumerator LiveHumanoidShotsMatchTheVisibleHeadTorsoAndBothPairsOfLimbs()
+        {
+            var enemy = Enemy("Security Unit", s_origin, Quaternion.identity);
+            enemy.Present(new TemporalTimeline(.03f), TemporalMode.Normal, false);
+            var rig = enemy.GetComponentInChildren<Animator>(true);
+            Vector3 Bone(HumanBodyBones id) => rig.GetBoneTransform(id).position;
+            var up = enemy.transform.up;
+            var forward = enemy.transform.forward;
+            var right = enemy.transform.right;
+            var count = 0;
+            var region = HitRegion.None;
+            _director.DamageConfirmed += (target, point, damage, weak, tint) =>
+            {
+                if (ReferenceEquals(enemy, target)) { count++; region = damage.Region; }
+            };
+            var cases = new[] {
+                ("torso", Bone(HumanBodyBones.Spine), forward, 14),
+                ("head", Bone(HumanBodyBones.Head) + up * .07f, forward, 30),
+                ("left arm", (Bone(HumanBodyBones.LeftUpperArm) + Bone(HumanBodyBones.LeftLowerArm)) * .5f, right, 6),
+                ("right arm", (Bone(HumanBodyBones.RightUpperArm) + Bone(HumanBodyBones.RightLowerArm)) * .5f, -right, 6),
+                ("left leg", (Bone(HumanBodyBones.LeftLowerLeg) + Bone(HumanBodyBones.LeftFoot)) * .5f, forward, 6),
+                ("right leg", (Bone(HumanBodyBones.RightLowerLeg) + Bone(HumanBodyBones.RightFoot)) * .5f, forward, 6)
+            };
+            foreach (var (zone, point, direction, expected) in cases)
+            {
+                var before = count;
+                Assert.That(Fire(enemy, point, direction, 20), Is.EqualTo(expected), zone);
+                Assert.That(region, Is.EqualTo(zone == "head" ? HitRegion.Head : zone == "torso" ? HitRegion.Body :
+                    zone.Contains("arm") ? HitRegion.Arm : HitRegion.Leg));
+                Assert.That(count - before, Is.EqualTo(1), $"{zone}: a shot must apply once");
+            }
+            Assert.That(System.Array.Exists(Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None),
+                label => label.name == "Impact Readout" && label.text == "HEAD 30"), Is.True, "Visible HUD confirms headshot");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator WeaponTriggerMatchesCardForBodyAndKeepsRobotDamageUnscaled()
+        {
+            var enemy = Enemy("Security Unit", s_origin, Quaternion.identity);
+            enemy.Present(new TemporalTimeline(.03f), TemporalMode.Normal, false);
+            var drone = Enemy("Surveillance Drone", s_origin + Vector3.right * 5, Quaternion.identity);
+            foreach (var id in new[] { WeaponId.Directive, WeaponId.Compliance })
+            {
+                Assert.That(_route.DebugLootWeapon(id, WeaponRarity.Common, 0, 917, true), Is.True);
+                var gun = _route.Weapon;
+                var pool = _director.PlayerProjectiles;
+                var item = gun.Instance(gun.ActiveSlot);
+                foreach (var target in new[] { enemy, drone })
+                {
+                    var aim = target == drone ? drone.Body.bounds.center :
+                        enemy.GetComponentInChildren<Animator>().GetBoneTransform(HumanBodyBones.Spine).position;
+                    var ray = new Ray(aim - Vector3.forward * 2.4f, Vector3.forward);
+                    gun.Simulate(1d, false, false, true, ray, Vector3.up, pool);
+                    var hp = target.Health.PreciseCurrent;
+                    var ammo = gun.Magazine;
+                    gun.Simulate(TemporalTimeline.TickDuration, true, false, true, ray, Vector3.up, pool, fireHeld: true);
+                    Assert.That(gun.Magazine, Is.EqualTo(ammo - 1), id + ": real accepted trigger");
+                    for (int i = 0; i < 180 && pool.ActiveCount > 0; i++) pool.Simulate((float)TemporalTimeline.TickDuration);
+                    var expected = target == enemy ? gun.CompareDirect(item) : Mathf.RoundToInt(gun.BaseDamage(item.Definition));
+                    Assert.That(hp - target.Health.PreciseCurrent, Is.EqualTo(expected), id + ": " + target.Kind);
+                    target.Health.RestorePrecise(hp);
+                }
+            }
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator ActualProjectilesUseEveryRankAndTheEnemyWallFrame()
         {
             var body = Enemy("Security Unit", s_origin, Quaternion.Euler(0f, 20f, 90f));
@@ -77,9 +145,9 @@ namespace Overtime.Tests
                 var rear = Fire(body, target, body.transform.forward, 20);
                 var front = Fire(body, target, -body.transform.forward, 20);
                 var side = Fire(body, target, body.transform.right, 20);
-                Assert.That(rear, Is.EqualTo(20 + 5 * rank), $"rear rank {rank}");
-                Assert.That(front, Is.EqualTo(20), $"front rank {rank}");
-                Assert.That(side, Is.EqualTo(20), $"side rank {rank}");
+                Assert.That(rear, Is.EqualTo(Mathf.RoundToInt(14f * (1f + .25f * rank))), $"rear rank {rank}");
+                Assert.That(front, Is.EqualTo(14), $"front rank {rank}");
+                Assert.That(side, Is.EqualTo(6), $"side rank {rank}: the near arm occludes the torso and gets no rear bonus");
             }
             yield return null;
         }
@@ -103,8 +171,46 @@ namespace Overtime.Tests
             Assert.That(Fire(body, target, incoming, 20), Is.Zero, "A real nearer wall wins");
             wall.enabled = false;
             Physics.SyncTransforms();
-            Assert.That(Fire(body, target, incoming, 20), Is.EqualTo(35f));
+            Assert.That(Fire(body, target, incoming, 20), Is.EqualTo(24f));
             Assert.That(_director.DamageTarget(body, body.Body, 20f, out _, true, target).Amount, Is.EqualTo(20));
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator DelayedPhysicalEchoUsesTheVisibleHeadWithoutCollectingTheRearPerk()
+        {
+            _director.ControlledPlayer.PlaceAt(s_origin, Quaternion.identity);
+            _director.SealHistory();
+            var aim = _director.ReadArcPose(ArcProfile.LookbackTicks).Aim;
+            var target = Enemy("Security Unit", aim.GetPoint(3), Quaternion.LookRotation(aim.direction));
+            var head = target.GetComponentInChildren<Animator>().GetBoneTransform(HumanBodyBones.Head);
+            target.transform.position += aim.GetPoint(3) - (head.position + target.transform.up * .07f);
+            var perks = _route.Progression.Build;
+            for (int i = 0; i < 3; i++) Assert.That(perks.Acquire(perks.CatalogDefinition(UpgradeId.RearOffice)), Is.True);
+            var pool = _director.PlayerProjectiles;
+            var profile = new ProjectileBallistics(WeaponId.Overtime, 1, 0, 0, 0, 0, 0, 0, 0);
+            var hp = target.Health.PreciseCurrent;
+            Assert.That(pool.TryLaunchVolley(new Ray(aim.origin, -aim.direction), Vector3.up, Vector3.zero,
+                50f, 2f, 8f, .013f, 20f, Physics.DefaultRaycastLayers, false, false, profile, 1, 0, 0, 0), Is.True);
+            for (int i = 0; i < 190 && pool.ActiveCount != 0; i++) pool.SimulateArc((float)TemporalTimeline.TickDuration);
+            Assert.That(hp - target.Health.PreciseCurrent, Is.EqualTo(Mathf.RoundToInt(20f * ArcProfile.EchoSecondary * 1.5f)));
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator ShotZonesFollowDeploymentAndDoNotFillEmptySpaceInTheOldHull()
+        {
+            var enemy = Enemy("Security Unit", s_origin, Quaternion.identity);
+            enemy.Present(new TemporalTimeline(.03f), TemporalMode.Normal, false);
+            var head = enemy.GetComponentInChildren<Animator>().GetBoneTransform(HumanBodyBones.Head).position + Vector3.up * .07f;
+            var hull = (BoxCollider)enemy.Body;
+            var corner = hull.transform.TransformPoint(hull.center + Vector3.Scale(hull.size, new Vector3(.46f, -.39f, 0f)));
+            Assert.That(hull.bounds.Contains(corner), Is.True);
+            Assert.That(Fire(enemy, corner, Vector3.forward, 20), Is.Zero, "A near miss inside the old box is still a miss");
+            enemy.SetEncounterReady(false);
+            Assert.That(Fire(enemy, head, Vector3.forward, 20), Is.Zero);
+            enemy.SetEncounterReady(true);
+            Assert.That(Fire(enemy, head, Vector3.forward, 20), Is.EqualTo(30));
             yield return null;
         }
 
@@ -118,6 +224,10 @@ namespace Overtime.Tests
             Assert.That(target.SpawnShield, Is.Not.Null);
             var shieldTarget = target.SpawnShield.bounds.center;
             Assert.That(Fire(target, shieldTarget, -target.transform.forward, 20), Is.Zero);
+            var rig = target.GetComponentInChildren<Animator>(true);
+            var leg = Vector3.Lerp(rig.GetBoneTransform(HumanBodyBones.RightLowerLeg).position,
+                rig.GetBoneTransform(HumanBodyBones.RightFoot).position, .5f);
+            Assert.That(Fire(target, leg, -target.transform.right, 20), Is.EqualTo(6), "Exposed enforcer leg at the side");
             var core = target.transform.Find("Exposed Rear Power Cell");
             Assert.That(core, Is.Not.Null);
             var rayBack = new Ray(core.position - target.transform.forward * 2.4f, target.transform.forward);

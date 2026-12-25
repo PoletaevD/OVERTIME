@@ -39,18 +39,22 @@ namespace Overtime
         internal void RestorePrecise(float value) => PreciseCurrent = Mathf.Clamp(value, 0f, Maximum);
     }
 
+    internal enum HitRegion { None, Body, Head, Arm, Leg }
+
     internal readonly struct DamageResult
     {
         internal readonly float PreciseAmount;
         internal int Amount => Mathf.CeilToInt(PreciseAmount);
         internal readonly bool Killed;
         internal readonly bool Absorbed;
+        internal readonly HitRegion Region;
 
-        internal DamageResult(float amount, bool killed, bool absorbed = false)
+        internal DamageResult(float amount, bool killed, bool absorbed = false, HitRegion region = HitRegion.None)
         {
             PreciseAmount = amount;
             Killed = killed;
             Absorbed = absorbed;
+            Region = region;
         }
     }
 }

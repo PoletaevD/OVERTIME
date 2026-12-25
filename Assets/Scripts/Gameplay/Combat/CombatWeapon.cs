@@ -245,18 +245,24 @@ namespace Overtime
         internal float BaseDamage(WeaponDefinition definition) => (definition?.Tuning ?? _fallback).Damage * (1f + Bonus(UpgradeId.GeneralDamage));
         internal float DamageFor(int slot) => BaseDamage(Definition(slot));
 
-        // Unconditional raw output of one pull, with no critical hits, range bonus,
+        internal static string DisplayDamageLabel(WeaponId id) => id == WeaponId.Restructuring ? "BLAST DMG" : "BODY DMG";
+        private static float DisplayPellet(WeaponId id, float amount) => id == WeaponId.Restructuring ? amount
+            : Mathf.RoundToInt(amount * SecurityEnemy.BodyHitScale);
+        internal float DisplayDamageFor(int slot) => Instance(slot) is { } item ? CompareDirect(item)
+            : DisplayPellet(Definition(slot)?.Id ?? WeaponId.Compliance, DamageFor(slot)) * Tuning(slot).Pellets;
+
+        // Unconditional humanoid body output of one pull (blast peak for the fuse), with no range bonus,
         // temporary protocol, last-round bonus or follow-up link/echo assumed.
         internal float CompareDirect(WeaponInstance item)
         {
             if (item == null) return 0f;
             var slug = item.Modifier(WeaponModifier.SlugConversion);
-            var volley = slug > 0f ? SlugImpact(slug,item.Definition.Tuning.Pellets) : item.Definition.Tuning.Pellets;
+            var pellets = slug > 0f ? 1 : item.Definition.Tuning.Pellets;
             var primaryShare = item.Definition.Id == WeaponId.Overtime ? ArcProfile.EchoPrimary : 1f;
             var coefficient = WeaponModCatalog.DirectMultiplier(item.Payload);
-            volley = slug > 0f ? volley * coefficient : volley - 1f + coefficient;
             var ammo = item.Modifier(WeaponModifier.MagneticRounds) > 0f ? TemporalProjectileEmitter.SmartAmmoDamage : 1f;
-            return BaseDamage(item.Definition) * volley * primaryShare * ammo;
+            var amount = BaseDamage(item.Definition) * SlugImpact(slug, item.Definition.Tuning.Pellets) * primaryShare * ammo;
+            return DisplayPellet(item.Definition.Id, amount * coefficient) + (pellets - 1) * DisplayPellet(item.Definition.Id, amount);
         }
         internal float PelletsFor(int slot) => Instance(slot)?.Modifier(WeaponModifier.SlugConversion) is > 0f and var slug
             ? SlugImpact(slug,Tuning(slot).Pellets) : Tuning(slot).Pellets;

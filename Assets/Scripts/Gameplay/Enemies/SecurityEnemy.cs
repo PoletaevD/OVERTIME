@@ -92,6 +92,11 @@ namespace Overtime
         private EnforcerNavigation _enforcerNavigation;
         private EnforcerNavigation _guardNavigation;
 
+        private Dictionary<Collider, HitRegion> _hitRegions;
+        internal const float BodyHitScale = .7f;
+        internal bool IsBallisticProxy(Collider col) => _hitRegions != null && (col == _body || col == _coverUpper);
+        internal bool IsBallisticZone(Collider col) => _hitRegions != null && _hitRegions.ContainsKey(col);
+
         internal SecurityEnemyKind Kind => _kind;
         internal bool EncounterReady => _encounterReady;
         internal float InstabilityRemaining => _state.InstabilityRemaining;
@@ -204,6 +209,9 @@ namespace Overtime
         internal override void Initialize(int capacity)
         {
             InitializeCoverHitbox();
+            if (_hitRegions == null && _plant == null && _machine == null &&
+                (_presentation?.GuardRig != null || _enforcer != null) && GetComponentInChildren<Animator>(true) is { isHuman: true } rig)
+                _hitRegions = SecurityGuardRagdoll.BuildHitRegions(rig, _body.gameObject.layer);
             if (_kind == SecurityEnemyKind.WallCrawler)
             {
                 _crawlerNavigation ??= new WallCrawlerNavigation();
@@ -403,10 +411,12 @@ namespace Overtime
         private DamageResult HitResolved(Collider collider, float amount, float directMultiplier, bool reducedMotion,
             out bool weakPoint, out float stockAmount)
         {
+            var region = HitRegion.None;
+            _hitRegions?.TryGetValue(collider, out region);
             stockAmount = 0f;
             weakPoint = _weakPoint != null && collider == _weakPoint;
             var coverHit = _coverUpper != null && collider == _coverUpper && _coverUpper.enabled;
-            if ((_stagedEncounter && !_encounterReady) || (!weakPoint && collider != _body && !coverHit))
+            if ((_stagedEncounter && !_encounterReady) || (!weakPoint && collider != _body && !coverHit && region == HitRegion.None))
             {
                 return default;
             }
@@ -417,7 +427,14 @@ namespace Overtime
             }
 
             var vulnerability = _state.InstabilityRemaining > 0f ? 1f + _state.InstabilityMagnitude : 1f;
-            var baseDamage = amount * vulnerability * AnnexVulnerability() * FieldOrders.DamageScale(Order, weakPoint)
+            var regionScale = region switch
+            {
+                HitRegion.Head => 1.5f,
+                HitRegion.Arm or HitRegion.Leg => .3f,
+                HitRegion.Body => BodyHitScale,
+                _ => 1f
+            };
+            var baseDamage = amount * regionScale * vulnerability * AnnexVulnerability() * FieldOrders.DamageScale(Order, weakPoint)
                 * (weakPoint ? _weakPointMultiplier : 1f);
             if (InterceptEscalationHit(amount, reducedMotion))
             {
@@ -434,6 +451,11 @@ namespace Overtime
                 return result;
             }
 
+            if (region != HitRegion.None)
+            {
+                weakPoint |= region == HitRegion.Head;
+                result = new DamageResult(result.PreciseAmount, result.Killed, region: region);
+            }
             ShowCombatReadout(reducedMotion);
             _state.FieldRepairCharge = 0f;
             if (_machine != null) InterruptMachine();
@@ -1774,6 +1796,8 @@ namespace Overtime
                 _combatReadout?.Hide();
             }
             _body.enabled = alive;
+            if (_hitRegions != null)
+                foreach (var zone in _hitRegions.Keys) zone.enabled = alive;
             ApplyCoverHitboxes(alive);
             if (_weakPoint != null)
             {

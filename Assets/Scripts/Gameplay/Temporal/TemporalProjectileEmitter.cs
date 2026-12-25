@@ -404,7 +404,9 @@ namespace Overtime
             // Keep collision on the aim line. A blocked launch remains at the eye
             // and resolves on the first swept physics step.
             var origin = aim.origin;
-            if (!FindOverlap(origin, radius, layers, owner, out _, out _, out var overlapFull) && !overlapFull && !FindHit(origin, radius, aim.direction, ReticleStartAdvance, layers, owner, out _, out var castFull) && !castFull)
+            var zones = _playerPool && !ballistics.Melee && arc.Kind != ArcKind.Fuse;
+            if (!FindOverlap(origin, radius, layers, owner, out _, out _, out var overlapFull, zones: zones) && !overlapFull &&
+                !FindHit(origin, radius, aim.direction, ReticleStartAdvance, layers, owner, out _, out var castFull, zones: zones) && !castFull)
             {
                 origin = aim.GetPoint(ReticleStartAdvance);
             }
@@ -810,13 +812,15 @@ namespace Overtime
         private bool FindImpact(in Projectile projectile, float distance, int layers, out Collider collider, out Vector3 point, out Vector3 normal, out float travelled)
         {
             travelled = 0f;
-            if (FindOverlap(projectile.Position, projectile.Radius, layers, projectile.Owner, out collider, out point, out var overlapFull, projectile.Targets, projectile.RoomExclusions) || overlapFull)
+            var zones = _playerPool && !projectile.Ballistics.Melee && !projectile.PiercingKnifeWave &&
+                (projectile.Ballistics.Arc != ArcKind.Fuse || projectile.FuseSide);
+            if (FindOverlap(projectile.Position, projectile.Radius, layers, projectile.Owner, out collider, out point, out var overlapFull, projectile.Targets, projectile.RoomExclusions, zones) || overlapFull)
             {
                 normal = (projectile.Position - point).normalized;
                 return true;
             }
 
-            if (FindHit(projectile.Position, projectile.Radius, projectile.Direction, distance, layers, projectile.Owner, out var hit, out var castFull, projectile.Targets, projectile.RoomExclusions) || castFull)
+            if (FindHit(projectile.Position, projectile.Radius, projectile.Direction, distance, layers, projectile.Owner, out var hit, out var castFull, projectile.Targets, projectile.RoomExclusions, zones) || castFull)
             {
                 collider = hit.collider;
                 point = hit.point;
@@ -1347,7 +1351,7 @@ namespace Overtime
             return !blocked;
         }
 
-        private bool FindHit(Vector3 origin, float radius, Vector3 direction, float distance, int layers, Transform owner, out RaycastHit closest, out bool full, ProjectileTargets targets = default, RoomTargetMask exclusions = default)
+        private bool FindHit(Vector3 origin, float radius, Vector3 direction, float distance, int layers, Transform owner, out RaycastHit closest, out bool full, ProjectileTargets targets = default, RoomTargetMask exclusions = default, bool zones = false)
         {
             closest = default;
             full = false;
@@ -1356,7 +1360,8 @@ namespace Overtime
                 return false;
             }
 
-            var count = radius > 0f ? Physics.SphereCastNonAlloc(origin, radius, direction, _sweepHits, distance, layers, QueryTriggerInteraction.Ignore) : Physics.RaycastNonAlloc(origin, direction, _sweepHits, distance, layers, QueryTriggerInteraction.Ignore);
+            var triggers = zones ? QueryTriggerInteraction.Collide : QueryTriggerInteraction.Ignore;
+            var count = radius > 0f ? Physics.SphereCastNonAlloc(origin, radius, direction, _sweepHits, distance, layers, triggers) : Physics.RaycastNonAlloc(origin, direction, _sweepHits, distance, layers, triggers);
             full = count == _sweepHits.Length;
             if (full)
             {
@@ -1368,7 +1373,7 @@ namespace Overtime
             for (var index = 0; index < count; index++)
             {
                 var candidate = _sweepHits[index];
-                if (candidate.distance <= best && IsValid(candidate.collider, owner, targets, exclusions) && (candidate.distance < best || candidate.collider.TryGetComponent<CombatShield>(out _)))
+                if (candidate.distance <= best && IsValid(candidate.collider, owner, targets, exclusions, zones) && (candidate.distance < best || candidate.collider.TryGetComponent<CombatShield>(out _)))
                 {
                     closest = candidate;
                     best = candidate.distance;
@@ -1378,9 +1383,9 @@ namespace Overtime
             return closest.collider != null;
         }
 
-        private bool FindOverlap(Vector3 origin, float radius, int layers, Transform owner, out Collider closest, out Vector3 point, out bool full, ProjectileTargets targets = default, RoomTargetMask exclusions = default)
+        private bool FindOverlap(Vector3 origin, float radius, int layers, Transform owner, out Collider closest, out Vector3 point, out bool full, ProjectileTargets targets = default, RoomTargetMask exclusions = default, bool zones = false)
         {
-            var count = Physics.OverlapSphereNonAlloc(origin, radius, _overlaps, layers, QueryTriggerInteraction.Ignore);
+            var count = Physics.OverlapSphereNonAlloc(origin, radius, _overlaps, layers, zones ? QueryTriggerInteraction.Collide : QueryTriggerInteraction.Ignore);
             closest = null;
             point = origin;
             full = count == _overlaps.Length;
@@ -1392,7 +1397,7 @@ namespace Overtime
             for (var index = 0; index < count; index++)
             {
                 var candidate = _overlaps[index];
-                if (!IsValid(candidate, owner, targets, exclusions))
+                if (!IsValid(candidate, owner, targets, exclusions, zones))
                 {
                     continue;
                 }
@@ -1410,7 +1415,7 @@ namespace Overtime
             return closest != null;
         }
 
-        private bool IsValid(Collider collider, Transform owner, ProjectileTargets targets, RoomTargetMask exclusions)
+        private bool IsValid(Collider collider, Transform owner, ProjectileTargets targets, RoomTargetMask exclusions, bool zones = false)
         {
             var capsule = _combatDirector.PlayerCapsule;
             if (collider == capsule)
@@ -1424,6 +1429,11 @@ namespace Overtime
             }
 
             var target = collider.GetComponentInParent<ICombatDamageable>();
+            if (zones)
+            {
+                if (collider.isTrigger && (target is not SecurityEnemy human || !human.IsBallisticZone(collider))) return false;
+                if (target is SecurityEnemy enemy && enemy.IsBallisticProxy(collider)) return false;
+            }
             if (_playerPool && collider.TryGetComponent<CombatShield>(out _))
             {
                 return true;

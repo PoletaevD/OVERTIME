@@ -147,7 +147,7 @@ namespace Overtime
             GUILayout.BeginArea(new Rect(rect.x + 12f, rect.y + 25f, rect.width - 24f, rect.height - 26f));
             _weaponScroll = GUILayout.BeginScrollView(_weaponScroll);
             GUILayout.Label($"{definition.Title}   {progression.Build.Level(definition.Id)}/{definition.MaxLevel}    SEED {progression.Seed}");
-            GUILayout.Label($"DMG {gun.EffectiveDamage}   RPM {gun.RoundsPerMinute(_director.Mode):0}   MAG {gun.MagazineCapacity}   RELOAD {gun.ReloadSeconds:0.00}s   BOLT {gun.ProjectileSpeed(_director.Mode):0.0}m/s");
+            GUILayout.Label($"{CombatWeapon.DisplayDamageLabel(gun.ActiveDefinition?.Id ?? WeaponId.Compliance)} {gun.DisplayDamageFor(gun.ActiveSlot):0.#}   RPM {gun.RoundsPerMinute(_director.Mode):0}   MAG {gun.MagazineCapacity}   RELOAD {gun.ReloadSeconds:0.00}s   BOLT {gun.ProjectileSpeed(_director.Mode):0.0}m/s");
             GUILayout.Label($"CHRONO {energy.Current:0.0}/{energy.Maximum:0}   1 {energy.Cost(TemporalMode.Reset):0.##}   2 {energy.Cost(TemporalMode.Override):0.##}   3 {energy.Cost(TemporalMode.Recall):0.##}   SHIFT {energy.Cost(TemporalMode.BulletTime):0.##}");
             GUILayout.Label($"KIN {buffs.Kinetic:0.0}   FEED {buffs.AutoFeed:0.0}   DRAFT {buffs.SecondDraft:0.0}   QA {buffs.QualityAssurance:0.0}   EXP {buffs.ExploitWindow:0.0}   SAFE {buffs.SafeReturn:0.0}");
             var pool = _director.PlayerProjectiles;

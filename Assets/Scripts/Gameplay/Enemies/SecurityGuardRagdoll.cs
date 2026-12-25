@@ -39,6 +39,39 @@ namespace Overtime
             (HumanBodyBones.RightFoot, Joint.RightKnee, Joint.None, 0.105f)
         };
 
+        // Query-only volumes follow the same animated bones as the visible guard and enforcer.
+        internal static System.Collections.Generic.Dictionary<Collider, HitRegion> BuildHitRegions(Animator rig, int layer)
+        {
+            var zones = new System.Collections.Generic.Dictionary<Collider, HitRegion>(s_joints.Length);
+            for (var i = 0; i < s_joints.Length; i++)
+            {
+                var joint = s_joints[i];
+                var bone = rig.GetBoneTransform(joint.Bone);
+                var tip = joint.Tip != Joint.None ? rig.GetBoneTransform(s_joints[(int)joint.Tip].Bone) : null;
+                var region = (Joint)i switch
+                {
+                    Joint.Head => HitRegion.Head,
+                    Joint.LeftArm or Joint.LeftElbow or Joint.LeftHand or Joint.RightArm or Joint.RightElbow or Joint.RightHand => HitRegion.Arm,
+                    Joint.LeftLeg or Joint.LeftKnee or Joint.LeftFoot or Joint.RightLeg or Joint.RightKnee or Joint.RightFoot => HitRegion.Leg,
+                    _ => HitRegion.Body
+                };
+                var volume = new GameObject("Shot: " + joint.Bone) { layer = layer };
+                var mount = volume.transform;
+                mount.SetParent(bone, false);
+                var axis = tip != null ? tip.position - bone.position : Vector3.zero;
+                mount.position = bone.position + axis * .5f + (region == HitRegion.Head ? rig.transform.up * .07f : Vector3.zero);
+                if (axis.sqrMagnitude > .000001f) mount.rotation = Quaternion.FromToRotation(Vector3.up, axis);
+                // FBX bone units need not be metres; the existing ragdoll radii are world-space.
+                var collider = volume.AddComponent<CapsuleCollider>();
+                var scale = mount.lossyScale;
+                collider.radius = joint.Radius / Mathf.Max(.0001f, Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z)));
+                collider.height = Mathf.Max(joint.Radius * 2f, axis.magnitude + joint.Radius) / Mathf.Max(.0001f, Mathf.Abs(scale.y));
+                collider.isTrigger = true;
+                zones.Add(collider, region);
+            }
+            return zones;
+        }
+
         private static readonly (Joint A, Joint B)[] s_braces =
         {
             (Joint.LeftLeg, Joint.RightLeg),

@@ -204,7 +204,7 @@ namespace Overtime
             view.Label.color=active?Power:Muted;
             view.Name.text=item?.Definition.DisplayName ?? "Empty weapon slot";
             view.Art.sprite=item?.Definition.Icon;view.Art.enabled=view.Art.sprite!=null;
-            view.Stats.text=item==null?"":$"{gun.CompareDirect(item):0.#} DMG   /   {cap} MAG   /   {gun.ReloadFor(i):0.##}s RELOAD";
+            view.Stats.text=item==null?"":$"{gun.CompareDirect(item):0.#} {CombatWeapon.DisplayDamageLabel(item.Definition.Id)}   /   {cap} MAG   /   {gun.ReloadFor(i):0.##}s RELOAD";
             if(item==null) {view.Mods.text="Pick up a weapon to fill this slot";return;}
             _detail.Clear();
             if(item.HasGlyph) _detail.Append(GlyphModule.ModifierName);

@@ -56,7 +56,7 @@ namespace Overtime
             Slot entry = null;
             foreach (var slot in _slots)
             {
-                if (slot.Open && slot.Target == target && Time.unscaledTime - slot.Start <= 0.075f)
+                if (slot.Open && slot.Target == target && slot.Region == damage.Region && Time.unscaledTime - slot.Start <= 0.075f)
                 {
                     entry = slot;
                     break;
@@ -64,12 +64,21 @@ namespace Overtime
             }
 
             entry ??= Begin(target, point);
+            entry.Region = damage.Region;
             entry.Amount += damage.PreciseAmount;
             entry.Weak |= weak;
             var armored = target is ExecutorBossController boss && boss.State.ArmoredHit && !entry.Weak;
             entry.Label.color = entry.Weak ? new Color(1f, 0.81f, 0.37f) : color;
             entry.Label.fontSize = entry.Weak ? 41f : armored ? 21f : 32f;
-            entry.Label.SetText(damage.Killed ? "{0:0}!" : armored ? "{0:0.00}" : "{0:0}", entry.Amount);
+            var label = entry.Region switch
+            {
+                HitRegion.Head => "HEAD {0:0}",
+                HitRegion.Body => "BODY {0:0}",
+                HitRegion.Arm => "ARM {0:0}",
+                HitRegion.Leg => "LEG {0:0}",
+                _ => armored ? "{0:0.00}" : "{0:0}"
+            };
+            entry.Label.SetText(damage.Killed ? label + "!" : label, entry.Amount);
         }
 
         private Slot Begin(ICombatDamageable target, Vector3 point)
@@ -80,6 +89,7 @@ namespace Overtime
             slot.Point = point;
             slot.Target = target;
             slot.Amount = 0;
+            slot.Region = HitRegion.None;
             slot.Weak = false;
             slot.Open = true;
             slot.Label.gameObject.SetActive(true);
@@ -133,6 +143,7 @@ namespace Overtime
             internal Vector3 Point;
             internal float Start;
             internal float Amount;
+            internal HitRegion Region;
             internal bool Weak;
             internal bool Open;
 
