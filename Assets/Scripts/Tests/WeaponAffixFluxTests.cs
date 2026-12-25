@@ -18,7 +18,8 @@ namespace Overtime.Tests
             {
                 var fx = WeaponAffixVfx.Describe(modifier);
                 var slot = WeaponModCatalog.Slot(modifier);
-                var declared = slot == WeaponModSlot.Optic || slot == WeaponModSlot.Handling ?
+                var declared = slot is WeaponModSlot.Optic or WeaponModSlot.Handling or
+                    WeaponModSlot.ReloadDamage or WeaponModSlot.ReloadImpulse ?
                     AffixFluxChannel.Aura : AffixFluxChannel.Muzzle;
                 Assert.That(fx.Channel, Is.EqualTo(declared), modifier.ToString());
                 Assert.That(fx.Profile, Is.Not.Null.And.Not.Empty, modifier.ToString());
@@ -36,8 +37,8 @@ namespace Overtime.Tests
             }
 
             Assert.That(styles.Count, Is.EqualTo(WeaponAffixVfx.IdCount));
-            Assert.That(muzzle, Is.EqualTo(14));
-            Assert.That(aura, Is.EqualTo(7));
+            Assert.That(muzzle, Is.EqualTo(15));
+            Assert.That(aura, Is.EqualTo(9));
             Assert.That(WeaponAffixVfx.Describe((WeaponModifier)99).Channel, Is.EqualTo(AffixFluxChannel.None));
             var shader = Resources.Load<Shader>("MERIDIAN Affix Flux");
             Assert.That(shader, Is.Not.Null);
