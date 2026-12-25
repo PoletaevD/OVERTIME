@@ -14,7 +14,7 @@ namespace Overtime
 
         internal RoomDefinition LegacyRegistrar { get; private set; }
 
-        internal RoutePlan Compose(RoutePlan security, RoomDefinition[] library, int seed)
+        internal RoutePlan Compose(RoutePlan security, RoomDefinition[] library, int seed, bool contracts = false)
         {
             var rng = new System.Random(unchecked(seed ^ 0x414E4E58));
             var levels = new List<IReadOnlyList<RouteNode>>(SecurityLength + AnnexLength);
@@ -89,7 +89,34 @@ namespace Overtime
             levels.Add(new[] { Issue("processing","seal","Checksum Gate","Last supply stop. The next floor has gone off air.",RoomReward.MedicalSupplies,quiet:true) });
             LegacyRegistrar = Annex("atrium", "registrar", "Office of the Registrar", "An Annex keeper bound to the record clock.", true);
             levels.Add(new[] { Issue("atrium", "dead-air", "DEAD AIR", "Follow the broadcast into a sphere. Bring its signal back on-beat.", RoomReward.None, quiet: true) });
-            return new RoutePlan(levels.ConvertAll(level => new List<RouteNode>(level).ToArray()).ToArray());
+            var plan = new RoutePlan(levels.ConvertAll(level => new List<RouteNode>(level).ToArray()).ToArray());
+            if (!contracts) return plan;
+            var alternateRng = new System.Random(unchecked(seed ^ 0x42595053));
+            return RoomRewardChoices.Build(plan, seed, (original, index) =>
+            {
+                // Surprise side room, not a reskin of the same approach. Keep the same
+                // authored opening size and a valid depth (Act II has its own identity pool).
+                var alternatives = new List<RoomDefinition>();
+                var fresh = new List<RoomDefinition>();
+                foreach (var room in library)
+                {
+                    if (room == null || room.IsQuiet || room.Prefab == original.Room.Prefab ||
+                        room.Category is RoomCategory.Entry or RoomCategory.Containment or RoomCategory.Executor ||
+                        room.Prefab.SocketOpening != original.Room.Prefab.SocketOpening || room.Variants.Length == 0) continue;
+                    if (original.Deck==1 && !room.AllowsDepth(Mathf.Clamp(index+1,2,4))) continue;
+                    alternatives.Add(room);
+                    if (!used.Contains(room.Id)) fresh.Add(room);
+                }
+                var pool = fresh.Count>0 ? fresh : alternatives;
+                if (pool.Count==0)
+                    throw new InvalidOperationException("No compatible side room for "+original.Room.Id);
+                var template = pool[alternateRng.Next(pool.Count)];
+                used.Add(template.Id);
+                var variant = Mathf.Clamp(original.Variant,0,template.Variants.Length-1);
+                var side = original.Deck==2 ? Annex(template.Id,"branch-"+index+"-"+template.Id,
+                    "Annex / "+template.Title,template.Description) : template;
+                return new RouteNode(original.Id+100000, original.Depth, side,variant,RoomReward.None, original.Deck);
+            });
         }
 
         public void Dispose()

@@ -685,7 +685,7 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void PerkLandingNeedsRealDetachAndARealFloorAndDoesNotRepeat()
+        public void SurfaceBlastNeedsConfirmedSupportAndArmsOneDelayedProcPerChange()
         {
             var catalog = AssetDatabase.LoadAssetAtPath<RunUpgradeCatalog>("Assets/Settings/Run Upgrades.asset");
             var build = new RunUpgradeState();
@@ -694,25 +694,42 @@ namespace Overtime.Tests
             var effects = new PlayerUpgradeEffects(build, _motor, _motor.gameObject.AddComponent<CombatWeapon>());
             try
             {
+                var capsule = _motor.GetComponent<CapsuleCollider>();
+                const float dt = 1f / TemporalTimeline.TicksPerSecond;
+                bool Resolve() => effects.ResolveSurfaceBlast(capsule, true, dt, out _, out _);
+                Assert.That(Resolve(), Is.False);
                 _motor.QueueJump();
                 Step(Vector2.zero, false, 1);
                 StepUntil(() => _motor.Grounded, Vector2.zero, false, 160);
-                Assert.That(effects.TryCompleteFloorReturn(true), Is.False);
+                Assert.That(Resolve(), Is.False);
                 Assert.That(effects.ModifyShotDamage(100), Is.EqualTo(100));
 
                 AttachNorthWall();
                 StepUntil(() => _motor.Grounded && !_motor.Transitioning, Vector2.up, false, 90);
                 Assert.That(_motor.Up, Is.EqualTo(Vector3.back));
                 Assert.That(effects.ModifyShotDamage(100), Is.EqualTo(110).Within(.0001));
+                Assert.That(Resolve(), Is.False, "A confirmed new surface arms rather than detonating immediately.");
+                var armed = effects.State;
+                Assert.That(armed.LandingProc, Is.Positive);
+                var hits = 0;
+                var fuse = build.Definition(UpgradeId.LandingBlast).Seconds;
+                var minTicks = Mathf.CeilToInt(fuse / dt) - 1;
+                for (var i = 0; i < minTicks; i++) Assert.That(Resolve(), Is.False, "No damage or cue before the fuse.");
+                for (var i = minTicks; i < 40; i++)
+                {
+                    if (!effects.ResolveSurfaceBlast(capsule, true, dt, out var point, out var normal)) continue;
+                    hits++;
+                    Assert.That(Vector3.Dot(normal, Vector3.back), Is.GreaterThan(.95f));
+                    Assert.That(Vector3.Distance(_motor.Surface.ClosestPoint(point), point), Is.EqualTo(.11f).Within(.05f));
+                }
+                Assert.That(hits, Is.EqualTo(1));
+                Assert.That(Resolve(), Is.False);
+                effects.Restore(armed);
+                for (var i = 0; i < 40; i++) Assert.That(Resolve(), Is.False, "A recalled frame cannot pay a spent surface proc twice.");
                 Assert.That(_motor.DropFromMagneticSurface(_heading), Is.True);
-                Assert.That(effects.TryCompleteFloorReturn(true), Is.False);
-                var fall = effects.State;
-                Assert.That(fall.LandingProc, Is.Positive);
+                Assert.That(Resolve(), Is.False);
                 StepUntil(() => _motor.Grounded && _motor.ContactNormal.y > .72f, Vector2.zero, false, 150);
-                Assert.That(effects.TryCompleteFloorReturn(true), Is.True);
-                Assert.That(effects.TryCompleteFloorReturn(true), Is.False);
-                effects.Restore(fall);
-                Assert.That(effects.TryCompleteFloorReturn(true), Is.False, "A recalled air frame cannot pay the same landing twice.");
+                Assert.That(Resolve(), Is.False, "A quick return cannot stack a second blast during cooldown.");
                 Assert.That(effects.ModifyShotDamage(100), Is.EqualTo(100));
             }
             finally

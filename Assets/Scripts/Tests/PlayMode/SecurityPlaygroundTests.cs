@@ -406,25 +406,97 @@ namespace Overtime.Tests
             TickUntil(() => _auditor.DirectionLocked, 110);
             var lockedAim = _auditor.Aim;
             Assert.That(laser.startWidth, Is.GreaterThan(scanWidth));
-            MovePlayer(new Vector3(0.5f, 6.11f, 7.5f), s_ceiling);
+            var initial = _player.transform.position;
+            var dodge = new TemporalInput(Vector2.right, default, false, false, false, default(TemporalSelection));
+            for (var tick = 0; tick < 26; tick++) _director.Advance(Step, dodge);
+            Assert.That(Vector3.Distance(_player.transform.position, initial), Is.GreaterThan(.75f), "Dodge uses ordinary movement.");
             TickUntil(() => _auditor.Attacks == 1, 75);
             Assert.That(_auditor.Aim, Is.EqualTo(lockedAim));
             Assert.That(_player.Combat.Health.Current, Is.EqualTo(100));
-            Assert.That(laser.startWidth, Is.GreaterThan(0.2f));
+            Assert.That(laser.enabled, Is.False, "The warning must not turn into a damaging beam.");
+            Assert.That(_pool.Generation, Is.EqualTo(1));
+            Assert.That(_pool.TryReadFlight(0, out var flight, out var speed, out _), Is.True);
+            Assert.That(speed, Is.EqualTo(SecurityEnemy.OverstampSpeed));
+            Assert.That(Vector3.Angle(flight.direction, lockedAim), Is.LessThan(.01f));
+            Tick(24);
+            Assert.That(_player.Combat.Health.Current, Is.EqualTo(100));
         }
 
         [Test]
-        public void LockedAuditorBeamStopsAtInterposedCover()
+        public void LockedAuditorWarnsAndProjectileStopsAtInterposedCover()
         {
             StartAuditorAttack();
             TickUntil(() => _auditor.DirectionLocked, 110);
             var origin = _auditor.AttackOrigin;
             Block(origin + _auditor.Aim * 1.5f, Vector3.one * 0.55f);
-            TickUntil(() => _auditor.Attacks == 1, 75);
-
+            Tick(1);
             var laser = _auditor.GetComponentInChildren<LineRenderer>(true);
-            Assert.That(_player.Combat.Health.Current, Is.EqualTo(100));
             Assert.That(Vector3.Distance(origin, laser.GetPosition(1)), Is.LessThan(1.5f));
+            TickUntil(() => _auditor.Attacks == 1, 75);
+            Assert.That(_pool.Generation, Is.EqualTo(1));
+            Tick(24);
+            Assert.That(_pool.ActiveCount, Is.Zero);
+            Assert.That(_player.Combat.Health.Current, Is.EqualTo(100));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AuditorAndReaderUseFarOpenLaneOnlyAfterDeployment(bool reader)
+        {
+            Isolate(_auditor);
+            if (reader) _auditor.ConfigureAnnex(0);
+            _auditor.PlaceDeployment(new Pose(new Vector3(137f, 20f, 165f), Quaternion.identity));
+            MovePlayer(new Vector3(137f, 20f, 200f));
+            var origin = _auditor.AttackOrigin;
+            var target = _player.Capsule.transform.TransformPoint(_player.Capsule.center);
+            Assert.That(Vector3.Distance(origin, target), Is.GreaterThan(34f));
+            Assert.That(Physics.Linecast(origin, target, _auditor.GeometryMask, QueryTriggerInteraction.Ignore), Is.False);
+            var steps = (float)Step;
+            var health = _player.Combat.Health.Current;
+            var waiting = new GameObject("Separate dormant encounter");
+            var wall = Block((origin + target) * .5f, new Vector3(5f, 6f, .18f));
+            try
+            {
+                _auditor.SetEncounterReady(false);
+                for (var i = 0; i < 160; i++) _auditor.Simulate(steps);
+                Assert.That(_auditor.Attacks, Is.Zero);
+
+                // Even a ready actor cannot begin acquiring in a room that has
+                // yet to arm. Do not start it via changed private test timers.
+                _auditor.SetEncounterReady(true);
+                _auditor.SetNeighbors(Array.Empty<SecurityEnemy>(), waiting.AddComponent<EncounterController>());
+                wall.SetActive(false);
+                Physics.SyncTransforms();
+                for (var i = 0; i < 160; i++) _auditor.Simulate(steps);
+                Assert.That(_auditor.Attacks, Is.Zero);
+                Assert.That(_auditor.SeesPlayer, Is.False);
+
+                // Standalone production prefab entry point for the physics half.
+                _auditor.SetNeighbors(Array.Empty<SecurityEnemy>());
+                wall.SetActive(true);
+                Physics.SyncTransforms();
+                for (var i = 0; i < 160; i++) _auditor.Simulate(steps);
+                Assert.That(_auditor.State, Is.EqualTo(SecurityEnemyState.Idle));
+                Assert.That(_pool.Generation, Is.Zero);
+                Assert.That(_player.Combat.Health.Current, Is.EqualTo(health));
+
+                wall.SetActive(false);
+                Physics.SyncTransforms();
+                for (var i = 0; i < 170 && _auditor.Attacks == 0; i++) _auditor.Simulate(steps);
+                Assert.That(_auditor.Attacks, Is.EqualTo(1));
+                Assert.That(_pool.TryReadFlight(0, out var flight, out var speed, out _), Is.True);
+                Assert.That(Vector3.Angle(flight.direction, target - origin), Is.LessThan(1.0f));
+                Assert.That(speed, Is.EqualTo(SecurityEnemy.OverstampSpeed));
+                Assert.That(_player.Combat.Health.Current, Is.EqualTo(health), "no hitscan conversion");
+                for (var i = 0; i < 130 && _player.Combat.Health.Current == health; i++) _pool.Simulate(steps);
+                Assert.That(_player.Combat.Health.Current, Is.LessThan(health), "projectile reaches beyond old expiry");
+            }
+            finally
+            {
+                _auditor.SetNeighbors(Array.Empty<SecurityEnemy>());
+                Object.DestroyImmediate(wall);
+                Object.DestroyImmediate(waiting);
+            }
         }
 
         [Test]
@@ -432,6 +504,9 @@ namespace Overtime.Tests
         {
             StartAuditorAttack();
             TickUntil(() => _auditor.Attacks == 1, 150);
+            Assert.That(_player.Combat.Health.Current, Is.EqualTo(100), "Launch cannot apply instant damage.");
+            Assert.That(_pool.ActiveCount, Is.EqualTo(1));
+            TickUntil(() => _player.Combat.Health.Current < 100, 26);
             Assert.That(_player.Combat.Health.Current, Is.EqualTo(70));
             Tick(9);
             Tick(3, TemporalMode.Override);
@@ -441,7 +516,20 @@ namespace Overtime.Tests
             Tick(24);
             Assert.That(_player.Combat.Health.Current, Is.EqualTo(70));
             Assert.That(_auditor.State, Is.EqualTo(SecurityEnemyState.Recovering));
-            Assert.That(_auditor.Cooldown, Is.GreaterThan(1.8f));
+            Assert.That(_auditor.Cooldown, Is.InRange(.95f, 1.41f),
+                "Auditor recovery is shorter but stays a real post-shot pause.");
+        }
+
+        [Test]
+        public void AuditorLeadUsesBothWarningAndProjectileTravel()
+        {
+            var delta = new Vector3(0f, 0f, 16f);
+            var velocity = Vector3.right * 5f;
+            var lead = SecurityEnemy.OverstampLead(delta, velocity, .35f, 1.32f);
+            var travel = (lead.magnitude - 1.32f) / SecurityEnemy.OverstampSpeed;
+            Assert.That(lead.x, Is.EqualTo(5f * (.35f + travel)).Within(.01f));
+            Assert.That(lead.z, Is.EqualTo(delta.z));
+            Assert.That(SecurityEnemy.OverstampLead(delta, Vector3.zero, .35f, 1.32f), Is.EqualTo(delta));
         }
 
         [Test]

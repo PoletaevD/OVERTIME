@@ -25,7 +25,7 @@ namespace Overtime
         {
             internal Effect Kind;
             internal Vector3 Start, End, Up;
-            internal float Remaining, Duration;
+            internal float Remaining, Duration, Radius;
         }
 
         internal ArcWorldSignals(Transform parent, Material material, int historyCapacity)
@@ -48,13 +48,13 @@ namespace Overtime
             }
         }
 
-        internal void Show(Effect kind, Vector3 start, Vector3 end, Vector3 up)
+        internal void Show(Effect kind, Vector3 start, Vector3 end, Vector3 up, float radius = ArcProfile.FuseRadius)
         {
             var next = 0;
             for (var i = 1; i < Capacity; i++)
                 if (_live[i].Remaining < _live[next].Remaining) next = i;
             var duration = kind switch { Effect.Link => .17f, Effect.Fuse => .62f, Effect.Echo => .27f, _ => .21f };
-            _live[next] = new Signal { Kind = kind, Start = start, End = end, Up = up, Remaining = duration, Duration = duration };
+            _live[next] = new Signal { Kind = kind, Start = start, End = end, Up = up, Remaining = duration, Duration = duration, Radius = radius };
         }
 
         internal void Advance(float step)
@@ -104,15 +104,16 @@ namespace Overtime
                 bloom.shadowCastingMode = ShadowCastingMode.Off;
                 bloom.receiveShadows = false;
                 bloom.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
-                bloom.localBounds = new Bounds(Vector3.zero, Vector3.one * (ArcProfile.FuseRadius * 2f));
+
             }
 
             bloom.enabled = true;
+            bloom.localBounds = new Bounds(Vector3.zero, Vector3.one * (signal.Radius * 2f));
             bloom.transform.position = signal.Start;
             var phase = 1f - Mathf.Clamp01(signal.Remaining / signal.Duration);
             var seed = Mathf.Repeat(Vector3.Dot(signal.Start, new Vector3(.37f, .59f, .29f)), 1f);
             _block.Clear();
-            _block.SetVector(s_phase, new Vector4(phase, ArcProfile.FuseRadius, reduced ? 1f : 0f, seed));
+            _block.SetVector(s_phase, new Vector4(phase, signal.Radius, reduced ? 1f : 0f, seed));
             bloom.SetPropertyBlock(_block);
         }
 
@@ -165,9 +166,9 @@ namespace Overtime
                 var up = signal.Up.sqrMagnitude > .5f ? signal.Up.normalized : Vector3.up;
                 var tangentA = ArcProfile.SafeUp(up, Vector3.forward);
                 var tangentB = Vector3.Cross(tangentA, up).normalized;
-                var radius = signal.Kind == Effect.Fuse ? Mathf.Lerp(.26f, ArcProfile.FuseRadius, 1f - fraction * fraction * fraction)
+                var radius = signal.Kind == Effect.Fuse ? Mathf.Lerp(.26f, signal.Radius, 1f - fraction * fraction * fraction)
                     : signal.Kind == Effect.Echo ? Mathf.Lerp(.55f, .12f, progress) : Mathf.Lerp(.07f, .54f, progress);
-                if (reduced) radius = signal.Kind == Effect.Fuse ? ArcProfile.FuseRadius : .27f;
+                if (reduced) radius = signal.Kind == Effect.Fuse ? signal.Radius : .27f;
                 line.loop = true;
                 line.positionCount = RingSides;
                 for (var node = 0; node < RingSides; node++)

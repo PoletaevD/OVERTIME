@@ -176,24 +176,46 @@ namespace Overtime
 
             SecurityEnemy.AssignAnnexSpecialist(node, seed, enemies, _worldActors);
             SecurityEnemy.AssignPlant(node, seed, enemies, _worldActors);
+            SecurityEnemy.AssignReturnToSender(node, enemies, _encounter.CombatZone);
+            bool legacyOrderAssigned = false;
             if (node.Deck > 0 && node.Room.Category != RoomCategory.Entry)
             {
                 int eligible = 0;
                 int initial = Mathf.Min(variant.InitialActive, enemies.Length);
                 for (int index = 0; index < initial; index++)
-                    if (enemies[index].Duty == AnnexDuty.None && FieldOrders.Eligible(enemies[index].Kind)) eligible++;
+                    if (enemies[index].Duty == AnnexDuty.None && !enemies[index].IsReturnToSender && FieldOrders.Eligible(enemies[index].Kind)) eligible++;
                 int slot = FieldOrders.Pick(seed, node.Id, node.Deck, eligible, out var order);
                 if (slot >= 0)
                     for (int index = 0; index < initial; index++)
-                        if (enemies[index].Duty == AnnexDuty.None && FieldOrders.Eligible(enemies[index].Kind) && slot-- == 0)
+                        if (enemies[index].Duty == AnnexDuty.None && !enemies[index].IsReturnToSender && FieldOrders.Eligible(enemies[index].Kind) && slot-- == 0)
+                        {
+                            enemies[index].ConfigureFieldOrder(order);
+                            legacyOrderAssigned = true;
+                            break;
+                        }
+            }
+            var securityTactics = new SecurityTactics(enemies);
+            foreach (var enemy in enemies)
+            {
+                enemy.BindSecurityTactics(securityTactics);
+                enemy.ConfigureEscalation(node, seed);
+            }
+
+            if (!legacyOrderAssigned && node.Deck > 0 && !node.Room.IsQuiet && node.Room.Category != RoomCategory.Entry)
+            {
+                int eligible = 0;
+                int initial = Mathf.Min(variant.InitialActive, enemies.Length);
+                for (int index = 0; index < initial; index++)
+                    if (enemies[index].EligibleForSupplementalFieldOrder) eligible++;
+                int slot = FieldOrders.PickSupplemental(seed, node.Id, node.Deck, eligible,
+                    legacyOrderAssigned, out var order);
+                if (slot >= 0)
+                    for (int index = 0; index < initial; index++)
+                        if (enemies[index].EligibleForSupplementalFieldOrder && slot-- == 0)
                         {
                             enemies[index].ConfigureFieldOrder(order);
                             break;
                         }
-            }
-            foreach (var enemy in enemies)
-            {
-                enemy.ConfigureEscalation(node, seed);
             }
 
             reinforcement.Configure(enemies, signals, variant, director, this,

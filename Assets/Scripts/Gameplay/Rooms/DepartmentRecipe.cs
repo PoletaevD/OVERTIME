@@ -5,7 +5,8 @@ namespace Overtime
     {
         internal readonly DepartmentFamily Family;
         internal readonly int Seed;
-        internal string Title => Family switch
+        internal readonly MeridianRoomVariant Program;
+        internal string Title => Program?.Title ?? (Family switch
         {
             DepartmentFamily.Workfloor=>(Seed&1)==0?"Administration Workfloor":"Claims Office",
             DepartmentFamily.Boardroom=>(Seed&1)==0?"Executive Boardroom":"Committee Chamber",
@@ -13,23 +14,36 @@ namespace Overtime
             DepartmentFamily.TapeArchive=>(Seed&1)==0?"Cold Tape Archive":"Records Stacks",
             DepartmentFamily.Relay=>(Seed&1)==0?"Signal Relay":"Switching Exchange",
             _=>(Seed&1)==0?"Coolant Plant":"Pump Hall"
-        };
+        });
         private DepartmentPlan _plan;
-        internal DepartmentPlan Plan => _plan ??= new DepartmentPlan(Seed,Family);
+        internal DepartmentPlan Plan => _plan ??= Program==null?new DepartmentPlan(Seed,Family):new DepartmentPlan(Seed,Program);
         internal DepartmentRecipe(DepartmentFamily family,int seed) { Family=family; Seed=seed; }
 
+        internal DepartmentRecipe(MeridianRoomVariant program,int seed) { Program=program;Family=(DepartmentFamily)program.FamilyIndex;Seed=seed; }
+        // Enabled only after an all-program native matrix; fixed lobby, bosses and authored gates
+        // still follow the original schedule. Pure catalog selection is independent of play order.
+        private static readonly bool ProgrammePoolLive=true;
         internal static void Assign(RoutePlan route,int seed)
         {
             // Fixed independent PRNG: visiting one branch cannot change the other.
             int previous=0;
-            var usage=new int[6];
+            var usage=new int[6];ushort[] bags=new ushort[3];
             for(int depth=0;depth<route.Count;depth++)
             {
-                int siblings=0;
+                int siblings=0;ushort[] siblingVariants=new ushort[3];
                 foreach(var n in route.At(depth))
                 {
                     if(n.Deck<1 || (n.Deck==1 && n.Room.Category is RoomCategory.Entry or RoomCategory.Containment or RoomCategory.Executor)
                         || n.Room.Id is "atrium" or "annex-negative" or "annex-intake" or "annex-registrar" or "annex-spool" or "annex-seal" || n.Room.Id==DeadAirArena.RoomId)continue;
+                    if(ProgrammePoolLive && !n.Room.IsQuiet && n.Room.Prefab.Encounter.Boss==null){
+                        int deck=n.Deck;int idx=MeridianVariantCatalog.PickIndex(deck,seed,n.Id,depth,bags[deck],siblingVariants[deck]);
+                        if(idx>=0){
+                            if(bags[deck]==ushort.MaxValue)bags[deck]=0;
+                            ushort flag=(ushort)(1<<idx);bags[deck]|=flag;siblingVariants[deck]|=flag;
+                            n.Interior=new DepartmentRecipe(MeridianVariantCatalog.Get(deck,idx),RoomRandom.Mix(seed,n.Id,idx+257*deck));
+                            continue;
+                        }
+                    }
                     int first=n.Deck==2?3:0; var rng=new RoomRandom(RoomRandom.Mix(seed,n.Id,depth));
                     int best=-1,score=int.MinValue;
                     for(int i=first;i<first+3;i++)

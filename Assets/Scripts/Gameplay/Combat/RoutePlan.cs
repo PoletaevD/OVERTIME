@@ -3,6 +3,8 @@ using System.Collections.Generic;
 
 namespace Overtime
 {
+    internal enum RiskDoorReward { None, Medical, RareWeapon }
+
     internal sealed class RouteNode
     {
         internal int Id { get; }
@@ -11,12 +13,20 @@ namespace Overtime
         internal int Variant { get; }
         internal RoomReward Reward { get; }
         internal int Deck { get; }
+        internal RiskDoorReward RiskReward { get; }
+        // Only a forced transition uses a reward paid along the selected approach.
+        internal RoomReward ApproachReward { get; set; }
+        internal RoomReward AdvertisedReward => ApproachReward != RoomReward.None ? ApproachReward : Reward;
+        internal RouteNode WithReward(RoomReward reward)
+            => new RouteNode(Id, Depth, Room, Variant, ApproachReward==RoomReward.None ? reward : Reward, Deck, RiskReward)
+                { Interior=Interior, ApproachReward=ApproachReward==RoomReward.None ? RoomReward.None : reward };
         internal DepartmentRecipe Interior { get; set; }
         internal string Title => Interior?.Title ?? Room.Title;
 
-        internal RouteNode(int id, int depth, RoomDefinition room, int variant, RoomReward reward, int deck = 0)
+        internal RouteNode(int id, int depth, RoomDefinition room, int variant, RoomReward reward, int deck = 0, RiskDoorReward riskReward = RiskDoorReward.None)
         {
             Deck = deck;
+            RiskReward = riskReward;
             Id = id;
             Depth = depth;
             Room = room;
@@ -36,6 +46,72 @@ namespace Overtime
         }
 
         internal int Count => _levels.Length;
+
+        // Preserve the actual rooms, branch ordering, IDs and level order. Only
+        // one non-boss first-deck fork receives the explicit trade-off.
+        internal RoutePlan WithRiskDoorPilot()
+        {
+            for (int index = 1; index < _levels.Length - 1; index++)
+            {
+                var branch = _levels[index];
+                if (branch.Length != 2 || branch[0].Deck != 1 || branch[1].Deck != 1 ||
+                    !RegularCombat(branch[0]) || !RegularCombat(branch[1]) ||
+                    !Array.TrueForAll(_levels[index + 1], RegularCombat)) continue;
+
+                // Preserve both authored variant rolls when they already tell the truth.
+                // Otherwise choose a stronger real wave and a lighter real wave on the same pair.
+                var choice = SelectContrast(branch, false) ?? SelectContrast(branch, true);
+                if (choice == null) continue;
+                var levels = (RouteNode[][])_levels.Clone();
+                levels[index] = choice;
+                return new RoutePlan(levels);
+            }
+
+            return this; // a reduced/custom library need not claim an unsafe false contrast
+        }
+
+        private static bool RegularCombat(RouteNode node) =>
+            !node.Room.IsQuiet && node.Room.Category is not (RoomCategory.Entry or RoomCategory.Containment or RoomCategory.Executor)
+            && node.Room.Prefab.Encounter.Boss == null;
+
+        private static RouteNode[] SelectContrast(RouteNode[] pair, bool permitVariantChange)
+        {
+            int bestEasySide = -1, bestEasy = 0, bestHard = 0;
+            float best = float.NegativeInfinity;
+            for (int side = 0; side < 2; side++)
+            {
+                var easy = pair[side];
+                var hard = pair[1 - side];
+                for (int e = 0; e < easy.Room.Variants.Length; e++)
+                for (int h = 0; h < hard.Room.Variants.Length; h++)
+                {
+                    if (!permitVariantChange && (e != easy.Variant || h != hard.Variant)) continue;
+                    var ev = easy.Room.Variants[e];
+                    var hv = hard.Room.Variants[h];
+                    int extra = hv.Markers.Length - ev.Markers.Length;
+                    int extraInitial = hv.InitialActive - ev.InitialActive;
+                    float threat = hard.Room.Threat(h) - easy.Room.Threat(e);
+                    if (ev.Markers.Length < 1 || extra < 1 || extraInitial < 0 || threat < 1.5f) continue;
+                    // Minimal departure from the seeded route first, credible contrast second.
+                    float score = Math.Min(threat, 8f) + Math.Min(3, extra) + Math.Min(2, extraInitial)
+                        - 12f * ((e != easy.Variant ? 1 : 0) + (h != hard.Variant ? 1 : 0));
+                    if (score <= best) continue;
+                    best = score;
+                    bestEasySide = side;
+                    bestEasy = e;
+                    bestHard = h;
+                }
+            }
+
+            if (bestEasySide < 0) return null;
+            var stamped = new RouteNode[2];
+            stamped[bestEasySide] = Stamp(pair[bestEasySide], bestEasy, RiskDoorReward.Medical);
+            stamped[1 - bestEasySide] = Stamp(pair[1 - bestEasySide], bestHard, RiskDoorReward.RareWeapon);
+            return stamped;
+        }
+
+        private static RouteNode Stamp(RouteNode node, int variant, RiskDoorReward reward) =>
+            new(node.Id, node.Depth, node.Room, variant, RoomReward.None, node.Deck, reward) { Interior = node.Interior };
 
         internal IReadOnlyList<RouteNode> At(int roomIndex)
         {

@@ -1,5 +1,5 @@
 {
     "name": "Overtime.Runtime",
     "rootNamespace": "Overtime",
-    "references": ["Unity.InputSystem", "Unity.Cinemachine", "Unity.TextMeshPro", "UnityEngine.UI", "Unity.RenderPipelines.Core.Runtime", "Unity.RenderPipelines.Universal.Runtime"]
+    "references": ["CrashKonijn.Agent.Core", "CrashKonijn.Agent.Runtime", "CrashKonijn.Goap.Core", "CrashKonijn.Goap.Runtime", "CrashKonijn.Goap.Resolver", "Unity.Collections", "Unity.Mathematics", "Unity.InputSystem", "Unity.Cinemachine", "Unity.TextMeshPro", "UnityEngine.UI", "Unity.RenderPipelines.Core.Runtime", "Unity.RenderPipelines.Universal.Runtime"]
 }

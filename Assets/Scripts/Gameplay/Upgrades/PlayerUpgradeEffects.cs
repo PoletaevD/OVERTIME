@@ -22,7 +22,6 @@ namespace Overtime
             _motor = motor;
             _weapon = weapon;
             _motor.SurfaceChanged += OnSurfaceChanged;
-            _motor.GravityChanged += OnGravityChanged;
         }
 
         internal Snapshot State => _state;
@@ -182,40 +181,76 @@ namespace Overtime
             _state = snapshot;
         }
 
-        // Called once after motor simulation, when the capsule and its support are current.
-        // Landed is an audio/impact event gated on speed and can miss shallow floor returns.
-        internal bool TryCompleteFloorReturn(bool worldInteractive)
+        // A rotation or momentary contact is not a transition. Commit a new
+        // support only after the actual motor confirms settled attachment.
+        internal bool ResolveSurfaceBlast(CapsuleCollider capsule, bool worldInteractive, float step,
+            out Vector3 origin, out Vector3 normal)
         {
-            if (_state.LandingProc == 0) return false;
-            if (_motor.SurfaceLock != null || _motor.CurrentTransitionReason == GravityMotor.TransitionReason.Spawn ||
-                (_motor.Magnetic && Vector3.Dot(_motor.Up, Vector3.up) < .72f))
+            origin = normal = default;
+            if (_build.Definition(UpgradeId.LandingBlast) is not { } perk || capsule == null) return false;
+            if (_motor.SurfaceLock != null || _motor.CurrentTransitionReason == GravityMotor.TransitionReason.Spawn)
             {
-                _state.LandingProc = 0;
-                return false;
+                _state.SurfaceObserved = false;
+                SpendPerkProc(ref _state.LandingProc);
+                if (_motor.SurfaceLock != null) return false;
             }
 
-            if (!_motor.Grounded || Vector3.Dot(_motor.ContactNormal, Vector3.up) < .72f)
-                return false;
-
+            _state.SurfaceCooldown = Mathf.Max(0f, _state.SurfaceCooldown - step);
             var active = ActivePerkProc(_state.LandingProc);
+            if (!worldInteractive && active)
+            {
+                SpendPerkProc(ref _state.LandingProc);
+                active = false;
+            }
+            if (active)
+                _state.SurfaceFuse = Mathf.Max(0f, _state.SurfaceFuse - step);
+
+            var up = _motor.Up;
+            if (_motor.Grounded && !_motor.Transitioning && Vector3.Dot(_motor.ContactNormal, up) > .82f)
+            {
+                if (!_state.SurfaceObserved)
+                {
+                    _state.SurfaceObserved = true;
+                    _state.SettledUp = up;
+                }
+                else if (Vector3.Dot(_state.SettledUp, up) < .94f)
+                {
+                    _state.SettledUp = up;
+                    if (worldInteractive && !active && _state.SurfaceCooldown <= 0f)
+                    {
+                        var center = capsule.transform.TransformPoint(capsule.center);
+                        // Use the physical capsule extent along gravity, not the AABB
+                        // projection (which overestimates clearance on rotated surfaces).
+                        var axisIndex = capsule.direction;
+                        var localAxis = axisIndex == 0 ? Vector3.right : axisIndex == 1 ? Vector3.up : Vector3.forward;
+                        var axis = capsule.transform.TransformDirection(localAxis).normalized;
+                        var scale = capsule.transform.lossyScale;
+                        var axisScale = Mathf.Abs(scale[axisIndex]);
+                        var radialScale = Mathf.Max(Mathf.Abs(scale[(axisIndex + 1) % 3]), Mathf.Abs(scale[(axisIndex + 2) % 3]));
+                        var radius = capsule.radius * radialScale;
+                        var halfCore = Mathf.Max(0f, capsule.height * axisScale * .5f - radius);
+                        var extent = radius + Mathf.Abs(Vector3.Dot(axis, up)) * halfCore;
+                        var contact = new Ray(center, -up);
+                        _state.SurfacePosition = _motor.Surface.Raycast(contact, out var hit, extent + .35f)
+                            ? hit.point + hit.normal * .11f : center - up * Mathf.Max(0f, extent - .11f);
+                        _state.SurfaceNormal = hit.collider != null ? hit.normal : _motor.ContactNormal;
+                        _state.SurfaceFuse = Mathf.Max(.12f, perk.Seconds);
+                        _state.SurfaceCooldown = Mathf.Max(_state.SurfaceFuse + .16f, perk.Limit);
+                        _state.LandingProc = ++_nextPerkProc;
+                    }
+                }
+            }
+
+            if (!active || _state.SurfaceFuse > 0f) return false;
+            origin = _state.SurfacePosition;
+            normal = _state.SurfaceNormal;
             SpendPerkProc(ref _state.LandingProc);
-            // Do not bank a ground impact that happened while the world was rewinding.
-            return active && worldInteractive;
+            return true;
         }
 
         internal void Unbind()
         {
             _motor.SurfaceChanged -= OnSurfaceChanged;
-            _motor.GravityChanged -= OnGravityChanged;
-        }
-
-        private void OnGravityChanged(Quaternion transit)
-        {
-            var previousUp = Quaternion.Inverse(transit) * _motor.Up;
-            if (_build.Level(UpgradeId.LandingBlast) > 0 && Vector3.Dot(previousUp, Vector3.up) < .72f &&
-                Vector3.Dot(_motor.Up, Vector3.up) >= .72f &&
-                _motor.CurrentTransitionReason is GravityMotor.TransitionReason.ManualRelease or GravityMotor.TransitionReason.EdgeRelease)
-                _state.LandingProc = ++_nextPerkProc;
         }
 
         private bool ActivePerkProc(long id) => id != 0 && !_spentPerkProcs.Contains(id);
@@ -262,6 +297,9 @@ namespace Overtime
             internal long KnifePrimerProc;
             internal long SwapShotProc;
             internal long LandingProc;
+            internal bool SurfaceObserved;
+            internal float SurfaceFuse, SurfaceCooldown;
+            internal Vector3 SettledUp, SurfacePosition, SurfaceNormal;
             internal float Cloak;
             internal float Aftercut;
             internal float Orbit;

@@ -42,6 +42,7 @@ namespace Overtime
         private static readonly int s_dispatchInk = Shader.PropertyToID("_DispatchInk");
         private Mesh _film;
         private Renderer _signal;
+        private MeridianLaserArt _laserArt;
         private MaterialPropertyBlock _ink;
 
         internal ArenaHazardKind Kind => _kind;
@@ -60,7 +61,13 @@ namespace Overtime
         // a panel; a curtain spans local XY. No new colliders, clocks or lights.
         private void PrepareSignal()
         {
-            if (!_selected || _signal != null)
+            if (_beam != null && _laserArt == null)
+            {
+                _laserArt = MeridianLaserArt.Create(transform, _warning.transform, _active.transform, _beam);
+                if (_laserArt != null) return;
+            }
+
+            if (!_selected || _signal != null || _laserArt != null)
             {
                 return;
             }
@@ -86,6 +93,7 @@ namespace Overtime
             }
             else
             {
+                MeridianLaserArt.InstallFieldTerminals(transform, _kind, _halfExtents);
                 _film = BuildField();
                 gameObject.AddComponent<MeshFilter>().sharedMesh = _film;
                 _signal = gameObject.AddComponent<MeshRenderer>();
@@ -281,6 +289,13 @@ namespace Overtime
 
         private void DrawBeam(Vector3 direction)
         {
+            if (_laserArt != null)
+            {
+                var charge = Mathf.Clamp01(1f - _state.Remaining / Mathf.Max(.001f, _warningSeconds));
+                _laserArt.Show(direction, _state.BeamLength, _state.Phase, charge, _director.ReducedMotion);
+                return;
+            }
+
             if (_state.Phase == HazardPhase.Warning)
             {
                 var charge = Mathf.Clamp01(1f - _state.Remaining / _warningSeconds);
@@ -299,22 +314,64 @@ namespace Overtime
 
         private Vector3 BeamDirection()
         {
-            var progress = _state.Phase == HazardPhase.Active ? 1f - _state.Remaining / _activeSeconds : 0f;
+            var progress = _state.Phase == HazardPhase.Active ? Mathf.Clamp01(1f - _state.Remaining / _activeSeconds) : 0f;
             return transform.rotation * Quaternion.AngleAxis((progress - 0.5f) * _sweepDegrees, Vector3.up) * Vector3.forward;
         }
 
         private bool BeamTouchesPlayer(Vector3 start, Vector3 end, float radius)
         {
             var origin = transform.position;
-            var direction = BeamDirection();
-            return BeamNear(start, origin, direction, radius) || BeamNear((start + end) * 0.5f, origin, direction, radius) || BeamNear(end, origin, direction, radius);
+            var beamEnd = origin + BeamDirection() * _state.BeamLength;
+            // Keep the original radius threshold (the beam's core axis versus capsule radius);
+            // the soft visual halo is telegraphy, not an enlarged damaging volume.
+            return SegmentDistanceSquared(start, end, origin, beamEnd) <= radius * radius;
         }
 
-        private bool BeamNear(Vector3 point, Vector3 origin, Vector3 direction, float radius)
+        internal static float SegmentDistanceSquared(Vector3 startA, Vector3 endA, Vector3 startB, Vector3 endB)
         {
-            var delta = point - origin;
-            return (delta - direction * Mathf.Clamp(Vector3.Dot(delta, direction), 0f, _state.BeamLength)).sqrMagnitude <= radius * radius;
+            var u = endA - startA;
+            var v = endB - startB;
+            var offset = startA - startB;
+            var a = Vector3.Dot(u, u);
+            var e = Vector3.Dot(v, v);
+            var f = Vector3.Dot(v, offset);
+            const float epsilon = .0000001f;
+            float s;
+            float t;
+            if (a <= epsilon)
+            {
+                s = 0f;
+                t = e <= epsilon ? 0f : Mathf.Clamp01(f / e);
+            }
+            else
+            {
+                var c = Vector3.Dot(u, offset);
+                if (e <= epsilon)
+                {
+                    t = 0f;
+                    s = Mathf.Clamp01(-c / a);
+                }
+                else
+                {
+                    var b = Vector3.Dot(u, v);
+                    var ds = a * e - b * b;
+                    s = ds > epsilon ? Mathf.Clamp01((b * f - c * e) / ds) : 0f;
+                    t = (b * s + f) / e;
+                    if (t <= 0f)
+                    {
+                        t = 0f;
+                        s = Mathf.Clamp01(-c / a);
+                    }
+                    else if (t >= 1f)
+                    {
+                        t = 1f;
+                        s = Mathf.Clamp01((b - c) / a);
+                    }
+                }
+            }
+            return (offset + u * s - v * t).sqrMagnitude;
         }
+
 
         private bool InHazardVolume(Vector3 start, Vector3 end, float radius)
         {
@@ -368,6 +425,10 @@ namespace Overtime
                 {
                     // Restored warning width and tip must match the captured tick.
                     DrawBeam(BeamDirection());
+                }
+                else
+                {
+                    _laserArt?.Hide();
                 }
             }
         }

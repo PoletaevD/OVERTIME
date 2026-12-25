@@ -23,7 +23,7 @@ namespace Overtime.Tests
         {
             var ids = new HashSet<UpgradeId>();
             var icons = new HashSet<Sprite>();
-            Assert.That(_catalog.Definitions.Length, Is.EqualTo(26));
+            Assert.That(_catalog.Definitions.Length, Is.EqualTo(28));
             foreach (var definition in _catalog.Definitions)
             {
                 Assert.That(ids.Add(definition.Id), Is.True);
@@ -32,6 +32,39 @@ namespace Overtime.Tests
                 Assert.That(definition.Numbers, Is.Not.Empty);
                 Assert.That(definition.Description, Is.Not.Empty);
             }
+        }
+
+        [Test]
+        public void BackChannelIsOfferedAndHasThreeNonStackingMultiplicativeRanks()
+        {
+            var def = _catalog.Lookup(UpgradeId.RearOffice);
+            Assert.That(def, Is.Not.Null);
+            Assert.That(def.Title, Is.EqualTo("BACK CHANNEL"));
+            Assert.That(def.Icon, Is.Not.Null);
+            Assert.That(def.Rarity, Is.EqualTo(UpgradeRarity.Rare));
+            Assert.That(RunUpgradeState.Offered(def.Id), Is.True);
+            Assert.That(_build.Bonus(def.Id), Is.Zero);
+            foreach (var rank in new[] {.25f, .5f, .75f})
+            {
+                Assert.That(_build.Acquire(def), Is.True);
+                Assert.That(_build.Bonus(def.Id), Is.EqualTo(rank));
+            }
+            Assert.That(_build.Acquire(def), Is.False);
+        }
+
+        [TestCase(0f, true)]
+        [TestCase(35f, true)]
+        [TestCase(55f, false)]
+        [TestCase(90f, false)]
+        [TestCase(180f, false)]
+        public void BackChannelUsesImpactTravelAndTheCurrentSupportFrame(float yaw, bool expected)
+        {
+            var body = Quaternion.Euler(0f, 27f, 90f); // also covers enemies supported by a wall
+            var forward = body * Vector3.forward;
+            var up = body * Vector3.up;
+            var shot = Quaternion.AngleAxis(yaw, up) * forward;
+            Assert.That(SecurityEnemy.IsRearImpactDirection(shot, forward, up), Is.EqualTo(expected));
+            Assert.That(SecurityEnemy.IsRearImpactDirection(up + forward * .04f, forward, up), Is.False);
         }
 
         [Test]

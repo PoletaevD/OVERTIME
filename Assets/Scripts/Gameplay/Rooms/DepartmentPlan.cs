@@ -35,7 +35,7 @@ namespace Overtime
         internal DepartmentProp(int cell,int quarter,RoomKitPiece piece) { Cell=cell; Quarter=quarter; Piece=piece; }
     }
 
-    internal sealed class DepartmentPlan
+    internal sealed partial class DepartmentPlan
     {
         internal const float Pitch=4f;
         private readonly int[] _visited, _queue;
@@ -97,7 +97,7 @@ namespace Overtime
             }
             // In a separated wing two opposite cut-outs are never connected by a single-point diagonal.
             if(!Connected(null))throw new InvalidOperationException("Footprint is disconnected: "+Shape);
-            CutPartitions(ref r); Furnish(ref r); ComposeProgram(ref r);
+            CutPartitions(ref r); Furnish(ref r); ComposeProgram(ref r); ComposeWorkplace();
         }
 
         internal int Neighbor(int cell,int dir)

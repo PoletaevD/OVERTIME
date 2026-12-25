@@ -21,8 +21,23 @@ namespace Overtime
         private readonly int[] _open = new int[Width * Width];
 
         internal Vector3 Waypoint(Vector3 origin, Vector3 target, float radius, int geometry,
-            Func<Vector3, Vector3, bool> canFire = null, Func<Vector3, Vector3, bool> supportedCross = null)
+            Func<Vector3, Vector3, bool> canFire = null, Func<Vector3, Vector3, bool> supportedCross = null) =>
+            Search(origin, target, radius, geometry, canFire, supportedCross, out _, out _);
+
+        internal bool TryFiringRoute(Vector3 origin, Vector3 target, float radius, int geometry,
+            Func<Vector3, Vector3, bool> canFire, Func<Vector3, Vector3, bool> supportedCross,
+            out Vector3 waypoint, out float distance)
         {
+            waypoint = Search(origin, target, radius, geometry, canFire, supportedCross, out var reachesLine, out distance);
+            return reachesLine && (waypoint - origin).sqrMagnitude > .0025f;
+        }
+
+        private Vector3 Search(Vector3 origin, Vector3 target, float radius, int geometry,
+            Func<Vector3, Vector3, bool> canFire, Func<Vector3, Vector3, bool> supportedCross,
+            out bool reachesLine, out float distanceMeters)
+        {
+            reachesLine = false;
+            distanceMeters = float.PositiveInfinity;
             // Replan from the current snapshot, including the current position of doors and other moving geometry.
             Array.Fill(_cost, float.PositiveInfinity);
             Array.Clear(_closed, 0, _closed.Length);
@@ -67,6 +82,8 @@ namespace Overtime
                     if (canFire != null)
                     {
                         best = current;
+                        reachesLine = true;
+                        distanceMeters = _cost[current] * CellSize;
                     }
                     break;
                 }

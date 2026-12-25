@@ -6,6 +6,7 @@ Shader "MERIDIAN/Ballistic Trace"
         _Wake ("Temporal Wake", Range(0, 1)) = 0
         [HideInInspector] _FlightStyle ("Family, ally, quiet, direction", Vector) = (0,1,0,0)
         [HideInInspector] _FlightAccent ("Payload colour and slot", Vector) = (1,1,1,0)
+        [HideInInspector] _MagneticGuide ("Applied magnetic correction", Float) = 0
         [Toggle(_PROJECTILE_HALO)] _Halo ("Projectile Halo", Float) = 0
     }
 
@@ -27,6 +28,7 @@ Shader "MERIDIAN/Ballistic Trace"
             CBUFFER_START(UnityPerMaterial)
             half4 _Tint;
             half _Wake;
+            half _MagneticGuide;
             float4 _FlightStyle;
             float4 _FlightAccent;
             CBUFFER_END
@@ -269,6 +271,16 @@ Shader "MERIDIAN/Ballistic Trace"
                 return half4(result * (_Tint.a * lerp(1.0h,.58h,quiet)), opacity * lerp(1.0h,.7h,quiet));
             }
 
+            half4 MagneticTrim(half4 native,float x,float y,float dx,float dy,float fade)
+            {
+                if(_MagneticGuide<=.001 || _FlightStyle.y<.5 || _FlightStyle.y>1.5) return native;
+                float trim=SoftLine(y-.44*lerp(1,.50,x),.081,dy);
+                float fleck=SoftLine(frac(x*12.7+y*.34)-.5,.15,dx);
+                float amount=(trim*.36+fleck*SoftLine(y-.63,.112,dy)*.44)*fade*
+                    (.46+.54*_MagneticGuide)*lerp(1,.67,_FlightStyle.z);
+                return half4(native.rgb+half3(1.47,1.56,.28)*amount,max(native.a,amount*.79));
+            }
+
             half4 KeyedRibbon(Varyings input)
             {
                 float x = saturate(input.uv.x);
@@ -405,8 +417,92 @@ Shader "MERIDIAN/Ballistic Trace"
                 half3 hue = hair*coreGain*shine + veil*(brass ? .70 : .41)*era +
                     keyed*(brass || rail ? 1.52 : 1.29)*era + wick*era + _FlightAccent.rgb*(annotation*.62);
                 half opacity = min(.94, (hair*.74+veil*.21+keyed*.68+wick*.82+annotation*.55+keyline*.59)*fade);
-                return half4(hue * fade * _Tint.a, opacity);
+                return MagneticTrim(half4(hue * fade * _Tint.a, opacity),x,y,dx,dy,fade);
             }
+
+            // Payload shapes use the existing bounded mesh. No emitter or light
+            // per bullet and no time-based flicker, also when a slot is restored.
+            half4 AmmoRibbon(Varyings input)
+            {
+                float x=saturate(input.uv.x);
+                float quiet=_FlightStyle.z;
+                float dy;
+                bool scatter=abs(_FlightStyle.x-9)<.25 || abs(_FlightStyle.x-2)<.25;
+                float y=RibbonAxis(input.uv.y,scatter?.022:.032,dy);
+                float dx=max(.008,min(.15,fwidth(x)*.68));
+                float core,detail,veil;
+                float3 ink, tip;
+                float taper=lerp(1,.38,x),slot=_FlightAccent.w;
+                if(slot<1.5) // ice needle + winding fragments
+                {
+                    float spiral=sin(x*21.6)*.52*taper*lerp(1.0,.62,quiet);
+                    float fleck=SoftLine(frac(x*12.7+y*.48)-.5,.124,dx);
+                    core=SoftLine(y,.127*taper,dy);
+                    detail=SoftLine(y-spiral,.081,dy)*.51+SoftLine(y+spiral,.052,dy)*(.34+.44*fleck);
+                    detail+=SoftLine(abs(y)-.63*taper,.10,dy)*fleck;
+                    veil=SoftLine(y,.71*taper,.32)*.37;
+                    ink=float3(.28,1.22,2.52);tip=float3(.62,1.38,2.04);
+                }
+                else if(slot<2.5) // flame curls, coal core + contrails
+                {
+                    float wobble=sin(x*13.9+.9)*.39*taper*lerp(1.0,.58,quiet);
+                    float stoke=SoftLine(frac(x*11.7+y*.38)-.5,.13,dx);
+                    core=SoftLine(y-wobble*.23,.17*taper,dy);
+                    detail=SoftLine(y-wobble,.145*taper,dy)*.52+
+                        SoftLine(abs(y)-.64*taper,.107,dy)*stoke*.86;
+                    veil=SoftLine(y+wobble*.71,.59*taper,.36)*.52;
+                    ink=float3(2.42,.51,.092);tip=float3(2.45,1.22,.42);
+                }
+                else if(slot<3.5) // stasis metronome teeth, a rigid rail
+                {
+                    float panel=SoftLine(frac(x*8.6)-.5,.11,dx);
+                    core=SoftLine(y,.094,dy);
+                    detail=panel*SoftLine(y,.64*taper,dy)*.62;
+                    veil=SoftLine(y,.45,.32)*.29;
+                    ink=float3(1.16,.41,2.41);tip=float3(1.02,.92,1.89);
+                }
+                else if(slot<4.5) // arc strand and broken alternating zig-zags
+                {
+                    float zig=(abs(frac(x*8.3+.11)*2-1)*2-1)*.52*taper;
+                    core=SoftLine(y,.096*taper,dy);
+                    detail=SoftLine(y-zig,.076,dy)*(.51+.36*SoftLine(frac(x*4.85)-.5,.34,dx))+
+                        SoftLine(y+zig*.68,.051,dy)*.36;
+                    veil=SoftLine(y,.54*taper,.33)*.43;
+                    ink=float3(.99,.33,2.74);tip=float3(.98,.77,2.34);
+                }
+                else if(slot<5.5) // two pink ribbons threaded through thin transit slits
+                {
+                    float plane=SoftLine(frac(x*5.7+y*.34)-.5,.075,dx);
+                    float curve=sin(x*15.0)*.35*taper*lerp(1,.67,quiet);
+                    core=SoftLine(y,.087,dy)*.53;
+                    detail=(SoftLine(y-curve,.115,dy)+SoftLine(y+curve,.091,dy))*.45+
+                        plane*SoftLine(y,.68*taper,dy)*.52;
+                    veil=SoftLine(y,.58*taper,.40)*.31;
+                    ink=float3(2.36,.34,1.56);tip=float3(2.05,.86,1.75);
+                }
+                else if(slot<6.5) // the solid outgoing line, plus one lagged intermittent echo
+                {
+                    float echo=SoftLine(frac(x*9.5)-.5,.23,dx);
+                    core=SoftLine(y+.095f,.121,dy);
+                    detail=SoftLine(y-.44*taper,.10,dy)*echo*.89;
+                    veil=SoftLine(y,.52*taper,.37)*.32;
+                    ink=float3(1.37,.75,2.56);tip=float3(1.74,1.15,2.22);
+                }
+                else // explosive core: chunky bright nose and wrapped pressure cones, not fire threads
+                {
+                    float press=SoftLine(frac(x*4.85-(y*y)*.68)-.5,.115,dx);
+                    float gas=sin(x*24+.9)*.13;
+                    core=SoftLine(y,.22*taper,dy)*lerp(1.24,.63,x);
+                    detail=press*SoftLine(y,.54*taper,dy)*.81;
+                    veil=SoftLine(y-gas,.77*taper,.36)*.48;
+                    ink=float3(2.62,.31,.05);tip=float3(2.60,1.03,.22);
+                }
+                float sourceMask=smoothstep(.02,.16,x);
+                float gain=saturate(pow(saturate(input.fade),.72)*sourceMask)*lerp(1,.70,quiet);
+                half3 col=tip*core*.89+ink*(detail*.93+veil*.67);
+                return MagneticTrim(half4(col*gain*_Tint.a,min(.85,(core*.71+detail*.58+veil*.54)*gain)),x,y,dx,dy,gain);
+            }
+
 
             half4 Notation(Varyings input)
             {
@@ -448,6 +544,8 @@ Shader "MERIDIAN/Ballistic Trace"
                 #else
                     if (_FlightStyle.y < .5 && abs(_FlightStyle.x - 13.5) < .75) return AuditStrand(input);
                     if (_FlightStyle.y > 1.5) return Notation(input);
+                    if (_FlightStyle.x > .5 && _FlightStyle.y > .5 &&
+                        _FlightAccent.w > .5 && _FlightAccent.w < 7.5) return AmmoRibbon(input);
                     if (_FlightStyle.x > .5) return KeyedRibbon(input);
                     float tail = saturate(input.uv.x);
                     float axis = input.uv.y * 2 - 1;

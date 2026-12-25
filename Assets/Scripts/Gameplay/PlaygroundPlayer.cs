@@ -32,6 +32,11 @@ namespace Overtime
         internal WeaponPresentation WeaponView { get; private set; }
 
         internal TemporalProjectileEmitter Projectiles => _temporalDirector?.PlayerProjectiles;
+        internal bool TryReadWeaponHandlingRender(out WeaponHandlingRenderClock.Sample sample)
+        {
+            sample = default;
+            return _temporalDirector != null && _temporalDirector.TryReadWeaponHandlingRender(out sample);
+        }
         internal Ray AimRay => _cameraRig.AimRay;
         internal Vector3 AimUp => _cameraRig.AimUp;
         internal bool ReducedMotion => _cameraRig.ReducedMotion;
@@ -50,13 +55,28 @@ namespace Overtime
             {
                 _cameraRig.UseSimulationClock();
                 _cameraRig.BindWeapon(_combat?.Weapon);
+                _combat?.Weapon?.BindLegendaryMotor(_motor);
+                _motor.Jumped += OnLegendaryJump;
                 _temporalDirector.Initialize(this);
             }
+        }
+
+        private void OnDestroy()
+        {
+            if (_motor != null) _motor.Jumped -= OnLegendaryJump;
+        }
+
+        private void OnLegendaryJump()
+        {
+            if (Suspended || _combat?.Weapon is not { IsSwitching: false } gun ||
+                gun.ActiveSignature != WeaponSignature.ChainOfCustody) return;
+            _temporalDirector?.PlayerProjectiles?.TryLegendaryCustodyJump(gun.Instance(gun.ActiveSlot).InstanceId);
         }
 
         private void OnApplicationFocus(bool focused)
         {
             if (focused) return;
+            _combat?.Weapon?.CancelLegendaryTrigger();
             // In a standalone build the next Update may be after the user returns.
             _skipSuspendedDelta = !ShiftSettings.RunInBackground;
             _temporalDirector?.ReleaseWindowInput();
@@ -73,10 +93,15 @@ namespace Overtime
             {
                 var look = _input.ReadLook(deltaTime);
                 var input = new TemporalInput(Vector2.ClampMagnitude(_input.Move, 1f), look, _input.JumpPressed, _input.JumpHeld, _input.FirePressed, _input.TakeTemporalSelection(), _input.ResetPressed, _input.Focused, _input.FireHeld, _input.ReloadPressed, _input.RechargePressed, _input.WeaponSelection, _input.InteractPressed, _input.MeleePressed, _input.AimHeld);
+                var useSignature = _input.SignaturePressed && _input.WeaponSelection == WeaponSlotInput.None;
                 _input.ClearCombatCommands();
                 if (!_temporalDirector.Advance(elapsed, input))
                 {
                     _input.SuppressFire();
+                }
+                else if (useSignature && !Suspended)
+                {
+                    _combat?.Weapon?.TryUseLegendaryRemote(_temporalDirector.PlayerProjectiles, AimRay);
                 }
 
                 return;
@@ -120,11 +145,13 @@ namespace Overtime
 
         internal void SetRewardSelection(bool active)
         {
+            if (active) _combat?.Weapon?.CancelLegendaryTrigger();
             _input.SetRewardSelection(active);
         }
 
         internal void SetGameOver(bool active)
         {
+            if (active) _combat?.Weapon?.CancelLegendaryTrigger();
             _input.SetGameOver(active);
         }
 

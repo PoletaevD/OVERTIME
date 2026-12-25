@@ -23,8 +23,9 @@ namespace Overtime
         private Transform _canvas;
         private ShiftArc _dial;
         private RectTransform _hpRoot,_ammoRoot,_arcRoot,_tiles;
-        private TMP_Text _hp,_energy,_ammo,_mode,_event,_warning,_folio;
+        private TMP_Text _hp,_ammo,_mode,_event,_warning,_folio;
         private Image _registrarHealth;
+        private bool _unlimited;
         private int _folioRoom = -1, _folioHealth = -1;
         private MeridianRegistrar.Beat _folioBeat = (MeridianRegistrar.Beat)255;
         private Image _health,_supply,_remaining,_reload;
@@ -32,15 +33,16 @@ namespace Overtime
         private TMP_Text _shieldLabel;
         private ChronoReserveArc _reserveArc;
         private HelmetInertia _helmet;
+        private RunWalletReadout _wallet;
         private Vector2 _conditionRest;
-        private int _maximumCharge = -1, _lastShield = -1, _lastCapacity = -1;
+        private int _lastShield = -1, _lastCapacity = -1;
         private CanvasGroup _group,_share,_announce;
         private readonly RawImage[] _sigil = new RawImage[4];
         private readonly TMP_Text[] _keys = new TMP_Text[4];
         private WeaponInstance _last;
         private double _expires;
         private bool _edge,_pad;
-        private int _charge=-1,_life=-1,_mag=-1,_capacity=-1;
+        private int _life=-1,_mag=-1,_capacity=-1;
         private int _clock=-1;
         private TemporalMode _old=(TemporalMode)255;
 
@@ -115,11 +117,10 @@ namespace Overtime
 
             _hpRoot=Dock(root,"Condition",Vector2.zero,new Vector2(60,46),300,70);
             _hp=Text(_hpRoot,"Life",0,10,140,60,51,s_white);
-            var reserve = Dock(root,"Chrono reserve",new Vector2(.5f,0),new Vector2(0,164),244,47);
+            var reserve = Dock(root,"Chrono reserve",new Vector2(.5f,0),new Vector2(0,ChronoReserveArc.DockOffset),
+                ChronoReserveArc.DockWidth,ChronoReserveArc.DockHeight);
             _reserveArc=reserve.gameObject.AddComponent<ChronoReserveArc>();
             _reserveArc.raycastTarget=false;
-            _energy=Text(reserve,"Current chrono",18,0,208,29,18,s_ice);
-            _energy.alignment=TextAlignmentOptions.Center;
             Bar("Health shadow",_hpRoot,0,0,247,8,s_ink);
             _health=Bar("Vital pulse",_hpRoot,1.5f,1.5f,244,5,s_white);
             _shieldDock=Dock(_hpRoot,"Shield",Vector2.zero,new Vector2(0,-12),248,52);
@@ -174,6 +175,7 @@ namespace Overtime
             _event.rectTransform.anchoredPosition=new Vector2(-59,135);
             _announce=_event.gameObject.AddComponent<CanvasGroup>();
             _last=_route.Weapon?.Instance(_route.Weapon.ActiveSlot);
+            _wallet=new RunWalletReadout(root,_source,_letterpress);
             SelectDisplay(ShiftSettings.EdgeHud);
         }
 
@@ -236,21 +238,13 @@ namespace Overtime
             var ratio=Mathf.Clamp01((float)life.Current/life.Maximum);
             var supply=Mathf.Clamp01(energy.Current/energy.Maximum);
             var low=ratio<=.25f;
-            int rounded=Mathf.CeilToInt(energy.Current);
             if(_life!=life.Current)
             {
                 _life=life.Current;
                 _hp.SetText("<size=57%>+ </size>{0:0}",_life);
                 _hp.color=_health.color=low?s_orange:s_white;
             }
-            int maximum=Mathf.RoundToInt(energy.Maximum);
-            if(_charge!=rounded || _maximumCharge!=maximum)
-            {
-                _charge=rounded; _maximumCharge=maximum;
-                _energy.SetText("CHRONO    {0:0} / {1:0}",rounded,maximum);
-            }
             _reserveArc.Read(energy.Current,energy.Maximum);
-            _energy.color=ChronoReserveArc.Ink(_reserveArc.Charge);
             _health.rectTransform.localScale=new Vector3(ratio,1,1);
             int shield=combat.ShieldCurrent, shieldMax=combat.ShieldMaximum;
             if (_lastShield!=shield || _lastCapacity!=shieldMax)
@@ -266,14 +260,17 @@ namespace Overtime
             bool corner = !gun.HasBeatGun && (_edge || DeadlineScope.CoversReadout(gun));
             if (_ammoRoot.gameObject.activeSelf != corner) _ammoRoot.gameObject.SetActive(corner);
             var capacity = gun.MagazineCapacity;
-            if (_mag != gun.Magazine || _capacity != capacity)
+            var unlimited=!gun.HasBeatGun && gun.Instance(gun.ActiveSlot)?.UnlimitedMagazine==true;
+            if (_unlimited!=unlimited || _mag != gun.Magazine || _capacity != capacity)
             {
+                _unlimited=unlimited;
                 _mag = gun.Magazine;
                 _capacity = capacity;
-                _ammo.SetText(WeaponReadout.MagazineFormat, _mag, _capacity);
+                if (unlimited) _ammo.SetText(WeaponReadout.UnlimitedDisplay);
+                else _ammo.SetText(WeaponReadout.MagazineFormat, _mag, _capacity);
             }
-            _ammo.color=_mag<=1?s_orange:s_white;
-            _reload.enabled=gun.IsReloading||gun.IsCharging;
+            _ammo.color=!unlimited && _mag<=1?s_orange:s_white;
+            _reload.enabled=!unlimited && (gun.IsReloading||gun.IsCharging);
             if(_reload.enabled)_reload.rectTransform.localScale=new Vector3(gun.IsCharging?gun.ChargeProgress:gun.ReloadProgress,1,1);
             var equipped=gun.Instance(gun.ActiveSlot);
             if (equipped!=_last)
@@ -287,8 +284,9 @@ namespace Overtime
                 }
                 else if(equipped!=null)
                 {
-                    var details="";
-                    foreach(var a in equipped.Affixes) details+=(details.Length>0?"  /  ":"")+WeaponModCatalog.Name(a.Kind);
+                    var details=LegendaryArmory.Name(equipped.Signature);
+                    if (equipped.HasGlyph) details+=(details.Length>0?"  /  ":"")+GlyphModule.ModifierName;
+                    foreach(var a in equipped.Affixes) details+=(details.Length>0?"  /  ":"")+WeaponModCatalog.Name(a);
                     _event.text=equipped.Definition.DisplayName.ToUpperInvariant()+"\n<size=80%>"+details+"</size>";
                     _expires=Time.unscaledTimeAsDouble+1.9d;
                 }
@@ -348,6 +346,7 @@ namespace Overtime
                         camera.ReducedMotion || camera.IsRewinding || RunBuildHud.Inspecting;
             _helmet.Step(camera.LookDelta,camera.BobPhase,camera.MovementWeight,camera.Lateral,
                 _route.Weapon != null ? _route.Weapon.AimBlend : 0f,Time.unscaledDeltaTime,steady);
+            _wallet?.Tick(_route.Progression?.Build,_helmet.Offset,_helmet.Roll,steady,Time.unscaledTimeAsDouble);
             var offset=_helmet.Offset;
             var rotation=Quaternion.Euler(0,0,_helmet.Roll);
             _hpRoot.anchoredPosition=_conditionRest+offset;
@@ -428,6 +427,7 @@ namespace Overtime
 
         private void OnDestroy()
         {
+            _wallet?.Unbind();
             if(Active==this) Active=null;
             if(_letterpress!=null) Destroy(_letterpress);
         }

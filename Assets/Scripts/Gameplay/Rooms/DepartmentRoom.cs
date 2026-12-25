@@ -31,7 +31,7 @@ namespace Overtime
             int best=0;float bestScore=float.PositiveInfinity;
             for(int i=0;i<p.Floor.Length;i++)
             {
-                if(!p.Inside(i)||p.Occupied.Contains(i)||p.Inside(p.Neighbor(i,side<0?3:1)))continue;
+                if(!p.Inside(i)||p.Occupied.Contains(i)||p.VerticalStations.Contains(i)||p.Inside(p.Neighbor(i,side<0?3:1)))continue;
                 float z=p.Z(i),x=side*p.X(i)+2;
                 if(z<=6||z>=p.Length-6||x<=0)continue;
                 float s=Mathf.Abs(z-p.Length*t)-.12f*x;
@@ -68,7 +68,7 @@ namespace Overtime
             {
                 if(actor is not ArenaHazard h)continue;
                 var t=h.transform;var old=Local(t);var goal=new Vector3(old.x*p.Width/oldWidth,Mathf.Clamp(old.y,0,p.Height-.12f),old.z*p.Length/oldLength);
-                var up=_space.InverseTransformDirection(t.up); int c=Closest(goal,i=>!p.Occupied.Contains(i)&&!MachineSeats.Contains(i));
+                var up=_space.InverseTransformDirection(t.up); int c=Closest(goal,i=>Safe(i));
                 var dst=Position(c,goal.y);
                 if(up.y<-.65f)dst.y=p.Height-.08f;
                 else if(Mathf.Abs(up.y)<.43f)
@@ -134,7 +134,7 @@ namespace Overtime
         }
 
         internal static Vector3 Direction(int d)=> (d&3) switch {0=>Vector3.forward,1=>Vector3.right,2=>Vector3.back,_=>Vector3.left};
-        private bool Safe(int c)=>Plan.Inside(c) && !Plan.Occupied.Contains(c) && !MachineSeats.Contains(c);
+        private bool Safe(int c)=>Plan.Inside(c) && !Plan.Occupied.Contains(c) && !Plan.VerticalStations.Contains(c) && !MachineSeats.Contains(c);
         private int Closest(Vector3 point,System.Predicate<int> filter)
         {
             int best=-1;float min=float.PositiveInfinity;
@@ -204,7 +204,7 @@ namespace Overtime
                     if(!legal)continue;
                     float s=(xy-target).sqrMagnitude;if(s>=score)continue;
                     var blocked=new HashSet<int>(Plan.Occupied);blocked.UnionWith(MachineSeats);blocked.UnionWith(taken);
-                    if(!Plan.Connected(blocked))continue;score=s;best=c;bestBlocked=taken;
+                    if(!Plan.Connected(blocked)||(Plan.Program!=null&&!Plan.Program.TwoRoutes(blocked)))continue;score=s;best=c;bestBlocked=taken;
                 }
                 if(best<0)continue;
                 t.localScale*=scale;mover.DepartmentTravel*=scale;

@@ -73,6 +73,18 @@ namespace Overtime
         private Vector3 _abilityOrigin;
         private bool _rewardSelection;
 
+        [SerializeField] private bool _useSecurityGoap = true;
+        private SecurityGoapPlanner _securityGoap;
+        internal bool UsesSecurityGoap
+        {
+            get => _useSecurityGoap;
+            set => _useSecurityGoap = value;
+        }
+
+        internal SecurityGoapPlanner SecurityGoap => _securityGoap ??= new SecurityGoapPlanner();
+
+        private void OnDestroy() => _securityGoap?.Dispose();
+
         internal event Action<TemporalMode> ModeChanged;
         internal event Action<TemporalMode, Vector3> AbilityStarted;
         internal event Action<TemporalMode, Vector3> AbilityCompleted;
@@ -80,8 +92,23 @@ namespace Overtime
         internal event Action<Vector3, int> DirectionalDamage;
         internal event Action<Vector3, int> DirectionalShieldDamage;
         internal float EnemyShieldDamageScale => 1f + (_progression?.Build.Bonus(UpgradeId.ShieldBreaker) ?? 0f);
+        internal enum PickupCue : byte { Recovery, Credit }
         internal event Action<int, float> RecoveryCollected;
-        internal void ConfirmRecovery(int healing, float chrono) => RecoveryCollected?.Invoke(healing, chrono);
+        internal event Action<PickupCue> PickupConfirmed;
+
+        internal void ConfirmRecovery(int healing, float chrono)
+        {
+            RecoveryCollected?.Invoke(healing, chrono);
+            PickupConfirmed?.Invoke(PickupCue.Recovery);
+        }
+
+        // Cash Flow still updates the healing HUD, but one coin plays one cue,
+        // never the normal healing pickup cue on top of it.
+        internal void ConfirmCreditPickup(int healing)
+        {
+            if (healing > 0) RecoveryCollected?.Invoke(healing, 0f);
+            PickupConfirmed?.Invoke(PickupCue.Credit);
+        }
         internal event Action<ProjectileImpact> ProjectileHit;
         internal event Action<ICombatDamageable, Vector3, DamageResult, bool, Color> DamageConfirmed;
         internal event Action<Vector3> AuditorCharging;
@@ -115,6 +142,8 @@ namespace Overtime
         internal WeaponModEffects WeaponModEffects { get; private set; }
         internal bool ReducedMotion => _player.ReducedMotion;
         internal bool RewardSelection => _rewardSelection;
+        internal bool VendingOpen => _sector?.VendingOpen == true;
+        internal string VendingHint => _sector?.VendingHint ?? string.Empty;
         internal WeaponInstance HoveredWeapon => _sector?.HoveredWeapon;
         internal string LootHint => _sector == null ? string.Empty : _sector.LootHint;
         internal IReadOnlyList<TemporalActor> WorldActors => _worldActors;
@@ -142,7 +171,7 @@ namespace Overtime
         internal TemporalMode Mode { get; private set; }
         internal bool IsRewinding => IsPlayerProtected || WorldTimeline?.Direction == TemporalDirection.Reverse;
         internal bool IsPlayerProtected => PlayerTimeline?.Direction == TemporalDirection.Reverse;
-        internal bool CanDamageWorld => !_rewardSelection && _sector?.Transferring != true && _sector?.Finished != true && WorldTimeline?.Direction == TemporalDirection.Forward && _player.Combat?.GameOver != true;
+        internal bool CanDamageWorld => !_rewardSelection && !VendingOpen && _sector?.Transferring != true && _sector?.Finished != true && WorldTimeline?.Direction == TemporalDirection.Forward && _player.Combat?.GameOver != true;
         internal bool CanAffectWorld => !IsPlayerProtected && CanDamageWorld;
         internal long SimulationTick { get; private set; }
         internal int PlayerSteps { get; private set; }
@@ -221,13 +250,14 @@ namespace Overtime
                 return false;
             }
 
-            if (_rewardSelection || _player.Combat?.GameOver == true || _sector?.Finished == true || _sector?.Transferring == true)
+            if (_rewardSelection || VendingOpen || _player.Combat?.GameOver == true || _sector?.Finished == true || _sector?.Transferring == true)
             {
                 return false;
             }
 
             var realElapsed = Math.Max(0d, elapsed);
             var wasDead = _player.Combat is { Alive: false };
+            if (wasDead && !IsPlayerProtected) PinFatalFrame();
             if (!sample.Focused)
             {
                 // A background-enabled shift runs the same simulation with neutral controls.
@@ -236,7 +266,7 @@ namespace Overtime
                 if (!ShiftSettings.AllowsSimulation(false))
                 {
                     _player.Combat?.Weapon.AdvanceAim((float)realElapsed, false, true);
-                    ResolveRecovery(realElapsed);
+                    ResolveRecovery();
                     return false;
                 }
             }
@@ -277,11 +307,6 @@ namespace Overtime
 
             elapsed = Math.Min(realElapsed, MaxFrameTime);
             var realPerSimulatedSecond = elapsed > 0d ? realElapsed / elapsed : 1d;
-            if (wasDead && IsPlayerProtected)
-            {
-                elapsed = Math.Min(elapsed, _player.Combat.RecoveryRemaining / realPerSimulatedSecond);
-            }
-
             AdvanceModes(elapsed, realPerSimulatedSecond, input);
             if (beatGun && acceptsInput && deadAir != null && (input.ReloadPressed || input.FirePressed))
             {
@@ -289,7 +314,9 @@ namespace Overtime
                 var manual = input.ReloadPressed && deadAir.RequestReload(dsp);
                 if (!manual && input.FirePressed) deadAir.Fire(dsp, _player.AimRay);
             }
-            if (_sector != null)
+            // Never advance door/reward state or clear a rewindable history
+            // while the player is still down. Resume on the actual recovery tick.
+            if (_sector != null && _player.Combat?.Alive != false)
             {
                 var room = _sector.Current;
                 var state = room.State;
@@ -300,7 +327,7 @@ namespace Overtime
                 }
             }
 
-            ResolveRecovery(wasDead ? realElapsed : 0d);
+            ResolveRecovery();
             Present();
             return acceptsInput;
         }
@@ -529,15 +556,15 @@ namespace Overtime
 
         private bool CanRecover(TemporalMode mode, bool ignoreEnergy)
         {
-            if ((mode != TemporalMode.Reset && mode != TemporalMode.Recall) || _energy == null || (!ignoreEnergy && _energy.Empty) || _player.Combat.RecoveryRemaining <= 0d)
+            if ((mode != TemporalMode.Reset && mode != TemporalMode.Recall) || _energy == null || (!ignoreEnergy && _energy.Empty))
             {
                 return false;
             }
 
-            var rate = mode == TemporalMode.Reset ? _rewindRate : _recallRate;
-            var distance = Math.Min(ignoreEnergy ? double.PositiveInfinity : _energy.Affordable(_energy.Cost(mode)), _player.Combat.RecoveryRemaining * rate);
             var preview = mode == Mode ? PlayerTimeline.PreviewFraction : 0f;
-            var steps = (long)Math.Floor(distance / TemporalTimeline.TickDuration + preview + 0.00001d);
+            var range = PlayerTimeline.Cursor - PlayerTimeline.Oldest;
+            var distance = ignoreEnergy ? double.PositiveInfinity : _energy.Affordable(_energy.Cost(mode));
+            var steps = (long)Math.Min(range, Math.Floor(distance / TemporalTimeline.TickDuration + preview + 0.00001d));
             var oldest = Math.Max(PlayerTimeline.Oldest, PlayerTimeline.Cursor - steps);
             for (var tick = PlayerTimeline.Cursor; tick >= oldest; tick--)
             {
@@ -550,14 +577,14 @@ namespace Overtime
             return false;
         }
 
-        private void ResolveRecovery(double elapsed)
+        private void ResolveRecovery()
         {
             if (_player.Combat is not { Alive: false, GameOver: false } combat)
             {
                 return;
             }
 
-            // Time running out or lack of reachable history alone must not spend the legendary.
+            // Lack of reachable history alone must not spend the legendary.
             var energyPrevents = _progression?.Build.LastResortAvailable == true && _energy != null && !RecoveryAvailable &&
                 (_energy.Empty || CanRecover(TemporalMode.Reset,true) || CanRecover(TemporalMode.Recall,true));
             if (combat.TryLastResort(energyPrevents))
@@ -568,7 +595,6 @@ namespace Overtime
                 _player.SetGameOver(false);
                 return;
             }
-            combat.AdvanceRecoveryClock(elapsed);
             if (!RecoveryAvailable)
             {
                 combat.EndRecovery();
@@ -582,8 +608,25 @@ namespace Overtime
             }
         }
 
+        private void PinFatalFrame()
+        {
+            // Damage can land after the player interval or between calls to Advance.
+            // Record just this fatal boundary, not a series of later dead snapshots.
+            if (_playerChangedBetweenSteps)
+            {
+                _playerFrames[PlayerTimeline.RecordNext()] = _player.Capture();
+                _playerChangedBetweenSteps = false;
+            }
+            PlayerTimeline.DiscardForwardCredit();
+            WorldTimeline.DiscardForwardCredit();
+            _projectileCredit = 0d;
+        }
+
         private void RunSchedule(double elapsed, in TemporalInput input)
         {
+            // Wait with both authoritative histories pinned; UI and input remain live.
+            // Recall may still progress the independent world while actually rewinding.
+            if (_player.Combat is { Alive: false } && !IsPlayerProtected) return;
             PlayerTimeline.Accumulate(elapsed);
             WorldTimeline.Accumulate(elapsed);
             var projectilesAdvance = _playerProjectiles != null && CanDamageWorld;
@@ -675,6 +718,11 @@ namespace Overtime
                 if (recordWorld)
                 {
                     CaptureWorld(WorldTimeline.RecordNext());
+                }
+                if (_player.Combat is { Alive: false } && !IsPlayerProtected)
+                {
+                    PinFatalFrame();
+                    return;
                 }
             }
         }
@@ -773,14 +821,36 @@ namespace Overtime
         }
 
         internal DamageResult DamageTarget(ICombatDamageable target, Collider hit, float amount, out bool weakPoint, bool melee = false, Vector3? point = null, Color? tint = null, bool directKnife = false)
+            => DamageTargetResolved(target, hit, amount, out weakPoint, out _, melee, point, tint, directKnife);
+
+        internal DamageResult DamageBallisticTarget(ICombatDamageable target, Collider hit, float amount, Vector3 point,
+            Vector3 travel, out bool weakPoint, out float stockAmount)
+            => DamageTargetResolved(target, hit, amount, out weakPoint, out stockAmount,
+                point: point, ballisticTravel: travel);
+
+        private DamageResult DamageTargetResolved(ICombatDamageable target, Collider hit, float amount,
+            out bool weakPoint, out float stockAmount, bool melee = false, Vector3? point = null, Color? tint = null,
+            bool directKnife = false, Vector3? ballisticTravel = null)
         {
             weakPoint = false;
+            stockAmount = 0f;
             if (!CanDamageWorld)
             {
                 return default;
             }
 
-            var damage = target.Hit(hit, amount, _player.ReducedMotion, out weakPoint);
+            DamageResult damage;
+            if (ballisticTravel is { } travel && point is { } impact && target is SecurityEnemy enemyTarget)
+            {
+                var bonus = _progression?.Build.Bonus(UpgradeId.RearOffice) ?? 0f;
+                damage = enemyTarget.HitBallistic(hit, amount, impact, travel, bonus, _player.ReducedMotion,
+                    out weakPoint, out stockAmount);
+            }
+            else
+            {
+                damage = target.Hit(hit, amount, _player.ReducedMotion, out weakPoint);
+                stockAmount = damage.PreciseAmount;
+            }
             _worldChangedBetweenSteps |= damage.Amount > 0;
             if (damage.Amount > 0)
             {
@@ -800,6 +870,10 @@ namespace Overtime
 
             if (damage.Killed)
             {
+                if (directKnife && target is (SecurityEnemy or ExecutorBossController or MeridianRegistrar) && !IsPlayerProtected &&
+                    _player.Combat?.GrantKnifeKillShield(target.RewardId) == true)
+                    InvalidatePlayerFrame();
+
                 var reward = target switch
                 {
                     ExecutorBossController boss => boss.KillEnergy,
@@ -899,6 +973,43 @@ namespace Overtime
             }
 
             _worldChangedBetweenSteps = false;
+        }
+
+        // Cosmetic only: exact neighboring records from the player simulation, never
+        // alternative history times. Callers must not use this sample to commit shots.
+        internal bool TryReadWeaponHandlingRender(out WeaponHandlingRenderClock.Sample sample)
+        {
+            sample = default;
+            var timeline = PlayerTimeline;
+            var weapon = _player?.Combat?.Weapon;
+            if (timeline == null || WorldTimeline == null || weapon == null || weapon.HasBeatGun ||
+                IsRewinding || _rewardSelection || VendingOpen || _player.Suspended || _player.ReducedMotion ||
+                _sector?.InPassage == true || _sector?.Transferring == true ||
+                timeline.Direction != TemporalDirection.Forward || timeline.Count < 2 || timeline.AtStart ||
+                _playerChangedBetweenSteps || Time.timeScale <= 0f)
+                return false;
+            var now = timeline.Cursor;
+            ref readonly var historical = ref _playerFrames[timeline.Slot(now)].Combat.Weapon;
+            ref readonly var previous = ref _playerFrames[timeline.Slot(now - 1)].Combat.Weapon;
+            var live = weapon.Capture();
+            if (live.ActiveSlot != historical.ActiveSlot || live.PrimaryId != historical.PrimaryId ||
+                live.SecondaryId != historical.SecondaryId || live.AimBlend != historical.AimBlend ||
+                live.ReloadRemaining != historical.ReloadRemaining ||
+                live.Aiming != historical.Aiming || live.SwitchRemaining != historical.SwitchRemaining)
+                return false;
+            sample = WeaponHandlingRenderClock.Present(RenderHandling(previous, now - 1), RenderHandling(live, now),
+                timeline.ForwardFraction, true, false);
+            return sample.UsesAimHistory || sample.UsesReloadHistory;
+        }
+
+        private static WeaponHandlingRenderClock.Pose RenderHandling(in CombatWeapon.Snapshot state, long tick)
+        {
+            var active = state.Active;
+            var cycling = active.ActionCycleRemaining > 0.000001d;
+            var reloading = !cycling && active.ReloadRemaining > 0d;
+            return new WeaponHandlingRenderClock.Pose(state.ActiveSlot == 0 ? state.PrimaryId : state.SecondaryId,
+                state.ActiveSlot, tick, state.AimBlend, state.Aiming, reloading, cycling,
+                state.SwitchRemaining > 0d, active.ReloadRemaining, active.ReloadDuration);
         }
 
         private void Present()

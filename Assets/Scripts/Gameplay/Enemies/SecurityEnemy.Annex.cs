@@ -26,13 +26,18 @@ namespace Overtime
             if (_annexDuty == AnnexDuty.None) return false;
             if (_machine != null) return SimulateMachine(target, step);
             if (_plant != null) return SimulatePlant(target, step);
-            bool ward = _annexDuty == AnnexDuty.Ward;
-            if (ward) _state.GuardPursuingPlayer |= _state.SeesPlayer;
-            var origin = ward ? BarrelOrigin : AttackOrigin;
+            if (_annexDuty == AnnexDuty.Reader)
+            {
+                SimulateAuditor(target - AttackOrigin, step);
+                return true;
+            }
+
+            _state.GuardPursuingPlayer |= KnowsActivePlayer || _state.SeesPlayer;
+            var origin = BarrelOrigin;
             var delta = target - origin;
             if (_state.State == SecurityEnemyState.Attacking && _state.PhaseRemaining > 0f)
             {
-                if (ward) AdvanceGuardLocomotion(Vector3.zero, step);
+                AdvanceGuardLocomotion(Vector3.zero, step);
                 return true;
             }
 
@@ -41,7 +46,7 @@ namespace Overtime
                 _state.State = SecurityEnemyState.Recovering;
                 _state.DirectionLocked = false;
                 if (_state.SeesPlayer) TurnToward(delta, step);
-                if (ward) AdvanceGuardLocomotion(Vector3.zero, step);
+                AdvanceGuardLocomotion(Vector3.zero, step);
                 return true;
             }
 
@@ -51,23 +56,23 @@ namespace Overtime
                 {
                     _state.State = SecurityEnemyState.Attacking;
                     _state.PhaseRemaining = .13f;
-                    _state.Cooldown = ward ? 1.59f : 2.2f;
+                    _state.Cooldown = 1.59f;
                     _state.Recoil = 1f;
                     _state.Attacks++;
                     bool struck = false;
-                    for (int ray = 0; ray < (ward ? 3 : 1); ray++)
+                    for (int ray = 0; ray < 3; ray++)
                     {
                         AnnexProbe(origin, AnnexRay(ray), _director.CanDamagePlayer, out var hitsPlayer);
                         struck |= hitsPlayer;
                     }
-                    if (struck) _director.DamagePlayer(ScaledDamage(ward ? 15 : 18), origin);
-                    _director.Sound(ward ? FieldCue.GuardFire : FieldCue.AuditorFire, origin);
+                    if (struck) _director.DamagePlayer(ScaledDamage(15), origin);
+                    _director.Sound(FieldCue.GuardFire, origin);
                 }
-                if (ward) AdvanceGuardLocomotion(Vector3.zero, step);
+                AdvanceGuardLocomotion(Vector3.zero, step);
                 return true;
             }
 
-            var range = ward ? 10.5f : 22f;
+            var range = 10.5f;
             if (_state.SeesPlayer && delta.sqrMagnitude <= range * range)
             {
                 TurnToward(delta, step);
@@ -76,29 +81,25 @@ namespace Overtime
                     _state.Aim = delta.normalized;
                     _state.DirectionLocked = true;
                     _state.State = SecurityEnemyState.Aiming;
-                    _state.PhaseRemaining = ward ? .72f : .92f;
-                    if (ward) _director.Sound(FieldCue.TrapWarn, origin);
-                    else _director.StartAuditorCharge(origin);
+                    _state.PhaseRemaining = .72f;
+                    _director.Sound(FieldCue.TrapWarn, origin);
                     return true;
                 }
             }
 
             _state.State = SecurityEnemyState.Idle;
             _state.DirectionLocked = false;
-            if (ward)
+            if (_director.HasLivingPlayer && _state.GuardPursuingPlayer &&
+                (!_state.SeesPlayer || delta.sqrMagnitude > range * range))
+                MoveGuardToFiringLine(target, step * .88f);
+            else if (!_state.SeesPlayer)
             {
-                if (_director.HasLivingPlayer && _state.GuardPursuingPlayer &&
-                    (!_state.SeesPlayer || delta.sqrMagnitude > range * range))
-                    MoveGuardToFiringLine(target, step * .88f);
-                else if (!_state.SeesPlayer)
-                {
-                    var heading = MoveOnRoute(step * .62f);
-                    if (heading.sqrMagnitude > .0001f) TurnToward(heading, step);
-                }
-                var motion = transform.position - previousPosition;
-                if (motion.sqrMagnitude > .000001f) _state.State = SecurityEnemyState.Moving;
-                AdvanceGuardLocomotion(motion, step);
+                var heading = MoveOnRoute(step * .62f);
+                if (heading.sqrMagnitude > .0001f) TurnToward(heading, step);
             }
+            var motion = transform.position - previousPosition;
+            if (motion.sqrMagnitude > .000001f) _state.State = SecurityEnemyState.Moving;
+            AdvanceGuardLocomotion(motion, step);
             return true;
         }
 
@@ -134,8 +135,9 @@ namespace Overtime
             bool tell = shown && _state.State is SecurityEnemyState.Aiming or SecurityEnemyState.Attacking;
             bool active = _state.State == SecurityEnemyState.Attacking;
             bool open = _state.State == SecurityEnemyState.Recovering;
-            _annexInstrument.Display(shown, open, tell, active, _state.PhaseRemaining);
-            if (!tell) return;
+            // Reader uses the shared Overstamp alert and pooled projectile, not a second beam.
+            _annexInstrument.Display(shown, open, ward && tell, active, _state.PhaseRemaining);
+            if (!ward || !tell) return;
             var origin = ward ? BarrelOrigin : AttackOrigin;
             for (int ray = 0; ray < (ward ? 3 : 1); ray++)
             {

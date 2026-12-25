@@ -13,7 +13,7 @@ namespace Overtime
             var orbBonus = _build?.Bonus(UpgradeId.EnergyOrbChance) ?? 0f;
             var kitBonus = _build?.Bonus(UpgradeId.MedkitChance) ?? 0f;
             var tangent=Vector3.Cross(surfaceUp,Mathf.Abs(surfaceUp.y)>.9f ? Vector3.forward : Vector3.up).normalized*.48f;
-            if(orbBonus>0f && _lootRandom.NextDouble()<.925d*orbBonus) AddRecovery(true,position+tangent).Model.up=surfaceUp;
+            if(orbBonus>0f && _lootRandom.NextDouble()<.925d*orbBonus*RandomChronoDropScale) AddRecovery(true,position+tangent).Model.up=surfaceUp;
             if(kitBonus>0f && _lootRandom.NextDouble()<.075d*kitBonus) AddRecovery(false,position-tangent).Model.up=surfaceUp;
         }
     }

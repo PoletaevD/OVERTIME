@@ -7,6 +7,7 @@ namespace Overtime
     internal sealed class WeaponReadout
     {
         internal const string MagazineFormat = "{0:00} <size=60%>/ {1:00}</size>";
+        internal const string UnlimitedDisplay = "\u221e";
 
         private static readonly int s_meter = Shader.PropertyToID("_Meter");
         private static Material s_projector;
@@ -18,6 +19,7 @@ namespace Overtime
         private readonly Transform _anchor;
         private int _magazine = -1;
         private int _capacity = -1;
+        private bool _unlimited;
         private float _pulse;
 
         internal WeaponReadout(Transform parent, int layer)
@@ -141,12 +143,15 @@ namespace Overtime
             _anchor.rotation = camera.transform.rotation;
             var progress = gun.IsReloading ? Mathf.FloorToInt(100f * gun.ReloadProgress) : gun.IsCharging ? Mathf.FloorToInt(100f * gun.ChargeProgress) : -1;
             var capacity = Mathf.Max(1, gun.MagazineCapacity);
-            if (_magazine != gun.Magazine || _capacity != capacity)
+            var unlimited = gun.Instance(gun.ActiveSlot)?.UnlimitedMagazine == true;
+            if (_unlimited!=unlimited || _magazine != gun.Magazine || _capacity != capacity)
             {
+                _unlimited=unlimited;
                 _magazine = gun.Magazine;
                 _capacity = capacity;
                 _pulse = reduced ? 0f : 1f;
-                _digits.SetText(MagazineFormat, _magazine, _capacity);
+                if (unlimited) _digits.SetText(UnlimitedDisplay);
+                else _digits.SetText(MagazineFormat, _magazine, _capacity);
             }
 
             _pulse *= Mathf.Exp(-Time.unscaledDeltaTime * 16f);
@@ -154,8 +159,8 @@ namespace Overtime
             {
                 _pulse = 0f;
             }
-            var low = _magazine <= Mathf.Max(1, capacity / 5);
-            var fill = progress >= 0 ? progress * 0.01f : Mathf.Clamp01((float)_magazine / capacity);
+            var low = !unlimited && _magazine <= Mathf.Max(1, capacity / 5);
+            var fill = unlimited ? 1f : progress >= 0 ? progress * 0.01f : Mathf.Clamp01((float)_magazine / capacity);
             SetMeter(new Vector4(fill, low ? 1f : 0f, progress >= 0 ? 1f : 0f, _meter.w));
 
             // Keep the projection compact when the presentation camera narrows during ADS.

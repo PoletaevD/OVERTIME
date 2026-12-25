@@ -12,6 +12,14 @@ namespace Overtime
         private readonly RunUpgradeDefinition[] _offers = new RunUpgradeDefinition[3];
         private readonly HashSet<UpgradeId> _previous = new(3);
         private int _reward;
+        private bool _premiumOnly;
+        private static bool IsPremium(RunUpgradeDefinition d) => d.Rarity is UpgradeRarity.Rare or UpgradeRarity.Legendary;
+        internal bool HasPremium()
+        {
+            foreach(var d in _catalog.Definitions)
+                if (d!=null && IsPremium(d) && _state.CanAcquire(d)) return true;
+            return false;
+        }
 
         internal UpgradeSelection(RunUpgradeCatalog catalog, RunUpgradeState state, int seed)
         {
@@ -28,7 +36,7 @@ namespace Overtime
             return _offers[index];
         }
 
-        internal bool Open(int reward, bool priority = false)
+        internal bool Open(int reward, bool priority = false, bool premiumOnly = false)
         {
             if (Count != 0 || _claimed.Contains(reward))
             {
@@ -37,6 +45,7 @@ namespace Overtime
 
             _reward = reward;
             Priority = priority;
+            _premiumOnly=premiumOnly;
             for (var index = 0; index < _offers.Length; index++)
             {
                 var definition = Draw(priority);
@@ -188,7 +197,7 @@ namespace Overtime
 
         private bool Available(RunUpgradeDefinition definition)
         {
-            if (definition == null || !RunUpgradeState.Offered(definition.Id) || _state.Level(definition.Id) >= definition.MaxLevel)
+            if (!_state.CanAcquire(definition) || _premiumOnly && !IsPremium(definition))
             {
                 return false;
             }

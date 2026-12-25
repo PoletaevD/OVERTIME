@@ -94,6 +94,71 @@ namespace Overtime.Tests
             Assert.That(damage, Is.EqualTo(directDamage * fraction).Within(.0001));
         }
 
+        [TestCase(1, 30)]
+        [TestCase(2, 40)]
+        [TestCase(3, 50)]
+        public void KnifeShieldAddsFivePerUniqueKillWithRankCapAndNoRegeneration(int rank, int cap)
+        {
+            for (var i = 0; i < rank; i++) Grant(UpgradeId.KnifeShield);
+            var combat = _player.Combat;
+            Assert.That(combat.ShieldMaximum, Is.EqualTo(cap));
+            Assert.That(combat.ShieldCurrent, Is.Zero);
+            Assert.That(combat.GrantKnifeKillShield(701), Is.True);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(5));
+            Assert.That(combat.GrantKnifeKillShield(701), Is.False);
+            for (var id = 702; id <= 719; id++) combat.GrantKnifeKillShield(id);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(cap));
+            var hp = combat.Health.Current;
+            Assert.That(combat.TakeDamage(11), Is.True);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(cap - 11));
+            Assert.That(combat.Health.Current, Is.EqualTo(hp));
+            combat.SimulateShield(20f);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(cap - 11));
+            Assert.That(combat.GrantKnifeKillShield(719), Is.False, "A world-only rewind cannot farm repeated kills.");
+            Assert.That(combat.GrantKnifeKillShield(720), Is.True);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(cap - 6));
+        }
+
+        [Test]
+        public void OnlyALethalDirectKnifeHitCanCreditKnifeShield()
+        {
+            Grant(UpgradeId.KnifeShield);
+            // The common fixture selects the loadout but stays at the entrance.
+            // Enter the authored trigger through normal encounter advance; do not
+            // force actor readiness, dispense a credit, or silently skip the gate.
+            var route = Object.FindAnyObjectByType<SectorRoute>();
+            Assert.That(route, Is.Not.Null);
+            var room = route.Current;
+            var center = room.CombatZone.bounds.center;
+            _player.PlaceAt(center, Quaternion.identity);
+            Physics.SyncTransforms();
+            var capsule = _player.Capsule;
+            Assert.That(room.CombatZone.bounds.Contains(capsule.transform.TransformPoint(capsule.center)), Is.True);
+            _director.Advance(0d, default);
+            Assert.That(room.State, Is.EqualTo(EncounterState.Active));
+            Assert.That(_director.CanDamageWorld, Is.True);
+
+            var creditedAny = false;
+            foreach (var target in _director.CurrentEnemies)
+            {
+                if (!target.EncounterReady || !target.Health.Alive) continue;
+                var nonlethal = _director.DamageTarget(target, target.Body, 1f, out _, true, directKnife:true);
+                Assert.That(nonlethal.Amount, Is.GreaterThan(0f), "Live direct-knife control must actually confirm damage.");
+                Assert.That(nonlethal.Killed, Is.False);
+                Assert.That(_player.Combat.ShieldCurrent, Is.Zero);
+                var hp = target.Health.PreciseCurrent;
+                Assert.That(_director.DamageTarget(target, target.Body, 100000f, out _, true).Killed, Is.True,
+                    "A knife-wave-like melee projectile carries no directKnife attribution.");
+                Assert.That(_player.Combat.ShieldCurrent, Is.Zero);
+                target.Health.RestorePrecise(hp);
+                Assert.That(_director.DamageTarget(target, target.Body, 100000f, out _, true, directKnife:true).Killed, Is.True);
+                Assert.That(_player.Combat.ShieldCurrent, Is.EqualTo(5));
+                creditedAny = true;
+                break;
+            }
+            Assert.That(creditedAny, Is.True);
+        }
+
         private void Grant(UpgradeId id)
         {
             if (_progression.Build.Level(id) >= 1 && id == UpgradeId.RewindBlast) return;

@@ -8,29 +8,41 @@ namespace Overtime
     {
         private sealed class Supply
         {
-            internal bool Chrono, Coin, PendingRoll;
-            internal bool Heavy;
+            internal bool Chrono, Coin, PendingRoll, Large;
+            internal bool Heavy, ClockOutManaged, ClockOutParked;
             internal double ChanceDraw, KindDraw;
             internal long CoinKey;
             internal SecurityEnemy Source;
             internal float BossThreshold;
+            internal int BossPlate = -1;
             internal bool Paid;
             internal Transform Model;
             internal Transform Face;
+            internal Transform Credit;
+            internal VendingEjection Ejection;
+            internal bool VendingSphere;
+            internal bool RiskMedkit;
         }
 
+        internal const int BaseCoinCredits = 10;
+        internal const int RiskMedkitHealth = 50;
         private const float OrbCharge = 15f;
         private const int KitHealth = 20;
         private const float CommonSupplyChance = .17f;
         private const float HeavySupplyChance = .30f;
         private const double ChronoShare = .56d;
+        private const double RandomChronoDropScale = .5d;
         private const float BossMinSpacing = .21f;
         private const float BossMaxSpacing = .29f;
+        private const float ExecutorMinSpacing = .145f;
+        private const float ExecutorMaxSpacing = .175f;
         private readonly List<Supply> _supplies = new(12);
         private RunUpgradeState _build;
         private TemporalDirector _director;
         private SectorRoute _route;
         private CombatHealth _boss;
+        private ExecutorBossController _executor;
+        private int _executorPlateSeed;
         private System.Random _lootRandom;
         private float _nextGate;
         private float _supplyClock;
@@ -44,7 +56,13 @@ namespace Overtime
             // changes because a player collected a drop or rewound over a kill.
             _lootRandom = new System.Random(unchecked(seed * 613 ^ node.Id * 7919 ^ node.Variant * 29 ^ 0x52455354));
             var encounter = _room.Encounter;
-            _boss = encounter.Boss != null ? encounter.Boss.Health : encounter.Registrar?.Health;
+            _executor = encounter.Boss;
+            if (_executor != null)
+            {
+                _executorPlateSeed = unchecked(seed * 607 ^ node.Id * 5471 ^ node.Variant * 313 ^ 0x45583031);
+                _executor.PlateBroken += OnExecutorPlateBroken;
+            }
+            _boss = _executor != null ? _executor.Health : encounter.Registrar?.Health;
             if (_boss != null)
             {
                 _nextGate = 1f - GateSpacing();
@@ -78,6 +96,7 @@ namespace Overtime
         private void OnDestroy()
         {
             if (_boss != null) _boss.Damaged -= OnBossDamage;
+            if (_executor != null) _executor.PlateBroken -= OnExecutorPlateBroken;
         }
 
         internal static bool ResolveSupply(bool heavy, double roll, double kind, float orbBonus, float medkitBonus, out bool chrono)
@@ -87,19 +106,39 @@ namespace Overtime
             var kitChance=baseChance*(1d-ChronoShare)*(1d+Mathf.Max(0f,medkitBonus));
             var total=orbChance+kitChance;
             chrono=kind<orbChance/total;
-            return roll < System.Math.Min(1d,total);
+            // Keep the original kind draw and medkit acceptance window. Thin only
+            // rolls that would have awarded a chrono orb; removed orbs stay empty.
+            var threshold=System.Math.Min(1d,total);
+            return roll < (chrono ? threshold * RandomChronoDropScale : threshold);
         }
         internal static bool TryRollEnemySupply(SecurityEnemyKind kind, float bonus, System.Random random, out bool chrono) =>
             ResolveSupply(kind is SecurityEnemyKind.Auditor or SecurityEnemyKind.Enforcer,
                 random.NextDouble(), random.NextDouble(),bonus,bonus,out chrono);
         internal static float CoinDropChance(float bonus) => Mathf.Clamp01(.25f*(1f+bonus));
 
-        private float GateSpacing() => Mathf.Lerp(BossMinSpacing, BossMaxSpacing, (float)_lootRandom.NextDouble());
+        private float GateSpacing() => _executor != null
+            ? Mathf.Lerp(ExecutorMinSpacing, ExecutorMaxSpacing, (float)_lootRandom.NextDouble())
+            : Mathf.Lerp(BossMinSpacing, BossMaxSpacing, (float)_lootRandom.NextDouble());
+
+        internal static bool ExecutorPlateChrono(int seed, int plate) =>
+            new System.Random(unchecked(seed * 1511 ^ plate * 2017 ^ 0x504C4154)).NextDouble() < .5d;
+
+        private void OnExecutorPlateBroken(int index, Vector3 position)
+        {
+            foreach (var existing in _supplies)
+                if (existing.BossPlate == index) return;
+
+            // Stable roll per plate in this room. Paid supplies stay paid because
+            // CHRONO pickups are irreversible (rewinding over a plate cannot refill them).
+            var landing = BossLanding(position);
+            var drop = AddRecovery(ExecutorPlateChrono(_executorPlateSeed, index), landing);
+            drop.BossPlate = index;
+        }
 
         private void OnBossDamage(DamageResult damage)
         {
             if (damage.Killed || damage.PreciseAmount <= 0f) return;
-            var fraction = _boss.PreciseCurrent / _boss.Maximum;
+            var fraction = _executor != null ? 1f - _executor.FightDamageFraction : _boss.PreciseCurrent / _boss.Maximum;
             if (_room.Encounter.Registrar != null)
             {
                 // Match the Registrar's existing pattern and speed changes.
@@ -118,24 +157,37 @@ namespace Overtime
             }
         }
 
-        private Vector3 BossLanding()
+        private Vector3 BossLanding(Vector3? origin = null)
         {
             var zone = _room.Encounter.CombatZone;
             var centre = zone.transform.TransformPoint(zone.center);
             var boss = _room.Encounter.Boss;
-            if (boss != null) centre = Vector3.ProjectOnPlane(boss.transform.position - centre, _room.transform.up) + centre;
+            if (origin is Vector3 from) centre = Vector3.ProjectOnPlane(from - centre, _room.transform.up) + centre;
+            else if (boss != null) centre = Vector3.ProjectOnPlane(boss.transform.position - centre, _room.transform.up) + centre;
             var up = _room.transform.up;
-            var angle = (float)_lootRandom.NextDouble() * 360f;
+            var angle = origin.HasValue
+                ? (float)new System.Random(_executorPlateSeed ^ Mathf.RoundToInt(centre.x * 17f + centre.z * 31f)).NextDouble() * 360f
+                : (float)_lootRandom.NextDouble() * 360f;
             for (var attempt = 0; attempt < 9; attempt++)
             {
                 var radial = Quaternion.AngleAxis(angle + attempt * 137.5f, up) * _room.transform.forward;
-                var probe = centre + radial * (attempt < 5 ? 4.8f : 3.2f);
+                var radius = origin.HasValue ? (attempt < 5 ? 3.1f : 4.2f) : (attempt < 5 ? 4.8f : 3.2f);
+                var probe = centre + radial * radius;
                 if (!zone.bounds.Contains(probe)) continue;
                 if (!Physics.Raycast(probe, -up, out var hit, 48f, 1, QueryTriggerInteraction.Ignore)) continue;
                 var point = hit.point + up * .52f;
                 if (Vector3.Dot(hit.normal, up) > .75f && !Physics.CheckSphere(point, .31f, 1, QueryTriggerInteraction.Ignore)) return point;
             }
             return OnSurface(zone.transform.TransformPoint(zone.center));
+        }
+
+        internal void DropRiskMedkit()
+        {
+            if (_supplies.Exists(drop => drop.RiskMedkit)) return; // local safeguard, even after pickup
+            Physics.SyncTransforms();
+            var drop = new Supply { RiskMedkit = true };
+            _supplies.Add(drop);
+            SpawnSupply(drop, RewardPosition(-1.3f, 1.7f));
         }
 
         private Supply AddRecovery(bool chrono, Vector3 position)
@@ -146,7 +198,7 @@ namespace Overtime
             return drop;
         }
 
-        private void AdvanceRecovery(PlaygroundPlayer player, bool collect)
+        private void AdvanceRecovery(PlaygroundPlayer player, bool collect, long? clockOutAward)
         {
             var capsule = player.Capsule;
             var contactRadius = .66f*(1f + _build.Bonus(UpgradeId.PickupMagnet));
@@ -155,7 +207,7 @@ namespace Overtime
             for (var i = 0; i < _supplies.Count; ++i)
             {
                 var drop = _supplies[i];
-                if (drop.Paid) continue;
+                if (drop.Paid || drop.ClockOutParked || drop.Ejection != null && !drop.Ejection.Settled) continue;
                 if (drop.Source != null)
                 {
                     if (!drop.Source.EncounterReady || drop.Source.Health.Alive)
@@ -177,9 +229,10 @@ namespace Overtime
                         SpawnSupply(drop, OnSurface(drop.Coin ? pos + _room.transform.right*.44f : pos));
                     }
                 }
-                if (drop.BossThreshold > 0f)
+                if (drop.BossThreshold > 0f || drop.BossPlate >= 0)
                 {
-                    var visible = _boss.PreciseCurrent <= drop.BossThreshold * _boss.Maximum;
+                    var visible = drop.BossPlate >= 0 ? _executor != null && _executor.IsPlateBroken(drop.BossPlate)
+                        : (_executor != null ? 1f - _executor.FightDamageFraction : _boss.PreciseCurrent / _boss.Maximum) <= drop.BossThreshold;
                     if (visible != drop.Model.gameObject.activeSelf) drop.Model.gameObject.SetActive(visible);
                     if (!visible) continue;
                 }
@@ -188,27 +241,40 @@ namespace Overtime
                 if (direction.sqrMagnitude > .0001f) drop.Face.rotation = Quaternion.LookRotation(direction, player.AimUp);
                 var pulse = player.ReducedMotion ? 0f : Mathf.Sin(_supplyClock * 3.6f + i);
                 drop.Face.localPosition = Vector3.up * (.055f * pulse);
-                if (!collect) continue;
+                if (drop.Credit != null)
+                    drop.Credit.localRotation = player.ReducedMotion ? Quaternion.identity :
+                        Quaternion.Euler(12f, _supplyClock * 103f + i * 19f, 0f);
+                if (!collect || (drop.ClockOutManaged && clockOutAward != drop.CoinKey)) continue;
                 var contact = capsule.ClosestPoint(item);
                 if ((item - contact).sqrMagnitude > contactRadius * contactRadius ||
                     Physics.Linecast(contact, item, 1, QueryTriggerInteraction.Ignore)) continue;
                 if (drop.Coin)
                 {
                     if (!player.Combat.Alive) continue;
-                    if (_build.CreditCoinOnce(drop.CoinKey,1,out var heals) && heals)
+                    var credited = _build.CreditCoinOnce(drop.CoinKey, drop.Large ? RoomRewardChoices.LargeCoinCredits : BaseCoinCredits, out var heals);
+                    var healing = 0;
+                    if (credited && heals)
                     {
-                        var hp=player.Combat.Health;
-                        var previous=hp.Current; hp.RestorePrecise(hp.PreciseCurrent+3f);
-                        if(hp.Current>previous) { _director.InvalidatePlayerFrame(); _director.ConfirmRecovery(hp.Current-previous,0f); }
+                        var hp = player.Combat.Health;
+                        var previous = hp.Current;
+                        hp.RestorePrecise(hp.PreciseCurrent + 3f);
+                        healing = hp.Current - previous;
+                        if (healing > 0) _director.InvalidatePlayerFrame();
                     }
+                    // Updated only on physical eligible contact above. Hide and
+                    // retire the world pickup before publishing one feedback cue.
+                    drop.Paid = true;
+                    drop.Model.gameObject.SetActive(false);
+                    if (credited) _director.ConfirmCreditPickup(healing);
+                    continue;
                 }
-                else if (!TryCollect(drop.Chrono, player.Combat.Health)) continue;
+                else if (!TryCollect(drop.Chrono, player.Combat.Health, drop.RiskMedkit, drop.Large)) continue;
                 drop.Paid = true;
                 drop.Model.gameObject.SetActive(false);
             }
         }
 
-        private bool TryCollect(bool chrono, CombatHealth health)
+        private bool TryCollect(bool chrono, CombatHealth health, bool riskMedkit, bool large)
         {
             if (!health.Alive) return false;
             var energy = _director.Energy;
@@ -217,13 +283,18 @@ namespace Overtime
             bool ammoGained=false;
             if (chrono)
             {
-                energy.AddEnergy(OrbCharge);
+                if (large) energy.Recharge();
+                else energy.AddEnergy(OrbCharge);
                 var fraction=_build.Bonus(UpgradeId.OrbMagazine);
                 if (fraction>0f && _weapon != null)
                     ammoGained=_weapon.TryCollectOrbAmmo(Mathf.CeilToInt(_weapon.MagazineCapacity*fraction-0.00001f),_build.Powered(Circuit.LiveCircuit));
             }
-            else if (hp < health.Maximum) health.Restore(hp + KitHealth);
-            else if (_build.Powered(Circuit.SupplyChain) && charge<energy.Maximum) energy.AddEnergy(5f);
+            else if (hp < health.Maximum)
+            {
+                if (large) health.RestorePrecise(health.PreciseCurrent + RoomRewardChoices.LargeKitHP);
+                else health.Restore(hp + (riskMedkit ? RiskMedkitHealth : KitHealth));
+            }
+            else if (!riskMedkit && _build.Powered(Circuit.SupplyChain) && charge<energy.Maximum) energy.AddEnergy(5f);
             var gained=energy.Current-charge;
             if (health.Current==hp && gained<=0f && !ammoGained) return false;
             _director.InvalidatePlayerFrame();
@@ -239,24 +310,38 @@ namespace Overtime
                 drop.Model.gameObject.SetActive(true);
                 return;
             }
-            var tint = drop.Coin ? new Color(.52f,1.9f,2.1f) : drop.Chrono ? new Color(.15f, 2.7f, 4.4f) : new Color(.28f, 3.6f, 1.15f);
-            var model = drop.Model = Root(drop.Coin ? "Meridian credit" : drop.Chrono ? "Chrono Orb" : "Medkit", position);
+            var tint = drop.Coin ? new Color(1.13f,1.25f,.164f) : drop.Chrono ? new Color(.15f, 2.7f, 4.4f) : new Color(.28f, 3.6f, 1.15f);
+            var label = drop.Large ? (drop.Coin ? "LARGE REWARD / 60 CREDITS" :
+                drop.Chrono ? "LARGE REWARD / CHRONO REFILL" : "LARGE REWARD / +50 HP") :
+                drop.Coin ? "Meridian credit" : drop.Chrono ? "Chrono Orb" :
+                drop.VendingSphere ? "HP Sphere" : drop.RiskMedkit ? "Risk Route Medkit" : "Medkit";
+            var model = drop.Model = Root(label, position);
             var face = drop.Face = new GameObject("Recovery beacon").transform;
             face.SetParent(model, false);
+            if(drop.Large)
+            {
+                face.localScale=Vector3.one*1.72f;
+                Ring(model,.56f,.034f,tint,true);
+                Ring(model,.66f,.016f,tint,true);
+            }
             Ring(model, .29f, .018f, tint, true);
             Ring(face, .32f, .017f, tint, false);
             Part(model, new Vector3(0f, -.34f, 0f), new Vector3(.02f, .28f, .02f), _emitter, tint);
             if (drop.Coin)
             {
-                var edge=Ring(face,.14f,.044f,tint,false);
-                Ring(face,.095f,.016f,tint,false);
-                Part(edge,Vector3.zero,new Vector3(.045f,.17f,.035f),_emitter,tint);
-                Part(edge,Vector3.zero,new Vector3(.14f,.038f,.035f),_emitter,tint);
+                drop.Credit = MeridianCreditModel.Attach(face);
+                if (drop.Credit == null)
+                {
+                    var edge = Ring(face, .14f, .044f, tint, false);
+                    Ring(face, .095f, .016f, tint, false);
+                    Part(edge, Vector3.zero, new Vector3(.045f, .17f, .035f), _emitter, tint);
+                    Part(edge, Vector3.zero, new Vector3(.14f, .038f, .035f), _emitter, tint);
+                }
             }
-            else if (drop.Chrono)
+            else if (drop.Chrono || drop.VendingSphere)
             {
                 var core = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                core.name = "Chrono core";
+                core.name = drop.Chrono ? "Chrono core" : "Medical core";
                 core.GetComponent<Collider>().enabled = false;
                 core.transform.SetParent(face, false);
                 core.transform.localScale = Vector3.one * .31f;
@@ -265,7 +350,7 @@ namespace Overtime
                 renderer.sharedMaterial = _emitter;
                 _colorBlock.SetColor(s_color, tint * .6f);
                 renderer.SetPropertyBlock(_colorBlock);
-                var orbit = Ring(face, .26f, .027f, new Color(3.2f, 3.8f, 4f), false);
+                var orbit = Ring(face, .26f, .027f, drop.Chrono ? new Color(3.2f, 3.8f, 4f) : new Color(.65f, 3.4f, 1.65f), false);
                 orbit.localRotation = Quaternion.Euler(55f, 0f, 28f);
             }
             else
@@ -274,6 +359,7 @@ namespace Overtime
                 Part(face, Vector3.back * .105f, new Vector3(.31f, .092f, .038f), _emitter, tint);
                 Part(face, Vector3.back * .105f, new Vector3(.092f, .31f, .038f), _emitter, tint);
                 Part(face, Vector3.up * .19f, new Vector3(.17f, .047f, .1f), _shell);
+                if (drop.RiskMedkit) face.localScale = Vector3.one * 1.25f;
             }
         }
 

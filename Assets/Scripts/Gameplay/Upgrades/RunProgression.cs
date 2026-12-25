@@ -84,13 +84,24 @@ namespace Overtime
             _playerEffects?.Unbind();
         }
 
+        internal RunUpgradeCatalog Catalog => _catalog;
+        internal bool TryGrantExternal(RunUpgradeDefinition definition)
+        {
+            if (Build==null || Selection==null || Selection.Count!=0 || !_director.HasLivingPlayer || !Build.Acquire(definition)) return false;
+            ApplyAcquisition(definition);
+            _director.InvalidatePlayerFrame();
+            return true;
+        }
+
         private void ApplyAcquisition(RunUpgradeDefinition definition)
         {
             if (definition.Id == UpgradeId.EnergyCapacity)
                 _director.Energy.AddEnergy(definition.ValueAt(Build.Level(definition.Id)) - definition.ValueAt(Build.Level(definition.Id)-1));
             _director.ControlledPlayer.Combat.ApplyPerk(definition.Id);
 
-            Acquired?.Invoke(definition);
+            if (Acquired != null)
+                foreach(Action<RunUpgradeDefinition> listener in Acquired.GetInvocationList())
+                    try { listener(definition); } catch(Exception e) { Debug.LogException(e); }
         }
 
         private void OnRewindEnded(TemporalMode mode, Vector3 endpoint)
@@ -101,17 +112,12 @@ namespace Overtime
 
         internal void ResolvePerkLanding(PlaygroundPlayer player, bool worldInteractive)
         {
-            if (!_playerEffects.TryCompleteFloorReturn(worldInteractive)) return;
-            var capsule = player.Capsule;
-            var center = capsule.bounds.center;
-            var down = new Ray(center, Vector3.down);
-            var extent = capsule.bounds.extents.y;
-            var contact = player.Motor.Surface.Raycast(down, out var hit, extent + .3f)
-                ? hit.point + hit.normal * .08f : center + Vector3.down * Mathf.Max(0f, extent - .08f);
-            PerkBlast(UpgradeId.LandingBlast, contact);
+            if (!_playerEffects.ResolveSurfaceBlast(player.Capsule, worldInteractive, (float)TemporalTimeline.TickDuration,
+                    out var contact, out var normal)) return;
+            PerkBlast(UpgradeId.LandingBlast, contact, normal);
         }
 
-        private void PerkBlast(UpgradeId id, Vector3 endpoint)
+        private void PerkBlast(UpgradeId id, Vector3 endpoint, Vector3? surfaceNormal = null)
         {
             var rank = Build.Level(id);
             if (rank == 0 || _perkBlasts == null || !_director.CanAffectWorld ||
@@ -119,7 +125,9 @@ namespace Overtime
             // The blast occurs at the settled endpoint and may use the run's ordinary
             // enemy damage multiplier, but never a shot prime or off-floor shot bonus.
             damage *= 1f + Build.Bonus(UpgradeId.GeneralDamage);
-            Detonate(endpoint, Build.BlastRadius(id,radius), damage);
+            if (surfaceNormal.HasValue)
+                radius += Build.Definition(id)?.Radius ?? 1f;
+            Detonate(endpoint, Build.BlastRadius(id,radius), damage, surfaceNormal);
         }
 
         private void OnAbilityCompleted(TemporalMode mode, Vector3 origin)
@@ -144,10 +152,13 @@ namespace Overtime
             }
         }
 
-        private void Detonate(Vector3 origin, float radius, float damage)
+        private void Detonate(Vector3 origin, float radius, float damage, Vector3? surfaceNormal = null)
         {
             _director.InvalidateWorldFrame();
-            Echo = new RecallEchoPresentation.Snapshot(origin, radius, RecallEchoPresentation.Duration);
+            if (surfaceNormal is Vector3 normal)
+                _director.PublishImpact(new ProjectileImpact(origin, normal, default, false, false, true, explosion: true, blastRadius: radius));
+            else
+                Echo = new RecallEchoPresentation.Snapshot(origin, radius, RecallEchoPresentation.Duration);
             foreach (var enemy in _director.CurrentEnemies)
             {
                 if (!enemy.EncounterReady || !enemy.Health.Alive)

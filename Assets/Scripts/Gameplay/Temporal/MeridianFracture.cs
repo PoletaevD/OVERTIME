@@ -65,17 +65,19 @@ namespace Overtime
             var gallery = room.GetComponentInChildren<MeridianGallery>();
             if (node.Interior != null)
             {
-                foreach (var hand in new[] {side, -side})
-                {
-                    var seat = DepartmentRoom.SideBay(node.Interior.Plan, hand, hand == side ? .38f : .61f);
-                    output.Add(Install(room,director,fx, hand == side ? MaterialKind.Optical : MaterialKind.Cladding,
-                        hand, seat.x, seat.y, hand == side ? node.Id : node.Id+797));
-                }
+                // There is no service aperture in a generated department shell.
+                // Keep the opaque impact prop; never float a glazed frame in front of the solid wall.
+                var hand = -side;
+                var seat = DepartmentRoom.SideBay(node.Interior.Plan, hand, .61f);
+                output.Add(Install(room,director,fx,MaterialKind.Cladding,
+                    hand, seat.x, seat.y, node.Id+797));
                 return output.ToArray();
             }
-            output.Add(Install(room,director,fx,MaterialKind.Optical,
-                gallery != null ? MeridianGallery.Side : side,w,
-                gallery != null ? gallery.EntryDepth : FindBay(room,side,w,n,.38f),node.Id,gallery));
+            // The fitted gallery owns a real opening and permanent safety fins.
+            // Fixed rooms without that opening no longer get a freestanding optical screen.
+            if (gallery != null)
+                output.Add(Install(room,director,fx,MaterialKind.Optical,
+                    MeridianGallery.Side,w,gallery.EntryDepth,node.Id,gallery));
             output.Add(Install(room,director,fx,MaterialKind.Cladding,-side,w,FindBay(room,-side,w,n,.61f),node.Id+797));
             return output.ToArray();
         }

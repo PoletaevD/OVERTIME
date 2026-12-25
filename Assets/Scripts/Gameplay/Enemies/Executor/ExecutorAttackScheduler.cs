@@ -47,12 +47,12 @@ namespace Overtime
         }
 
         internal ExecutorAttack Select(ref State state, ExecutorTuning tuning, ExecutorPhase phase, float clock,
-            float distance, bool elevated, bool atWall, float targetSpeed, int liveProjectiles)
+            float distance, bool elevated, bool atWall, float targetSpeed, int liveProjectiles, bool blockRolls = false)
         {
             if (state.Combo != ExecutorCombo.None)
             {
                 var next = ComboAttack(state.Combo, state.ComboStep++);
-                if (next != ExecutorAttack.None)
+                if (next != ExecutorAttack.None && (!blockRolls || !IsRoll(next)))
                 {
                     return next;
                 }
@@ -62,7 +62,7 @@ namespace Overtime
 
             // Convert an inward reposition into pursuit only if it really
             // opened a lane, and always enter the normal charge telegraph.
-            if (phase == ExecutorPhase.Pursuit && state.Previous == ExecutorAttack.MechanicalPursuit &&
+            if (!blockRolls && phase == ExecutorPhase.Pursuit && state.Previous == ExecutorAttack.MechanicalPursuit &&
                 !atWall && distance >= 5f && !SamePattern(state.Penultimate, ExecutorAttack.RollingCharge))
             {
                 var intercept = distance >= 11f && !elevated ? ExecutorAttack.MultiCharge : ExecutorAttack.RollingCharge;
@@ -74,7 +74,7 @@ namespace Overtime
                 state.Combo = elevated ? ExecutorCombo.LaserReposition : atWall ? ExecutorCombo.LeapOverheat
                     : targetSpeed > 5f ? ExecutorCombo.BombardmentPursuit : distance > 9f ? ExecutorCombo.ChargeLaser : ExecutorCombo.LeapBarrage;
                 var opener = ComboAttack(state.Combo, 0);
-                if (!SamePattern(opener, state.Previous) && state.Cooldowns.At(opener) <= clock)
+                if ((!blockRolls || !IsRoll(opener)) && !SamePattern(opener, state.Previous) && state.Cooldowns.At(opener) <= clock)
                 {
                     state.ComboStep = 1;
                     return opener;
@@ -87,7 +87,8 @@ namespace Overtime
             var total = 0f;
             foreach (var profile in tuning.Attacks)
             {
-                if (profile.MinimumPhase > (int)phase || SamePattern(profile.Attack, state.Previous) || state.Cooldowns.At(profile.Attack) > clock)
+                if (profile.MinimumPhase > (int)phase || (blockRolls && IsRoll(profile.Attack)) ||
+                    SamePattern(profile.Attack, state.Previous) || state.Cooldowns.At(profile.Attack) > clock)
                 {
                     continue;
                 }
@@ -128,6 +129,7 @@ namespace Overtime
         };
 
         internal static bool SamePattern(ExecutorAttack a, ExecutorAttack b) => Family(a) == Family(b);
+        internal static bool IsRoll(ExecutorAttack attack) => Family(attack) == ExecutorAttack.RollingCharge;
 
         private static ExecutorAttack Family(ExecutorAttack attack) => attack switch
         {

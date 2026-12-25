@@ -77,6 +77,15 @@ namespace Overtime
 
         internal static string RewardText(RoomReward reward, CombatWeapon weapon = null)
         {
+            if (RoomRewardChoices.IsContract(reward)) return reward switch
+            {
+                RoomReward.LargeMedkit => "TRAUMA KIT   Recover up to 50 HP",
+                RoomReward.LargeCredit => "CREDIT PAYOUT   60 credits before bonus",
+                RoomReward.LargeChrono => "CHRONO RESERVOIR   Refill chrono on pickup",
+                RoomReward.PremiumProtocol => "PRIORITY PROTOCOL   Rare or legendary perk",
+                RoomReward.DeluxeVending => "SHIFT SUPPLY DELUXE   Double the selection",
+                _ => "ARMORY CACHE   Rare or epic weapon"
+            };
             if (weapon?.InfiniteReserve == true)
             {
                 if (reward == RoomReward.AmmunitionCache) return "FIELD CLINIC   Medkit in room";

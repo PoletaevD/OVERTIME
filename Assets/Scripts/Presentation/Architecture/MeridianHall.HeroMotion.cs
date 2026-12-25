@@ -9,18 +9,18 @@ namespace Overtime
         // proxy remain intact; all visible surfaces travel together in a single local batch.
         private void FitCarriages()
         {
+            // The offices use a low-chroma service enamel. Keep the original warning lens,
+            // engraving and captive guide materials independent of the passive paint.
+            var officeEnamel = _office != null && _room.GetComponent<DepartmentRoom>() != null;
+            var frame = officeEnamel ? Pigment(0x7a776a) : Alloy;
+            var shoeCase = officeEnamel ? Pigment(0x43423c) : Iron;
             foreach (var actor in _room.WorldActors)
             {
                 if (actor is not ArenaMechanism carriage) continue;
                 // Two-way strokes, not current velocity: the same engraving reads in reverse.
-                var axis = carriage.name switch
-                {
-                    "Lockdown Shutter" or "Service Block West" or "Automated Inspection Rail" => Vector3.right,
-                    "Auxiliary Containment Shutter" or "Bridge Counterweight" => Vector3.up,
-                    "Service Block East" or "East Automated Freight" or "West Automated Freight" => Vector3.forward,
-                    _ => Vector3.zero
-                };
-                if (axis == Vector3.zero) continue;
+                var localTravel = carriage.transform.InverseTransformVector(carriage.transform.parent.TransformVector(carriage.DepartmentTravel));
+                if (localTravel.sqrMagnitude < .01f) continue;
+                var axis = localTravel.normalized;
                 var hull = carriage.transform.Find("Armoured Moving Housing");
                 var lamp = carriage.transform.Find("Motion Warning Strip");
                 if (hull == null || lamp == null || !hull.TryGetComponent<BoxCollider>(out var box) || !hull.TryGetComponent<MeshRenderer>(out var proxy) || !lamp.TryGetComponent<MeshRenderer>(out var strip)) continue;
@@ -28,13 +28,13 @@ namespace Overtime
                 var s = Vector3.Scale(hull.localScale, box.size);
                 if (s.x < 1.7f || s.y < 2f || s.z < .32f || hull.localRotation != Quaternion.identity) continue;
                 var skin = new MeridianMesh();
-                skin.Shell(Vector3.zero, s - new Vector3(.10f, .036f, .10f), .076f, Ink);
-                skin.Shell(Vector3.up * (.447f * s.y), new Vector3(s.x, .106f * s.y, s.z), .083f, Alloy);
-                skin.Shell(Vector3.down * (.424f * s.y), new Vector3(s.x, .152f * s.y, s.z), .083f, Iron);
+                skin.Shell(Vector3.zero, s - new Vector3(.06f, .025f, .06f), .12f, officeEnamel ? Pigment(0x797366) : Pigment(0x697778));
+                skin.Shell(Vector3.up * (.447f * s.y), new Vector3(s.x, .106f * s.y, s.z), .083f, frame);
+                skin.Shell(Vector3.down * (.424f * s.y), new Vector3(s.x, .152f * s.y, s.z), .083f, shoeCase);
                 for (var side = -1; side <= 1; side += 2)
                 {
-                    CarriageFace(skin, Vector3.forward * side, s.x, s.y, s.z, axis);
-                    CarriageFace(skin, Vector3.right * side, s.z, s.y, s.x, axis);
+                    CarriageFace(skin, Vector3.forward * side, s.x, s.y, s.z, axis, officeEnamel, frame);
+                    CarriageFace(skin, Vector3.right * side, s.z, s.y, s.x, axis, officeEnamel, frame);
                     CarriageShoe(skin, s, side, axis);
                 }
 
@@ -42,14 +42,15 @@ namespace Overtime
                 skin.Bake(carriage.transform, "MERIDIAN carriage", _material, center);
                 proxy.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
                 strip.enabled = false;
+                InstallCarriageGuides(carriage, center, s, localTravel);
             }
         }
 
-        private void CarriageFace(MeridianMesh skin, Vector3 normal, float width, float height, float depth, Vector3 axis)
+        private void CarriageFace(MeridianMesh skin, Vector3 normal, float width, float height, float depth, Vector3 axis, bool officeEnamel, Color32 frame)
         {
             var face = Quaternion.LookRotation(-normal, Vector3.up);
             var right = face * Vector3.right;
-            var trim = IsAnnex ? s_reliefBronze : Zinc;
+            var trim = Pigment(0x9ca39a);
             Vector3 At(float x, float y, float inset) => right * x + Vector3.up * (height * y) + normal * (depth * .5f - inset);
             void Bar(float x, float y, float inset, float w, float h, float thickness, Color32 color) =>
                 skin.Box(At(x, y, inset), new Vector3(w, h, thickness), color, rotation: face);
@@ -57,7 +58,7 @@ namespace Overtime
             // Thin shutter edges carry a captive guide runner instead of a compressed door.
             if (width < 1f)
             {
-                Bar(0, .018f, .026f, width * .49f, height * .71f, .052f, Alloy);
+                Bar(0, .018f, .026f, width * .49f, height * .71f, .052f, frame);
                 Bar(0, .018f, .003f, width * .17f, height * .61f, .012f, trim);
                 return;
             }
@@ -66,14 +67,14 @@ namespace Overtime
             var panel = face * Quaternion.Euler(-90, 0, 0);
             var large = At(-span * .16f, -.041f, .036f);
             var small = At(span * .34f, -.041f, .036f);
-            skin.Shell(large, new Vector3(span * .68f - .024f, .059f, height * .50f), .11f, IsAnnex ? s_catalogue : CastStone, .016f, panel);
-            skin.Shell(small, new Vector3(span * .32f - .024f, .059f, height * .50f), .08f, Directorate, .016f, panel);
+            skin.Shell(large, new Vector3(span * .68f - .024f, .059f, height * .50f), .11f, officeEnamel ? Pigment(0x9e9a88) : Pigment(0xc3bdb0), .017f, panel);
+            skin.Shell(small, new Vector3(span * .32f - .024f, .059f, height * .50f), .08f, officeEnamel ? Pigment(0x8c8472) : Pigment(0x7d8988), .016f, panel);
 
             // Paired guides, captive shoes and a punched inspection tag on the access leaf.
             for (var edge = -1; edge <= 1; edge += 2)
             {
                 var x = edge * (width * .5f - .161f);
-                Bar(x, -.034f, .032f, .086f, height * .57f, .046f, Alloy);
+                Bar(x, -.034f, .032f, .086f, height * .57f, .046f, frame);
                 Bar(x, -.034f, .011f, .034f, height * .50f, .014f, trim);
                 for (var end = -1; end <= 1; end += 2)
                 {
@@ -136,9 +137,64 @@ namespace Overtime
             }
         }
 
+        private void InstallCarriageGuides(ArenaMechanism carriage, Vector3 center, Vector3 size, Vector3 localTravel)
+        {
+            var mover = carriage.transform;
+            var parent = mover.parent;
+            var axis = localTravel.normalized;
+            var guide = new MeridianMesh();
+            if (Mathf.Abs(axis.y) > .5f)
+            {
+                // Inset wall/shutter runners never protrude into the moving passage.
+                // Vertical guides use the same local-size/transform space as the carriage
+                // (the department shrinks selected props when preserving both routes).
+                var local = new MeridianMesh();
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    var x = side * (size.x * .50f + .035f);
+                    var a = center + new Vector3(x, Mathf.Min(0f, localTravel.y) - size.y * .49f, -size.z * .37f);
+                    var b = center + new Vector3(x, Mathf.Max(0f, localTravel.y) + size.y * .49f, -size.z * .37f);
+                    local.Beam(a, b, .14f, .090f, Iron);
+                    local.Beam(a + Vector3.back * .052f, b + Vector3.back * .052f, .034f, .024f, Zinc);
+                    for (int end = -1; end <= 1; end += 2)
+                    {
+                        var mark = (end < 0 ? a : b) + Vector3.up * (-end * .09f);
+                        local.Box(mark, new Vector3(.20f, .15f, .15f), Alloy);
+                    }
+                }
+                FreezeGuides(local);
+                return;
+            }
+
+            var across = Vector3.Cross(Vector3.up, axis);
+            var alongRadius = (Mathf.Abs(axis.x) * size.x + Mathf.Abs(axis.z) * size.z) * .5f;
+            var acrossRadius = (Mathf.Abs(across.x) * size.x + Mathf.Abs(across.z) * size.z) * .5f;
+            var surface = center - Vector3.up * (size.y * .5f - .012f);
+            var end0 = surface - axis * (alongRadius + .12f);
+            var end1 = surface + localTravel + axis * (alongRadius + .12f);
+            for (var side = -1; side <= 1; side += 2)
+            {
+                var off = across * (side * acrossRadius * .65f);
+                guide.Beam(end0 + off, end1 + off, .155f, .037f, Graphite);
+                guide.Beam(end0 + off + Vector3.up * .019f, end1 + off + Vector3.up * .019f, .048f, .014f, Zinc);
+                for (var j = 0; j < 5; j++)
+                {
+                    var mark = Vector3.Lerp(end0, end1, (j + .5f) / 5f) + across * (side * (acrossRadius + .10f));
+                    guide.Box(mark, new Vector3(.19f, .010f, .04f), Pigment(0xb28b59), rotation: Quaternion.LookRotation(axis));
+                }
+            }
+            FreezeGuides(guide);
+
+            void FreezeGuides(MeridianMesh marks)
+            {
+                var renderer = marks.Bake(parent, "MERIDIAN / captive carriage guides", _material, mover.localPosition);
+                renderer.transform.localRotation = mover.localRotation;
+                renderer.transform.localScale = mover.localScale;
+            }
+        }
+
         private void PlaceHeroMotion()
         {
-            FitCarriages();
             if (_identity is not ("annex-index" or "annex-spool" or "annex-cold")) return;
             var basis = new Vector3(_side*_halfWidth*.49f,_roof-.50f,_length*.53f);
             var chips = new MeridianMesh();

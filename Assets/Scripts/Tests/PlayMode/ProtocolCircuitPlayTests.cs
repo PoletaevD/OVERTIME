@@ -174,13 +174,14 @@ namespace Overtime.Tests
             combat.SimulateShield(2.99f);
             Assert.That(combat.ShieldCurrent, Is.EqualTo(10));
             combat.SimulateShield(.20f);
-            Assert.That(combat.ShieldCurrent, Is.EqualTo(12));
-            combat.SimulateShield(1f);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(10));
+            Assert.That(combat.Capture().ShieldFraction, Is.EqualTo(.57f).Within(.0001f));
+            combat.SimulateShield(4f);
             Assert.That(combat.ShieldCurrent, Is.EqualTo(20));
             Assert.That(combat.TakeDamage(10), Is.True);
             combat.SimulateShield(3.50f);
             Assert.That(combat.ShieldCurrent, Is.EqualTo(10));
-            combat.SimulateShield(.70f);
+            combat.SimulateShield(1.20f);
             Assert.That(combat.ShieldCurrent, Is.EqualTo(12));
             Assert.That(combat.TakeDamage(999), Is.True);
             Assert.That(combat.TryLastResort(true), Is.False, "No second revive.");

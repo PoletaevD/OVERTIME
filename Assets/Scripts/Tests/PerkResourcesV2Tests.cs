@@ -43,7 +43,11 @@ namespace Overtime.Tests
             _combat.TakeDamage(15); Assert.That(blue,Is.EqualTo(20));
             Assert.That(_hp.Current,Is.EqualTo(93)); Assert.That(_combat.ShieldCurrent,Is.Zero);
             _combat.SimulateShield(3.9f);Assert.That(_combat.ShieldCurrent,Is.Zero);
-            _combat.SimulateShield(1.11f); Assert.That(_combat.ShieldCurrent,Is.EqualTo(12));
+            Assert.That(_combat.ShieldRechargePending,Is.True);
+            _combat.SimulateShield(1.11f); Assert.That(_combat.ShieldCurrent,Is.EqualTo(3));
+            Assert.That(_combat.ShieldRechargePending,Is.False);
+            Assert.That(_combat.Capture().ShieldFraction,Is.EqualTo(.03f).Within(.0001f));
+            _combat.SimulateShield(3f); Assert.That(_combat.ShieldCurrent,Is.EqualTo(12));
             _combat.TakeDamage(2);
             Grant(UpgradeId.RechargeShield); Assert.That(_combat.ShieldCurrent,Is.EqualTo(30),"rank-up adds capacity increment, not a free full refill");
             Assert.That(_combat.ShieldMaximum,Is.EqualTo(40));
@@ -66,14 +70,15 @@ namespace Overtime.Tests
         {
             Grant(UpgradeId.RechargeShield);Grant(UpgradeId.LastResort); _combat.TakeDamage(1000);
             Assert.That(_combat.TryLastResort(true),Is.True);Assert.That(_combat.ShieldCurrent,Is.EqualTo(60));
-            _combat.TakeDamage(60);_combat.SimulateShield(3.5f);Assert.That(_combat.ShieldCurrent,Is.EqualTo(6));
-            _combat.SimulateShield(4f);Assert.That(_combat.ShieldCurrent,Is.EqualTo(20));
+            _combat.TakeDamage(60);_combat.SimulateShield(3.5f);Assert.That(_combat.ShieldCurrent,Is.EqualTo(1));
+            _combat.SimulateShield(7f);Assert.That(_combat.ShieldCurrent,Is.EqualTo(20));
             _combat.TakeDamage(10);_combat.SimulateShield(3.5f);Assert.That(_combat.ShieldCurrent,Is.EqualTo(10));
         }
         [Test] public void AllFourCostsFollowExactRanksAndPurchasingCapacityDoesNotAllowInfiniteEnergy()
         {
             var modes=new[]{TemporalMode.Reset,TemporalMode.Override,TemporalMode.Recall,TemporalMode.BulletTime};
             var baseline=modes.Select(m=>_energy.Cost(m)).ToArray();
+            Assert.That(baseline,Is.EqualTo(new[]{18f,20f,26f,32f}));
             foreach(var factor in new[]{.8f,.7f,.5f})
             {
                 Grant(UpgradeId.EnergyEfficiency);
@@ -86,9 +91,9 @@ namespace Overtime.Tests
         [Test] public void RelativeDropsAndFractionalCoinValueAreNotMistakenForProbabilityPointsOrRewindableAwards()
         {
             Assert.That(EncounterLoot.CoinDropChance(.6f),Is.EqualTo(.4f).Within(.0001f));
-            Assert.That(EncounterLoot.ResolveSupply(false,.24,0,.75f,0f,out var orb),Is.True);
+            Assert.That(EncounterLoot.ResolveSupply(false,.12,0,.75f,0f,out var orb),Is.True);
             Assert.That(orb,Is.True);
-            Assert.That(EncounterLoot.ResolveSupply(false,.25,0,.75f,0f,out _),Is.False);
+            Assert.That(EncounterLoot.ResolveSupply(false,.125,0,.75f,0f,out _),Is.False);
             Assert.That(EncounterLoot.ResolveSupply(false,.20,.99,0f,.75f,out var kit),Is.True);Assert.That(kit,Is.False);
             Grant(UpgradeId.CoinValue);
             for(int i=0;i<10;i++)

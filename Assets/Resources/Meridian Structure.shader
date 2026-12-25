@@ -7,6 +7,7 @@ Shader "OVERTIME/Meridian Structure"
         _Signal ("Signal level", Float) = 1
         [HideInInspector] _AnnexNight ("Records Annex / route lighting", Range(0,1)) = 0
         [HideInInspector] _Directorate ("Room-space lighting", Float) = 0
+        [HideInInspector] _SideVista ("Exterior sign, plane, skyline offset", Vector) = (0,0,0,0)
         [HideInInspector] _Apertures ("Glazed bays", Float) = 0
         [HideInInspector] _Lantern ("Incident angle and bay count", Vector) = (1,.52,5,0)
         [HideInInspector] _Aggregate ("Casting texture", 2D) = "gray" {}
@@ -31,6 +32,7 @@ Shader "OVERTIME/Meridian Structure"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Extent;
                 float4 _Incident;
+                float4 _SideVista;
                 float _Signal;
                 float _Directorate;
                 float _Apertures;
@@ -81,9 +83,18 @@ Shader "OVERTIME/Meridian Structure"
             }
 
             // Layers are sampled along the eye ray, not glued to the glass.
-            half3 City(float3 p, float3 view)
+            half3 City(float3 p, float3 view, float3 toEye)
             {
                 float2 r = -view.zy / max(abs(view.x), 0.045);
+                float2 origin = p.zy;
+                if (abs(_SideVista.x) > .5)
+                {
+                    // Fixed facade and layered distances across staggered wall bays. Start at the
+                    // real eye so even a grazing clamp cannot re-anchor the layers on the glass.
+                    float3 camera = p + toEye;
+                    origin = camera.zy + r * (_SideVista.y - _SideVista.x*camera.x);
+                    origin.x += _SideVista.z;
+                }
                 float y = saturate(0.33 - view.y * 1.6);
                 half3 sky = lerp(half3(1.0,0.796,0.537), half3(0.196,0.448,0.587), y);
                 half3 dawn = lerp(half3(1.85,1.08,0.61), half3(0.447,0.583,0.72), y);
@@ -98,7 +109,7 @@ Shader "OVERTIME/Meridian Structure"
                 [unroll] for(int i=0;i<4;i++)
                 {
                     float d = 92 - i * 26;
-                    float2 xy = (p.zy + float2(0, -_Extent.y*.62) + r*d) / (13.5 - i*1.6);
+                    float2 xy = (origin + float2(0, -_Extent.y*.62) + r*d) / (13.5 - i*1.6);
                     xy.x += 8.0*i + _Extent.x*3;
                     float u = floor(xy.x);
                     float seed = Rand(u + 10*i + 78);
@@ -119,7 +130,7 @@ Shader "OVERTIME/Meridian Structure"
                     c = lerp(c,baseTone,tower*(.58+i*.12));
                 }
                 // The distant guide rail is stationary; trains are recorded-time geometry.
-                float2 deck = p.zy + r*21.0;
+                float2 deck = origin + r*21.0;
                 float corridor = abs(deck.y - 1.22);
                 float aa = max(.021,fwidth(deck.y));
                 float railEdge = 1.0-smoothstep(.025,.025+aa,abs(corridor-.20));
@@ -312,7 +323,7 @@ Shader "OVERTIME/Meridian Structure"
                 half3 c;
                 if(mode > 2.5 && mode < 3.5)
                 {
-                    c = City(p,v);
+                    c = City(p,v,i.eye);
                     if (_Directorate > .5)
                     {
                         float night = saturate(-_Extent.w);

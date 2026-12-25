@@ -11,6 +11,7 @@ namespace Overtime
 
         internal void Build(RectTransform[] boards, bool annex)
         {
+            if(MeridianOfficeInterior.Transfer(transform,boards.Length,annex))return;
             var shader = Resources.Load<Shader>("Meridian Structure");
             if (shader == null || !shader.isSupported) return;
             _material = new Material(shader) { name = "MERIDIAN / Changeover" };

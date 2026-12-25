@@ -24,7 +24,8 @@ namespace Overtime
 
         internal int Selected { get; private set; } = -1;
 
-        internal void Build(RoomRuntime room, System.Collections.Generic.IReadOnlyList<RouteNode> options, Texture iconAtlas, CombatWeapon weapon)
+        internal void Build(RoomRuntime room, System.Collections.Generic.IReadOnlyList<RouteNode> options, Texture iconAtlas, CombatWeapon weapon,
+            bool deferSigns=false)
         {
             _count = options.Count;
             var gate = room.Encounter.Gate.transform;
@@ -43,7 +44,6 @@ namespace Overtime
             FloorAndCeiling(0f, 0f, Width, ForkFar);
             HorizontalWall(0f, ForkFar + Wall * 0.5f, Width + Wall * 2f);
 
-            var boards = new RectTransform[_count];
             for (var index = 0; index < 2; index++)
             {
                 var sign = index == 0 ? -1f : 1f;
@@ -54,15 +54,55 @@ namespace Overtime
                     continue;
                 }
 
-                boards[index] = BuildBranch(index, sign, options[index], iconAtlas, weapon);
+                BuildBranch(index, sign, options[index]);
             }
+            if (!deferSigns) PublishSigns(room,options,iconAtlas,weapon);
+        }
 
+        private bool _published;
+        private GameObject _deferredPickupNotice;
+
+        internal void SetDeferredPickupNotice(bool pending)
+        {
+            if(!pending)
+            {
+                if(_deferredPickupNotice!=null)_deferredPickupNotice.SetActive(false);
+                return;
+            }
+            if(_deferredPickupNotice!=null){_deferredPickupNotice.SetActive(true);return;}
+            var notice=new GameObject("Contract Dispatch / Deferred Pickup",typeof(RectTransform),typeof(Canvas),typeof(Image));
+            _deferredPickupNotice=notice;
+            var rect=(RectTransform)notice.transform;
+            rect.SetParent(transform,false);
+            // Non-interactive route status: no reward or phantom branch marker.
+            rect.localPosition=new Vector3(0f,2.52f,1.21f);
+            rect.localRotation=Quaternion.identity;
+            rect.localScale=Vector3.one*.0045f;
+            rect.sizeDelta=new Vector2(510f,84f);
+            notice.GetComponent<Canvas>().renderMode=RenderMode.WorldSpace;
+            var matte=notice.GetComponent<Image>();
+            matte.color=MeridianPalette.Ink;
+            matte.raycastTarget=false;
+            Letter(rect,"Status","CONTRACT PAYOUT HELD\nDELIVERS AT NEXT SAFE POINT",Vector2.zero,
+                new Vector2(490f,76f),22f,MeridianPalette.Pearl,TextAlignmentOptions.Center,FontStyles.Bold);
+        }
+
+        internal void PublishSigns(RoomRuntime room,System.Collections.Generic.IReadOnlyList<RouteNode> options,
+            Texture iconAtlas,CombatWeapon weapon)
+        {
+            if (_published || options.Count!=_count)
+                throw new System.InvalidOperationException("Route signs must be published once onto the same fork.");
+            _published=true;
+            var boards=new RectTransform[_count];
+            for (var index=0;index<_count;index++)
+                boards[index]=Sign(index==0?-1f:1f,options[index],iconAtlas,weapon);
             if (room.TryGetComponent<MeridianHall>(out _))
                 gameObject.AddComponent<MeridianCrossing>().Build(boards, options[0].Deck == 2);
         }
 
         internal void Open(bool reducedMotion)
         {
+            if (!_published) throw new System.InvalidOperationException("Cannot unlock an unsigned fork.");
             for (var index = 0; index < _count; index++)
             {
                 OpenPanel(index, reducedMotion);
@@ -157,7 +197,7 @@ namespace Overtime
             panel.DOLocalMoveY(Height * 1.5f, 0.28f).SetEase(Ease.OutCubic).SetUpdate(true).SetLink(gameObject);
         }
 
-        private RectTransform BuildBranch(int index, float sign, RouteNode destination, Texture atlas, CombatWeapon weapon)
+        private void BuildBranch(int index, float sign, RouteNode destination)
         {
             var inner = BranchCenter - Width * 0.5f;
             var outer = BranchCenter + Width * 0.5f;
@@ -175,12 +215,25 @@ namespace Overtime
             _barriers[index].center = center;
             _barriers[index].size = dimensions;
             Block("Route Door Light", new Vector3(sign * (edge - 0.16f), Height - 0.12f, Center), new Vector3(0.045f, 0.10f, Width - 0.12f), _accent, false);
-            return Sign(sign, destination, atlas, weapon);
+            if (destination.ApproachReward != RoomReward.None)
+            {
+                // Both approaches are genuine corridors. Dress the LEFT as a cross-braced
+                // cargo lock and the RIGHT as a parallel-light gallery so the choice reads
+                // even from the far side of the fork, independently of the text.
+                var accentX=sign*BranchCenter;
+                for (int i=0;i<4;i++)
+                {
+                    var rail=Block(index==0 ? "Supply Foyer / Chevron" : "Signal Foyer / Rail",
+                        new Vector3(accentX+(i%2==0 ? -.48f : .48f),Height-.12f,ForkFar+1.4f+i*1.35f),
+                        new Vector3(.10f,.12f,1.3f),_accent,false);
+                    if(index==0)rail.localRotation=Quaternion.Euler(0f,i%2==0 ? -32f : 32f,0f);
+                }
+            }
         }
 
         private RectTransform Sign(float sign, RouteNode destination, Texture atlas, CombatWeapon weapon)
         {
-            var reward = destination.Reward;
+            var reward = destination.AdvertisedReward;
             var root = new GameObject("Reward Sign", typeof(RectTransform), typeof(Canvas), typeof(Image));
             var rect = (RectTransform)root.transform;
             rect.SetParent(transform, false);
@@ -197,21 +250,43 @@ namespace Overtime
             var annex = destination.Deck == 2;
             Color32 white = annex ? MeridianPalette.Pigment(0xf0f0fb) : MeridianPalette.Pearl;
 
-            if (destination.Room.Id == DeadAirArena.RoomId || destination.Room.Category == RoomCategory.Executor)
+            if (reward==RoomReward.None && RoomRewardChoices.IsBossGate(destination))
             {
-                // Warn about the interrupted carrier, not what's waiting on the other side.
+                // Exactly the stock informational plaques for Executor and DEAD AIR;
+                // this board announces a route condition, never a choice or a payout.
                 var warning = destination.Room.Id == DeadAirArena.RoomId;
-                Letter(rect, "Reward", warning ? "MERIDIAN\nSIGNAL LOST" : "MERIDIAN\nTEMPORAL CONTAINMENT", Vector2.zero,
+                var caption = warning ? "MERIDIAN\nSIGNAL LOST" : destination.Room.Id == "annex-registrar"
+                    ? "MERIDIAN\nRECORDS CONTROL" : "MERIDIAN\nTEMPORAL CONTAINMENT";
+                Letter(rect, "Reward", caption, Vector2.zero,
                     new Vector2(450f, 104f), warning ? 33f : 27f, white, TextAlignmentOptions.Center, FontStyles.Bold);
+                return rect;
+            }
+
+            if (destination.RiskReward != RiskDoorReward.None)
+            {
+                bool rare = destination.RiskReward == RiskDoorReward.RareWeapon;
+                var variant = destination.Room.Variants[destination.Variant];
+                var tint = MeridianPalette.Pigment(rare ? 0xf3a06f : 0xa2e1cd);
+                Letter(rect, "Department", rare ? "RISK ROUTE    /    HEAVIER FIGHT" : "RISK ROUTE    /    LIGHTER FIGHT",
+                    new Vector2(0f, 41f), new Vector2(440f, 22f), 14f, tint, TextAlignmentOptions.Left);
+                Letter(rect, "Reward", rare ? "RARE WEAPON" : "+50 HP MEDKIT",
+                    new Vector2(0f, 4f), new Vector2(440f, 42f), 29f, white, TextAlignmentOptions.Left, FontStyles.Bold);
+                Letter(rect, "Detail", $"{variant.Markers.Length} HOSTILES  /  {variant.InitialActive} AT ENTRY  /  ON CLEAR",
+                    new Vector2(0f, -32f), new Vector2(440f, 25f), 17f, tint, TextAlignmentOptions.Left);
                 return rect;
             }
 
             var dispatch = RouteCard.RewardText(reward, weapon);
             var divider = dispatch.IndexOf("   ", System.StringComparison.Ordinal);
-            var withIcon = atlas != null && reward != RoomReward.None;
+            var withIcon = atlas != null && reward != RoomReward.None && !RoomRewardChoices.IsContract(reward);
             var x = withIcon ? 49f : 0f;
             var width = withIcon ? 350f : 448f;
-            Letter(rect, "Department", annex ? "02    /    RECORDS ANNEX" : destination.Deck == 1 ? "01    /    SECURITY" : "MERIDIAN    /    TRANSFER",
+            var location = destination.ApproachReward != RoomReward.None
+                ? (sign<0f ? "APPROACH A" : "APPROACH B") : destination.Title.ToUpperInvariant();
+            if (RoomRewardChoices.IsContract(reward))
+                Letter(rect,"Destination",location,new Vector2(0f,41f),new Vector2(444f,22f),16f,
+                    MeridianPalette.Pigment(0x9ec8c6),TextAlignmentOptions.Left);
+            else Letter(rect, "Department", annex ? "02    /    RECORDS ANNEX" : destination.Deck == 1 ? "01    /    SECURITY" : "MERIDIAN    /    TRANSFER",
                 new Vector2(0f, 41f), new Vector2(444f, 22f), 13f,
                 MeridianPalette.Pigment(annex ? 0xbdb7e5 : 0x9ec8c6), TextAlignmentOptions.Left).characterSpacing = 9f;
             Letter(rect, "Reward", dispatch.Substring(0, divider), new Vector2(x, 5f), new Vector2(width, 39f),
@@ -250,6 +325,9 @@ namespace Overtime
             label.text = text;
             label.color = color;
             label.fontSize = fontSize;
+            label.enableAutoSizing=true;
+            label.fontSizeMin=fontSize*.75f;
+            label.fontSizeMax=fontSize;
             label.fontStyle = style;
             label.alignment = align;
             label.textWrappingMode = TextWrappingModes.NoWrap;

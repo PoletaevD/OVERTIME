@@ -51,6 +51,7 @@ namespace Overtime
         private AudioClip _ricochet;
         private AudioClip _pierce;
         private AudioClip _pickup;
+        private AudioClip _creditPickup;
         private AudioClip _knife;
         private AudioClip _knifeHit;
         private AudioClip _explosion;
@@ -201,6 +202,7 @@ namespace Overtime
             _ricochet = Clip("Ricochet");
             _pierce = Clip("Pierce");
             _pickup = Clip("Pickup");
+            _creditPickup = Clip("CreditPickup");
             _knife = Clip("Knife");
             _knifeHit = Clip("KnifeHit");
             _explosion = Clip("Blast");
@@ -214,7 +216,7 @@ namespace Overtime
             _player.Combat.Weapon.CollectedWeapon += OnSwitch;
             _player.Combat.Weapon.AutoFed += OnFeed;
             _player.Combat.Weapon.SwitchStarted += OnSwitch;
-            _director.RecoveryCollected += OnPickup;
+            _director.PickupConfirmed += OnPickup;
             _player.Combat.Knife.Started += OnKnife;
             _director.FieldSound += PlayField;
             _director.ArcCuePlayed += PlayArc;
@@ -237,7 +239,7 @@ namespace Overtime
             _player.Combat.Weapon.CollectedWeapon -= OnSwitch;
             _player.Combat.Weapon.AutoFed -= OnFeed;
             _player.Combat.Weapon.SwitchStarted -= OnSwitch;
-            _director.RecoveryCollected -= OnPickup;
+            _director.PickupConfirmed -= OnPickup;
             _player.Combat.Knife.Started -= OnKnife;
             _handling.Stop();
             QuietPlayer();
@@ -356,7 +358,7 @@ namespace Overtime
                 return;
             }
 
-            var telegraph = cue is FieldCue.TrapWarn or FieldCue.LaserLive or FieldCue.GridLive;
+            var telegraph = cue is FieldCue.TrapWarn or FieldCue.LaserLive or FieldCue.GridLive or FieldCue.ReturnToSenderWarn;
             var voice = telegraph ? Signal() : movement ? _fieldVoices[5 + _foleyVoice++ % 3] : _fieldVoices[_threatVoice++ % 5];
             if (movement)
             {
@@ -388,9 +390,11 @@ namespace Overtime
             }
         }
 
-        private void OnPickup(int healing, float chrono)
+        private void OnPickup(TemporalDirector.PickupCue cue)
         {
-            _weapon.PlayOneShot(_pickup, 0.31f);
+            var credit = cue == TemporalDirector.PickupCue.Credit;
+            var clip = credit ? _creditPickup ?? _pickup : _pickup;
+            if (clip != null) _weapon.PlayOneShot(clip, credit ? 0.34f : 0.31f);
         }
 
         private void OnKnife()
@@ -521,6 +525,8 @@ namespace Overtime
 
         private void OnImpact(ProjectileImpact impact)
         {
+            if (impact.Chilled && impact.FromPlayer && !impact.Shielded && !impact.Damage.Killed)
+                PlayPayload(new WeaponModContact(WeaponPayload.Cryo, WeaponModStage.Applied, impact.Point, impact.Normal));
             if (impact.ExecutorContact) return;
             if (impact.Explosion)
             {
@@ -599,14 +605,14 @@ namespace Overtime
 
         private void PlayPayload(WeaponModContact impact)
         {
-            if (impact.Stage == WeaponModStage.Tick || !_director.CanDamageWorld || _player.Suspended) return;
+            if (!_director.CanDamageWorld || _player.Suspended || impact.Stage == WeaponModStage.Tick && impact.Payload != WeaponPayload.Thermic) return;
             var index = (int)impact.Payload;
             var now = AudioSettings.dspTime;
             if (now < _nextContact[index]) return;
             _nextContact[index] = now + (impact.Payload == WeaponPayload.Arc ? .14 : .105);
             var final = impact.Stage == WeaponModStage.Discharged && impact.Payload == WeaponPayload.Echo;
             var clip = final ? _discharge : _payload[index];
-            if (clip != null) PlayAt(clip, impact.Point, final ? .31f : .155f);
+            if (clip != null) PlayAt(clip, impact.Point, final ? .31f : impact.Stage == WeaponModStage.Tick ? .096f : .155f);
         }
 
         private void OnMode(TemporalMode mode)

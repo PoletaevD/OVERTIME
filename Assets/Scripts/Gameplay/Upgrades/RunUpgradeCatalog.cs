@@ -71,7 +71,9 @@ namespace Overtime
         CoinValue = 63,
         LastResort = 64,
         SwapShot = 65,
-        Count = 66
+        KnifeShield = 66,
+        RearOffice = 67,
+        Count = 68
     }
 
     internal enum UpgradeCategory
@@ -136,8 +138,11 @@ namespace Overtime
                 7 => rank == 1 ? "+1 weapon magazine increment" : "+2 weapon magazine increments",
                 8 => $"{n:0} shield HP",
                 9 => rank == 1 ? "1/3 magazine" : rank == 2 ? "1/2 magazine" : "full magazine",
+                10 when _id == UpgradeId.LandingBlast => rank == 1 ? $"Directive shot / {2.2f + Radius:0.#} m"
+                    : rank == 2 ? $"Termination shell / {2.6f + Radius:0.#} m" : $"Severance Mk II shot / {3.2f + Radius:0.#} m",
                 10 => rank == 1 ? "Directive shot / 2.2 m" : rank == 2 ? "Termination shell / 2.6 m" : "Severance Mk II shot / 3.2 m",
                 11 => "1 revive • 50% HP • 60 shield",
+                12 => $"+5 shield per knife kill / {n:0} max",
                 _ => $"+{pct}%"
             };
         }

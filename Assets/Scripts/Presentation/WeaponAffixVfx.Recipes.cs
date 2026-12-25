@@ -41,13 +41,16 @@ namespace Overtime
             WeaponModifier.PrismSight => new(A, "Triangular spectrum", new(.31f,.68f,.98f), new(.76f,.89f,1f), .35f),
             WeaponModifier.ScopeSight => new(A, "Nested telescopic brackets", new(.60f,.60f,.99f), new(.90f,.91f,1f), .28f),
             WeaponModifier.ThermicRounds => new(M, "Convection filaments", new(.97f,.26f,.075f), new(1f,.83f,.34f), .68f),
-            WeaponModifier.StasisRounds => new(M, "Suspended wire cube", new(.39f,.66f,.98f), new(.87f,.95f,1f), .24f),
-            WeaponModifier.ArcRounds => new(M, "Branched electrical lace", new(.09f,.93f,.84f), new(.88f,1f,.92f), .74f),
-            WeaponModifier.PhaseRounds => new(M, "Split transit portals", new(.68f,.25f,.94f), new(.94f,.66f,1f), .46f),
-            WeaponModifier.EchoRounds => new(M, "Three delayed contours", new(1f,.27f,.60f), new(1f,.83f,.86f), .39f),
+            WeaponModifier.StasisRounds => new(M, "Suspended wire cube", new(.58f,.30f,.98f), new(.89f,.72f,1f), .24f),
+            WeaponModifier.ArcRounds => new(M, "Branched electrical lace", new(.48f,.19f,1f), new(.83f,.65f,1f), .74f),
+            WeaponModifier.PhaseRounds => new(M, "Split transit portals", new(.91f,.23f,.65f), new(1f,.64f,.89f), .46f),
+            WeaponModifier.EchoRounds => new(M, "Three delayed contours", new(.66f,.39f,.94f), new(.92f,.81f,1f), .39f),
             WeaponModifier.VaneSight => new(A, "Trailing wind vanes", new(.93f,.61f,.22f), new(1f,.90f,.63f), .62f),
             WeaponModifier.OrbitSight => new(A, "Elliptic satellite tracks", new(.13f,.77f,.90f), new(.82f,.95f,1f), .48f),
             WeaponModifier.IndexSight => new(A, "Indexed stair ruler", new(.85f,.37f,.73f), new(1f,.83f,.92f), .43f),
+            WeaponModifier.MagneticRounds => new(M, "Tight green field lines", new(.69f,.82f,.16f), new(.87f,.95f,.48f), .45f),
+            WeaponModifier.Detonation => new(A, "Copper pressure charge", new(.83f,.31f,.12f), new(.99f,.63f,.36f), .29f),
+            WeaponModifier.Kickback => new(A, "Cold compression bands", new(.29f,.59f,.69f), new(.69f,.86f,.91f), .34f),
             _ => default
         };
 
@@ -86,6 +89,9 @@ namespace Overtime
             WeaponModifier.VaneSight => (3, 8, 13, .087f, .48f, Medium.Spark),
             WeaponModifier.OrbitSight => (3, 6, 11, .082f, .44f, Medium.Spark),
             WeaponModifier.IndexSight => (2, 8, 12, .096f, .38f, Medium.Crystal),
+            WeaponModifier.MagneticRounds => (2, 4, 8, .052f, .29f, Medium.Spark),
+            WeaponModifier.Detonation => (2, 4, 6, .055f, .22f, Medium.Spark),
+            WeaponModifier.Kickback => (2, 4, 6, .051f, .23f, Medium.Haze),
             _ => (0, 0, 0, 0f, 0f, Medium.Haze)
         };
 
@@ -213,6 +219,12 @@ namespace Overtime
                 case WeaponModifier.RicochetChamber:
                     var reflect = Mathf.PingPong(t * (2.43f + lane * .28f) + ph * .12f + seed, 1f) * 2f - 1f;
                     return new Vector3(fan * .29f + reflect * .44f, y * .21f + .13f * Mathf.Abs(reflect), push * 1.48f);
+                case WeaponModifier.MagneticRounds:
+                    return Polar(.18f+.36f*t,phase*.63f-t*2.7f,.13f+push*1.35f,.83f);
+                case WeaponModifier.Detonation:
+                    return Polar(.43f+.37f*t,phase*.31f,.17f+push*.66f,.96f);
+                case WeaponModifier.Kickback:
+                    return Polar(.38f+.25f*t,phase*.39f+t*.93f,-.21f+push*.62f,.72f);
                 case WeaponModifier.CryoPayload:
                     var snow = .27f + t * (.40f + .42f * kick) + .11f * broken;
                     return Polar(snow, phase - t * (6.2f + lane * .63f), push * (1.81f + .44f * seed), .77f)

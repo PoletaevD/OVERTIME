@@ -12,7 +12,9 @@ namespace Overtime
             internal WeaponInstance Instance;
             internal GameObject Model;
             internal WeaponAffixVfx Flux;
+            internal VendingEjection Ejection;
             internal int? RewardGroup;
+            internal long? ClockOutAward;
         }
 
         private static readonly int s_color = Shader.PropertyToID("_BaseColor");
@@ -56,22 +58,26 @@ namespace Overtime
             }
         }
 
-        internal void Advance(PlaygroundPlayer player, bool collect, bool safe, bool interact)
+        internal void Advance(PlaygroundPlayer player, bool collect, bool safe, bool interact, long? clockOutAward = null)
         {
             var aim = player.AimRay;
-            AdvanceRecovery(player, collect);
+            AdvanceRecovery(player, collect, clockOutAward);
 
             GunDrop hover = null;
             var closest = 3.25f;
             foreach (var drop in _guns)
             {
-                if (safe)
+                if (drop.Ejection != null && !drop.Ejection.Settled) continue;
+                // Only the active clock-out parcel opts into interaction after the final fight.
+                // Stock final boss weapons do not become globally collectable here.
+                var eligible = safe || (collect && clockOutAward.HasValue && drop.ClockOutAward == clockOutAward);
+                if (eligible)
                 {
                     Animate(drop.Model, player.ReducedMotion);
                 }
 
-                drop.Flux?.PresentPickup(player.CosmeticWorldTime, player.ReducedMotion || !safe || Time.timeScale <= 0f);
-                if (!safe)
+                drop.Flux?.PresentPickup(player.CosmeticWorldTime, player.ReducedMotion || !eligible || Time.timeScale <= 0f);
+                if (!eligible)
                 {
                     continue;
                 }
@@ -99,6 +105,7 @@ namespace Overtime
                 hover.Model.SetActive(false);
                 Destroy(hover.Model);
                 _guns.Remove(hover);
+                if (hover.ClockOutAward is long key) _clockOutGunClaims.Add(key);
 
                 if (hover.RewardGroup is int group)
                 {
@@ -139,7 +146,8 @@ namespace Overtime
             model.transform.DOScale(0f, 0.18f).SetEase(Ease.InBack).SetUpdate(true).SetLink(model).OnComplete(() => Destroy(model));
         }
 
-        private void AddGun(WeaponInstance instance, Vector3 position, bool reduced, int? rewardGroup = null)
+        private void AddGun(WeaponInstance instance, Vector3 position, bool reduced, int? rewardGroup = null,
+            long? clockOutAward = null)
         {
             var model = BuildGun(instance, position, reduced);
             _guns.Add(new GunDrop
@@ -147,7 +155,7 @@ namespace Overtime
                 Instance = instance,
                 Model = model,
                 Flux = model.GetComponentInChildren<WeaponAffixVfx>(true),
-                RewardGroup = rewardGroup
+                RewardGroup = rewardGroup, ClockOutAward = clockOutAward
             });
         }
 
@@ -168,42 +176,28 @@ namespace Overtime
             var definition = instance.Definition;
             var accent = instance.Rarity switch
             {
+                WeaponRarity.Legendary => "#FFD47E",
                 WeaponRarity.Epic => "#D2B8EF",
                 WeaponRarity.Rare => "#96CDFF",
                 WeaponRarity.Uncommon => "#94E3CA",
                 _ => "#D7E0E0"
             };
             var text = $"<b>{definition.DisplayName}</b>   <color={accent}>{instance.Rarity.ToString().ToUpperInvariant()}</color>\n";
+            if (instance.Signature!=WeaponSignature.None)
+                text += $"<color=#FFD47E><b>{LegendaryArmory.Name(instance.Signature)}</b> {LegendaryArmory.Detail(instance.Signature)}</color> ";
             if (instance.HasGlyph)
                 text += $"<size=74%><b>{GlyphModule.ModifierName}</b> {GlyphModule.ModifierDescription}</size>    ";
             foreach (var affix in instance.Affixes)
             {
-                text += $"<size=74%><b>{WeaponModCatalog.Name(affix.Kind)}</b> {EffectLabel(affix)}</size>    ";
+                text += $"<size=74%><b>{WeaponModCatalog.Name(affix)}</b> {WeaponModCatalog.Describe(affix,instance)}</size>    ";
             }
 
             var damage = _weapon.CompareDirect(instance);
             var held = _weapon.Instance(_weapon.ActiveSlot);
             var equippedDamage = held != null ? _weapon.CompareDirect(held) : _weapon.DamageFor(_weapon.ActiveSlot) * _weapon.PelletsFor(_weapon.ActiveSlot);
             var comparison = _weapon.HasSecondary ? $" � replaces {_weapon.ActiveName}" : " � fills slot 2";
-            return text + $"\n{damage:0.#} BASE / trigger ({equippedDamage:0.#} equipped)   {instance.Stored.Magazine} MAG   {AmmoName(definition.Id)}\n[E] PICK UP{comparison}";
-        }
-
-        private string EffectLabel(WeaponAffix affix)
-        {
-            return affix.Kind switch
-            {
-                WeaponModifier.BurstModule => $"{affix.Magnitude * 1000f:0} ms interval",
-                WeaponModifier.SlugConversion => $"{affix.Magnitude:0.#}x slug",
-                WeaponModifier.Splitter => $"splits at {affix.Magnitude:0.#} m",
-                WeaponModifier.ExplosiveCore => $"{affix.Magnitude:0.#} m blast",
-                WeaponModifier.RicochetChamber => $"{affix.Magnitude:0%} retained",
-                WeaponModifier.CryoPayload => $"{affix.Magnitude:0.#} s slow",
-                WeaponModifier.FanOutput => $"{affix.Magnitude:0.#} degrees",
-                WeaponModifier.GyroscopicStabilizer => $"recoil -{affix.Magnitude:0%}",
-                WeaponModifier.PhaseAccelerator => "accelerating bolt",
-                WeaponModifier.OverloadCell => $"{affix.Magnitude:0.#}x final round",
-                _ => WeaponModCatalog.Summary(affix.Kind)
-            };
+            var countLabel = instance.UnlimitedMagazine ? "\u221e" : instance.Stored.Magazine.ToString();
+            return text + $"\n{damage:0.#} BASE / trigger ({equippedDamage:0.#} equipped)   {countLabel} MAG   {AmmoName(definition.Id)}\n[E] PICK UP{comparison}";
         }
 
         internal static string AmmoName(WeaponId type)
@@ -245,6 +239,7 @@ namespace Overtime
             var root = Root(instance.Definition.DisplayName, position);
             var color = instance.Rarity switch
             {
+                WeaponRarity.Legendary => new Color(2.45f, 1.18f, .29f),
                 WeaponRarity.Epic => new Color(1.1f, 0.4f, 1.5f),
                 WeaponRarity.Rare => new Color(0.32f, 0.72f, 1.55f),
                 WeaponRarity.Uncommon => new Color(0.29f, 1.2f, 0.61f),
@@ -287,6 +282,7 @@ namespace Overtime
                 root.DOScale(1f, 0.24f).From(0.05f).SetEase(Ease.OutBack).SetUpdate(true).SetLink(root.gameObject);
             }
 
+            LegendarySkinRig.Pickup(root, instance, reduced);
             return root.gameObject;
         }
 

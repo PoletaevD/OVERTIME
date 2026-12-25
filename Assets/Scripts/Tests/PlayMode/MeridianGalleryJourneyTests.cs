@@ -138,15 +138,17 @@ namespace Overtime.Tests
         }
 
         [UnityTest]
-        public IEnumerator AnnexRetainsSafeLegacyGlassWhenServiceGalleryCannotFit()
+        public IEnumerator AnnexWithoutAnApertureDoesNotSpawnTheFloatingOpticalScreen()
         {
             Assert.That(_route.DebugTravelCampaign(13,0),Is.True);
             yield return Arrive();
             Assert.That(_route.CurrentNode.Deck,Is.EqualTo(2));
             var room=_route.ActiveRoom;
-            var ordinary=room.GetComponentsInChildren<MeridianFracture>().Where(p=>!p.IsServicePane).ToArray();
-            Assert.That(ordinary.Length,Is.GreaterThanOrEqualTo(1));
-            Assert.That(ordinary.Any(p=>p.name.Contains("Optical")),Is.True,"Unsupported bay uses the ordinary destructible optical screen.");
+            Assert.That(room.GetComponentInChildren<MeridianGallery>(),Is.Null);
+            var actors=room.GetComponentsInChildren<MeridianFracture>(true);
+            Assert.That(actors.Select(a=>a.name),Is.EqualTo(new[]{"Sacrificial wall enamel"}),
+                "Keep the opaque impact prop but do not synthesize glass without a fitted opening.");
+            Assert.That(room.GetComponentsInChildren<Transform>(true).Any(t=>t.name=="Optical service screen"),Is.False);
             AssertNoSolidOverlap(room);
         }
 

@@ -1,0 +1,206 @@
+# MERIDIAN role marker / wall utility family. Mount origin: center at BACK wall plane.
+# X width, Y up, Z depth; visible front -Z. Every object is a bounded visual on a
+# continuous opaque wall, not a new door/cover/weak point/UI hint. One mesh/single material.
+wf_vars=[]
+def wf_start(n): wf_vars.append(n);start(n)
+def wf_end(): end()
+
+def wf_shape(p,front,back,k_side,k_face=None):
+    assert front<back<=0 and len(p)>=3
+    a=[(x,y,front) for x,y in p]
+    b=[(x,y,back) for x,y in p]
+    poly(a[::-1],k_side if k_face is None else k_face)
+    poly(b,k_side)
+    for i in range(len(p)):
+        j=(i+1)%len(p)
+        poly((a[i],a[j],b[j],b[i]),k_side)
+
+def wf_facet(x,y,w,h,near,far,k,r=.033):
+    r=min(r,w*.3,h*.3)
+    a,b=w/2,h/2
+    pts=[(-a+r,-b),(a-r,-b),(a,-b+r),(a,b-r),(a-r,b),(-a+r,b),(-a,b-r),(-a,-b+r)]
+    wf_shape([(x+u,y+v) for u,v in pts],near,far,k)
+
+def wf_disc(x,y,r,near,far,k,n=12,face=None):
+    wf_shape([(x+r*math.cos(q*math.tau/n),y+r*math.sin(q*math.tau/n)) for q in range(n)],near,far,k,face)
+
+def wf_slot(x,y,angle,l,w,z,k):
+    t=math.radians(angle);a,b=math.cos(t),math.sin(t)
+    pts=[(x+u*a-v*b,y+u*b+v*a) for u,v in ((-l/2,-w/2),(l/2,-w/2),(l/2,w/2),(-l/2,w/2))]
+    wf_shape(pts,z-.003,z,k)
+
+def wf_screw(x,y,z):
+    wf_disc(x,y,.012,z-.006,z,5,8,16)
+    wf_slot(x,y,40,.016,.003,z-.0067,2)
+
+def wf_track(x,y,w,h,z):
+    # Recessed equilateral neutral service slot. No actual emissive opening.
+    wf_facet(x,y,w,h,z-.003,z,2,.014)
+    wf_facet(x+.008,y-.004,w*.74,h*.57,z-.006,z-.003,16,.008)
+
+def wf_strip(x,y,w,h,z,k):
+    wf_facet(x,y,w,h,z-.006,z,k,.009)
+
+def wf_tabs(x,y,n,pitch,z,p=(13,16,20,25)):
+    for i in range(n):
+        xx=x+(i-(n-1)/2)*pitch
+        wf_facet(xx,y,.72*pitch,.072,z-.010,z,5,.008)
+        wf_strip(xx-.16*pitch,y+.010,.40*pitch,.018,z-.012,p[i%len(p)])
+
+def wf_tabprint(x,y,w,h,z,seq):
+    for i,l in enumerate(seq):
+        wf_strip(x-w/2+w*l/2,y+(len(seq)/2-i)*h,w*l,.010,z,14)
+
+def wf_disc_ring(x,y,ride,rinner,outer,z,k,n=18):
+    assert outer>rinner and n>5
+    for i in range(n):
+        a,b=i*math.tau/n,(i+1)*math.tau/n
+        pts=[(x+r*math.cos(t),y+r*math.sin(t)) for r,t in ((rinner,a),(outer,a),(outer,b),(rinner,b))]
+        wf_shape(pts,z-ride,z,k)
+
+def wf_pipe(points,r,m,n=8):
+    pts=[Vector(p) for p in points]
+    rings=[]
+    for i,p in enumerate(pts):
+        tangent=(pts[min(i+1,len(pts)-1)]-pts[max(i-1,0)]).normalized()
+        u=tangent.cross(Vector((0,0,1)))
+        if u.length_squared<.003:u=tangent.cross(Vector((1,0,0)))
+        u=u.normalized()*r
+        v=tangent.cross(u)
+        rings.append([p+u*math.cos(j*math.tau/n)+v*math.sin(j*math.tau/n) for j in range(n)])
+    poly(rings[0][::-1],m);poly(rings[-1],m)
+    for a,b in zip(rings,rings[1:]):
+        for i in range(n):
+            j=(i+1)%n;poly((a[i],a[j],b[j],b[i]),m)
+
+# Classroom side: freestanding front acoustic/screen detail currently exists. This is
+# a very flat high side role band, with inert rows/seats emblem, not a duplicate screen.
+wf_start('MeridianTrainingFascia')
+wf_facet(0,0,2.52,.411,-.055,0,5,.038)
+wf_facet(0,.009,2.46,.354,-.071,-.057,14,.031)
+wf_facet(-.781,.011,.738,.288,-.093,-.072,2,.041)
+wf_facet(-.786,.014,.635,.224,-.103,-.097,23,.031)
+for i in range(3):
+    wf_strip(-.787,.074-i*.050,.47-.085*i,.024,-.111,20 if not i else 16)
+for j in range(6):
+    wf_track(-.272+j*.214,.018,.137,.109,-.073)
+wf_strip(.912,-.088,.181,.019,-.082,18)
+for x in (-1.184,1.184):wf_screw(x,-.136,-.074)
+wf_end()
+
+# Quiet utility cross section with a removable panel and three dissimilar snap-ins.
+# Upper edge and wing covers break a long stripe; no pseudo-keypad/operable indicators.
+wf_start('MeridianNeutralServiceFascia')
+wf_facet(0,0,1.78,.372,-.048,0,16,.034)
+wf_facet(-.216,.002,1.267,.309,-.067,-.050,4,.023)
+wf_facet(-.531,.009,.505,.218,-.081,-.067,26,.017)
+for i in range(3):
+    wf_track(-.699+i*.149,.010,.116,.084,-.082)
+wf_facet(-.015,.009,.385,.218,-.086,-.068,25,.016)
+wf_facet(-.014,.016,.302,.138,-.091,-.086,5,.013)
+wf_facet(.604,.005,.483,.303,-.080,-.049,14,.021)
+for i in range(5):wf_strip(.603,.080-i*.039,.331,.013,-.089,16 if i%2 else 4)
+for x in (-.812,.815):wf_screw(x,-.132,-.068)
+wf_end()
+
+# Solid display on side entrance pier, not any of the ArchiveFaceInfill storage or
+# cabinet reels. Deep daylight-readable tile geometry, removable labels with no text.
+wf_start('MeridianArchiveIndexPlate')
+wf_facet(0,0,1.51,.817,-.062,0,5,.036)
+wf_facet(0,.009,1.45,.738,-.082,-.063,14,.031)
+wf_facet(0,.065,1.33,.553,-.094,-.083,25,.022)
+wf_facet(-.444,.074,.344,.467,-.111,-.095,2,.031)
+for i in range(3):
+    wf_facet(-.444,.200-i*.125,.261,.067,-.129,-.113,13 if i==1 else 5,.016)
+    wf_strip(-.478,.206-i*.125,.103,.015,-.132,20)
+for j in range(3):
+    yy=.217-j*.152
+    wf_tabs(.233,yy,5,.148,-.10,(16,20,13,16))
+    wf_strip(.232,yy-.056,.742,.012,-.103,16)
+wf_strip(-.490,-.275,.302,.020,-.087,18)
+for x in (-.665,.665):
+    for y in (-.307,.340):wf_screw(x,y,-.086)
+wf_end()
+
+# Clinical identity at the real clinic approach, not the duty board. Matte enamel,
+# benign care pictogram in raised off-white/olive; no actionable navigation arrow.
+wf_start('MeridianClinicCareMarker')
+wf_facet(0,0,.588,.602,-.070,0,14,.068)
+wf_facet(0,.008,.527,.523,-.093,-.073,26,.082)
+wf_facet(0,.030,.390,.353,-.108,-.094,13,.060)
+wf_facet(0,.030,.332,.295,-.121,-.110,12,.052)
+wf_strip(0,.031,.216,.047,-.123,20)
+wf_strip(0,.031,.047,.212,-.124,20)
+wf_strip(0,-.183,.154,.018,-.973e-1,18)
+for x in (-.218,.218):wf_screw(x,-.169,-.096)
+wf_end()
+
+# Near the clinic opaque inner wall: disinfectant and folded wipe cassette geometries,
+# not a second station or a high-frequency nav icon. No prop clutter on floor.
+wf_start('MeridianClinicHygieneRail')
+wf_facet(0,0,1.104,.403,-.053,0,16,.040)
+wf_facet(0,0,1.056,.342,-.072,-.054,26,.024)
+wf_facet(-.288,.018,.341,.284,-.113,-.073,13,.043)
+wf_facet(-.289,-.004,.299,.208,-.139,-.114,26,.029)
+wf_facet(-.288,-.033,.251,.061,-.151,-.139,2,.013)
+wf_facet(-.289,-.046,.207,.034,-.164,-.151,20,.009)
+for x,m in ((.090,25),(.337,13)):
+    wf_facet(x,.025,.201,.275,-.117,-.074,m,.026)
+    wf_facet(x,.100,.178,.099,-.129,-.118,26,.016)
+    wf_track(x,-.022,.109,.080,-.120)
+    wf_strip(x,-.096,.088,.014,-.122,20)
+for x in (-.500,.501):wf_screw(x,-.116,-.076)
+wf_end()
+
+# A short covered wall run, not the existing floor-mounted ServiceJunction. Distinct
+# silhouette: upper conduit sweeps into cable-cover trim, all stock-neutral no danger UI.
+wf_start('MeridianPowerBusCover')
+wf_facet(.363,0,1.054,.618,-.071,0,5,.045)
+wf_facet(.368,.007,.971,.537,-.102,-.072,14,.030)
+wf_facet(.378,.030,.797,.378,-.113,-.103,4,.025)
+for i in range(5):wf_strip(.381,.150-i*.051,.641,.018,-.120,5 if i%2 else 16)
+wf_strip(.140,-.163,.165,.018,-.114,18)
+for iy in (0,1,2):
+    y=.157-iy*.146
+    wf_pipe([(-.876,y,-.041),(-.611,y,-.041),(-.466,y-.029,-.070),(-.312,y-.091,-.070),(-.157,y-.091,-.071)],.025,16 if iy!=1 else 13)
+    for x in (-.828,-.543):wf_facet(x,y,.094,.084,-.074,-.005,5,.013)
+for x in (-.049,.768):
+    for y in (-.214,.223):wf_screw(x,y,-.107)
+wf_end()
+
+# Treat as a graphic on the existing solid transformer-side skin only. Read gauges at
+# mid range; markings are detents, not a key code, weak-point target or new light source.
+wf_start('MeridianPowerMeterDeck')
+wf_facet(0,0,1.065,.688,-.055,0,5,.052)
+wf_facet(0,0,.991,.617,-.082,-.057,16,.040)
+for i,x in enumerate((-.249,.251)):
+    wf_disc(x,.065,.185,-.108,-.083,5,18,4)
+    wf_disc_ring(x,.065,.023,.158,.172,-.104,16)
+    wf_disc(x,.065,.152,-.112,-.107,25,18)
+    for j in range(7):
+        a=math.radians(212-j*39)
+        wf_slot(x+.122*math.cos(a),.065+.122*math.sin(a),math.degrees(a),.021,.009,-.114,14)
+    a=math.radians(147-42*i)
+    wf_slot(x+.046*math.cos(a),.065+.046*math.sin(a),math.degrees(a),.166,.021,-.120,2)
+    wf_disc(x,.065,.022,-.129,-.121,5,9,16)
+    wf_strip(x,-.197,.141,.029,-.087,14)
+for x in (-.455,.453):wf_screw(x,-.250,-.087)
+wf_end()
+
+# Frosted-look solid glass and layered horizontal mullions, above head on a solid wall.
+# It has explicit opaque infill on the shared Office material and no integrated light.
+wf_start('MeridianOfficeClerestoryBlind')
+wf_facet(0,0,2.82,.647,-.052,0,5,.026)
+wf_facet(0,.005,2.714,.538,-.077,-.054,14,.017)
+wf_facet(0,.014,2.626,.453,-.085,-.078,16,.014)
+for x in (-.880,0,.88):
+    wf_facet(x,.015,.831,.422,-.089,-.085,25,.012)
+    for j in range(5):
+        y=.166-j*.080
+        wf_strip(x,y,.823,.055,-.091,(0,25,4,0,25)[j])
+for x in (-1.341,-.439,.439,1.341):
+    wf_facet(x,.007,.037,.531,-.106,-.075,14,.013)
+for y in (-.253,-.085,.102,.264):
+    wf_facet(0,y,2.71,.033,-.124,-.086,16 if y in (-.085,.102) else 5,.010)
+    if y in (-.085,.102):wf_strip(0,y+.004,2.55,.007,-.126,20)
+wf_end()

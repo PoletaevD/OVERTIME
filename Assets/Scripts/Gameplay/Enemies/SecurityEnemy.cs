@@ -74,6 +74,11 @@ namespace Overtime
         [SerializeField, Min(0.01f)] private float _projectileRadius = 0.13f;
 
         private SecurityEnemy[] _neighbors;
+        private EncounterController _encounter;
+        // Room knowledge is supplied only to deployed units in active campaign
+        // rooms. It is not a sight result and never authorizes an attack.
+        private bool KnowsActivePlayer => _encounter != null && _encounter.State == EncounterState.Active &&
+            _encounterReady && _director.HasLivingPlayer;
         private bool _encounterReady = true;
         private bool _stagedEncounter;
         private AiState _state;
@@ -91,6 +96,8 @@ namespace Overtime
         internal bool EncounterReady => _encounterReady;
         internal float InstabilityRemaining => _state.InstabilityRemaining;
         internal float ChillRemaining => _state.ChillRemaining;
+        internal WeaponPayload ChillInk => _state.ChillInk;
+        internal const float ChilledActionRate = .52f;
 
         internal bool BlockKnife(Vector3 origin, float damage, bool reducedMotion) => BlockFrontalImpact(origin, damage, reducedMotion);
 
@@ -132,9 +139,19 @@ namespace Overtime
             }
         }
 
-        internal void ApplyChill(float seconds)
+        internal void ApplyChill(float seconds, WeaponPayload ink = WeaponPayload.Cryo)
         {
-            _state.ChillRemaining = Mathf.Max(_state.ChillRemaining, seconds);
+            if (!_health.Alive || seconds <= _state.ChillRemaining) return;
+            _state.ChillRemaining = seconds;
+            _state.ChillInk = ink;
+            _director?.InvalidateWorldFrame();
+        }
+
+        internal static float ChilledActionStep(float worldStep, ref float remainder)
+        {
+            var chilled = Mathf.Min(remainder, worldStep);
+            remainder = Mathf.Max(0f, remainder - worldStep);
+            return worldStep - chilled * (1f - ChilledActionRate);
         }
 
         internal void ApplyInstability(float magnitude, float seconds)
@@ -166,6 +183,7 @@ namespace Overtime
             if (_enforcer != null) _enforcer.PlaceShield(_state);
         }
         internal LayerMask GeometryMask => _geometry;
+        internal Collider MachineryBody => _encounterReady && _health.Alive ? _body : null;
         internal SecurityEnemyState State => _state.State;
         internal float PhaseRemaining => _state.PhaseRemaining;
         internal float Cooldown => _state.Cooldown;
@@ -177,7 +195,7 @@ namespace Overtime
         internal int Magazine => _state.Magazine;
         internal float ReloadRemaining => _state.ReloadRemaining;
         internal float LocomotionBlend => _state.LocomotionBlend;
-        internal Vector3 AttackOrigin => transform.TransformPoint(_attackOrigin);
+        internal Vector3 AttackOrigin => transform.TransformPoint(_attackOrigin) + CoverOffset;
         private Vector3 BarrelOrigin => _presentation?.GuardRig != null ? AttackOrigin + transform.right * SecurityGuardRig.BarrelSideOffset : AttackOrigin;
 
         CombatHealth ICombatDamageable.Health => _health;
@@ -185,6 +203,7 @@ namespace Overtime
 
         internal override void Initialize(int capacity)
         {
+            InitializeCoverHitbox();
             if (_kind == SecurityEnemyKind.WallCrawler)
             {
                 _crawlerNavigation ??= new WallCrawlerNavigation();
@@ -196,6 +215,17 @@ namespace Overtime
             if (_presentation != null && _presentation.GuardRig != null)
             {
                 _guardNavigation ??= new EnforcerNavigation();
+            }
+
+            if (_kind == SecurityEnemyKind.Auditor && _projectiles == null && _director != null)
+            {
+                // Older authored scenes did not wire a pool for the former hitscan turret.
+                foreach (var actor in _director.WorldActors)
+                {
+                    if (actor is not TemporalProjectileEmitter pool || !pool.IsHostileCombatPool(_director)) continue;
+                    _projectiles = pool;
+                    break;
+                }
             }
 
             if (_kind == SecurityEnemyKind.Auditor && _presentation.FixedBase != null)
@@ -255,9 +285,40 @@ namespace Overtime
 
         internal void ConfigureFieldOrder(FieldOrder order)
         {
-            if (order == FieldOrder.Standard || Order != FieldOrder.Standard || !FieldOrders.Eligible(_kind)) return;
+            if (order == FieldOrder.Standard || Order != FieldOrder.Standard ||
+                (FieldOrders.Supplemental(order) ? !EligibleForSupplementalFieldOrder : !FieldOrders.Eligible(_kind))) return;
             Order = order;
             _fieldBadge = FieldOrderBadge.Create(transform, order, _kind == SecurityEnemyKind.Drone ? 1.0f : 1.55f);
+        }
+
+        internal bool EligibleForSupplementalFieldOrder =>
+            _presentation?.GuardRig != null && FieldOrders.SupplementalEligible(_kind, Duty,
+                _plant != null || _machine != null || _surety != null || IsReturnToSender, _shieldCapacity > 0f, HasMagneticLocomotion);
+
+        private void AdvanceFieldOrderRepair(Vector3 target, float step)
+        {
+            if (Order != FieldOrder.SelfRepair) return;
+            if (!FieldOrders.CanChargeRepair(Order, _state.FieldRepairSpent, _state.SeesPlayer,
+                _director.HasLivingPlayer, _health.Current, _health.Maximum) ||
+                !Physics.Linecast(AttackOrigin, target, _geometry, QueryTriggerInteraction.Ignore))
+            {
+                _state.FieldRepairCharge = 0f;
+                return;
+            }
+            _state.FieldRepairCharge += step;
+            if (_state.FieldRepairCharge < FieldOrders.RepairSeconds) return;
+            _state.FieldRepairSpent = true;
+            _state.FieldRepairCharge = 0f;
+            _health.RestorePrecise(_health.PreciseCurrent + FieldOrders.RepairAmount(_health.Maximum));
+            ShowCombatReadout(_director.ReducedMotion);
+        }
+
+        private void PresentFieldOrderStatus()
+        {
+            if (Order == FieldOrder.SelfRepair)
+                _fieldBadge?.PresentStatus(_state.FieldRepairSpent ? 2 : _state.FieldRepairCharge > 0f ? 1 : 0);
+            else if (Order == FieldOrder.HotSwap)
+                _fieldBadge?.PresentStatus(_state.ReloadRemaining > 0f ? 1 : 0);
         }
 
         private void PresentFieldOrder(bool alive)
@@ -279,7 +340,7 @@ namespace Overtime
             if (_stagedEncounter)
             {
                 if (_plant != null) _plant.SetReady(ready);
-                else _presentation?.SetDeployed(ready);
+                else if (_returnToSender == null) _presentation?.SetDeployed(ready);
                 _crawler?.SetDeployed(ready);
                 _enforcer?.SetDeployed(ready);
             }
@@ -298,14 +359,16 @@ namespace Overtime
             return !Physics.CheckBox(box.TransformPoint(body.center), extent, box.rotation, _geometry, QueryTriggerInteraction.Ignore);
         }
 
-        internal void SetNeighbors(SecurityEnemy[] neighbors)
+        internal void SetNeighbors(SecurityEnemy[] neighbors, EncounterController encounter = null)
         {
             _neighbors = neighbors;
+            _encounter = encounter;
         }
 
         internal override void CollectColliders(List<Collider> colliders)
         {
             colliders.Add(_body);
+            if (_coverUpper != null) colliders.Add(_coverUpper);
             if (_weakPoint != null)
             {
                 colliders.Add(_weakPoint);
@@ -318,9 +381,32 @@ namespace Overtime
         }
 
         DamageResult ICombatDamageable.Hit(Collider collider, float amount, bool reducedMotion, out bool weakPoint)
+            => HitResolved(collider, amount, 1f, reducedMotion, out weakPoint, out _);
+
+        internal DamageResult HitBallistic(Collider collider, float amount, Vector3 contact, Vector3 travel, float rearBonus,
+            bool reducedMotion, out bool weakPoint, out float stockAmount)
         {
+            var multiplier = rearBonus > 0f && IsRearImpactDirection(travel, transform.forward, transform.up)
+                ? 1f + rearBonus : 1f;
+            return HitResolved(collider, amount, multiplier, reducedMotion, out weakPoint, out stockAmount);
+        }
+
+        internal static bool IsRearImpactDirection(Vector3 travel, Vector3 enemyForward, Vector3 enemyUp)
+        {
+            var tangent = Vector3.ProjectOnPlane(travel, enemyUp);
+            // Reject top-down contacts and require a 45 degree cone behind the
+            // authored chassis. Travel goes INTO the back, along its forward.
+            if (tangent.sqrMagnitude < Mathf.Max(.000001f, travel.sqrMagnitude * .36f)) return false;
+            return Vector3.Dot(enemyForward, tangent.normalized) >= .7071068f;
+        }
+
+        private DamageResult HitResolved(Collider collider, float amount, float directMultiplier, bool reducedMotion,
+            out bool weakPoint, out float stockAmount)
+        {
+            stockAmount = 0f;
             weakPoint = _weakPoint != null && collider == _weakPoint;
-            if ((_stagedEncounter && !_encounterReady) || (!weakPoint && collider != _body))
+            var coverHit = _coverUpper != null && collider == _coverUpper && _coverUpper.enabled;
+            if ((_stagedEncounter && !_encounterReady) || (!weakPoint && collider != _body && !coverHit))
             {
                 return default;
             }
@@ -331,25 +417,37 @@ namespace Overtime
             }
 
             var vulnerability = _state.InstabilityRemaining > 0f ? 1f + _state.InstabilityMagnitude : 1f;
-            var damage = Mathf.RoundToInt(amount * vulnerability * AnnexVulnerability() * FieldOrders.DamageScale(Order, weakPoint) * (weakPoint ? _weakPointMultiplier : 1f));
+            var baseDamage = amount * vulnerability * AnnexVulnerability() * FieldOrders.DamageScale(Order, weakPoint)
+                * (weakPoint ? _weakPointMultiplier : 1f);
             if (InterceptEscalationHit(amount, reducedMotion))
             {
                 weakPoint = false;
                 return new DamageResult(0f, false, absorbed: true);
             }
 
-            var result = _health.ApplyDamage(damage);
+            // Affix relays keep the original capped source dose, not bonus
+            // damage from a directional contact. Shields already took the base amount.
+            stockAmount = Mathf.Min(_health.PreciseCurrent, Mathf.RoundToInt(baseDamage));
+            var result = _health.ApplyDamage(Mathf.RoundToInt(baseDamage * directMultiplier));
             if (result.Amount == 0)
             {
                 return result;
             }
 
             ShowCombatReadout(reducedMotion);
+            _state.FieldRepairCharge = 0f;
             if (_machine != null) InterruptMachine();
             if (_plant != null) HitPlant(weakPoint, result.Amount);
             if (_kind == SecurityEnemyKind.Guard)
             {
                 _state.GuardPursuingPlayer = true;
+            }
+            if (_director?.PlayerCapsule is { } sourceCapsule)
+            {
+                var source = sourceCapsule.transform.TransformPoint(sourceCapsule.center);
+                if (!Physics.Linecast(AttackOrigin, source, _geometry, QueryTriggerInteraction.Ignore))
+                    RememberGoapContact(source);
+                _state.Cover.Concern = 3.2f;
             }
 
             if (result.Killed)
@@ -371,11 +469,13 @@ namespace Overtime
                 _state.DirectionLocked = false;
                 _state.SeesPlayer = false;
                 _state.Recoil = 0f;
+                ReleaseCover();
                 SetHitboxes(false);
             }
 
-            if (!result.Killed && result.Amount >= _health.Maximum * 0.28f)
+            if (!result.Killed && _state.Escalation.HitVoiceRemaining <= 0f)
             {
+                _state.Escalation.HitVoiceRemaining = HitVoiceSeconds;
                 _director?.Sound(_kind == SecurityEnemyKind.WallCrawler ? FieldCue.AuditorHit : FieldCue.GuardHit + (int)_kind, transform.position);
             }
 
@@ -389,6 +489,7 @@ namespace Overtime
 
         internal override void Simulate(float step)
         {
+            var worldStep = step;
             if (_deathCommitted)
             {
                 return;
@@ -402,27 +503,37 @@ namespace Overtime
                 return;
             }
 
-            if (!_encounterReady)
+            if (!_encounterReady || _encounter != null && _encounter.State != EncounterState.Active)
             {
                 return;
             }
 
+            if (_state.Cover.Phase != CoverPhase.None && !UsesGoap)
+            {
+                ReleaseCover();
+                ApplyCoverHitboxes(true);
+            }
             TickEscalation(step);
             _state.DispatchLeft = Mathf.Max(0f, _state.DispatchLeft - step);
             _state.InstabilityRemaining = Mathf.Max(0f, _state.InstabilityRemaining - step);
-            var chilled = _state.ChillRemaining > 0f;
-            _state.ChillRemaining = Mathf.Max(0f, _state.ChillRemaining - step);
-            if (chilled)
-            {
-                step *= 0.52f;
-            }
+            // All live work below uses the chilled action clock, including guard/
+            // enforcer reload and attacks, crawler magnetism, aircraft and Annex roles.
+            // Expiry itself is tracked in world time and does not linger for a whole tick.
+            step = ChilledActionStep(step, ref _state.ChillRemaining);
 
             _state.PhaseRemaining = Mathf.Max(0f, _state.PhaseRemaining - step);
             _state.Cooldown = Mathf.Max(0f, _state.Cooldown - step);
             _state.Recoil = Mathf.MoveTowards(_state.Recoil, 0f, 7f * step);
+            if (AdvanceReloadKickback(step)) return;
 
             var capsule = _director.PlayerCapsule;
             var target = capsule.transform.TransformPoint(capsule.center);
+            if (_returnToSender != null)
+            {
+                SimulateReturnToSender(capsule, target, step);
+                return;
+            }
+
             if (_kind == SecurityEnemyKind.WallCrawler)
             {
                 SimulateCrawler(capsule, target, step);
@@ -437,10 +548,12 @@ namespace Overtime
             {
                 _state.SightRemaining = _stagedEncounter ? 0.052f : 0f;
                 var range = _stagedEncounter ? _detectionRange * 1.35f : _detectionRange;
-                _state.SeesPlayer = _director.HasLivingPlayer && (_enforcer != null || toPlayer.sqrMagnitude <= range * range)
+                _state.SeesPlayer = _director.HasLivingPlayer &&
+                    (_kind == SecurityEnemyKind.Auditor || _enforcer != null || toPlayer.sqrMagnitude <= range * range)
                     && !Physics.Linecast(AttackOrigin, target, _geometry, QueryTriggerInteraction.Ignore);
             }
 
+            AdvanceFieldOrderRepair(target, worldStep);
             if (!sawPlayer && _state.SeesPlayer)
             {
                 _director.Sound(FieldCue.GuardAlert + (int)_kind, AttackOrigin);
@@ -473,9 +586,10 @@ namespace Overtime
             if (_enforcer != null)
             {
                 _state.EnforcerBashCooldown = Mathf.Max(0f, _state.EnforcerBashCooldown - step);
-                if (!TryMagneticTravel(target, capsule.transform.up, step))
+                if (!(UsesGoap ? ExecuteGoapMovement(target, capsule.transform.up, step) :
+                    TryMagneticTravel(target, capsule.transform.up, step)))
                 {
-                    SimulateEnforcer(capsule, target, step);
+                    SimulateEnforcer(capsule, UsesGoap && !_state.SeesPlayer ? _state.Goap.LastContact : target, step);
                 }
 
                 AdvanceEnforcerLocomotion(previousPosition, step);
@@ -484,9 +598,10 @@ namespace Overtime
             else if (_presentation.GuardRig is { } guard)
             {
                 AdvanceGuardReload(guard.Weapon(_state.Loadout).Tuning.Magazine, step);
-                if (!TryMagneticTravel(target, capsule.transform.up, step))
+                if (!(UsesGoap ? ExecuteGoapMovement(target, capsule.transform.up, step) :
+                    TryMagneticTravel(target, capsule.transform.up, step)))
                 {
-                    SimulateGuard(guard, target, sawPlayer, step);
+                    SimulateGuard(guard, UsesGoap && !_state.SeesPlayer ? _state.Goap.LastContact : target, sawPlayer, step);
                 }
                 AdvanceGuardLocomotion(transform.position - previousPosition, step);
             }
@@ -520,8 +635,7 @@ namespace Overtime
             var angle = Vector3.Angle(transform.forward, heading);
             var turn = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(heading, up), _yawSpeed * step);
             var next = new Pose(transform.position, turn);
-            if (!mounted || _magneticProbe.Valid(next, false) && (_state.EnforcerShieldDropped ||
-                _enforcer.MagneticShieldClear(next, _state.Pitch, _geometry)))
+            if (!mounted || _magneticProbe.Valid(next, false))
             {
                 transform.rotation = turn;
             }
@@ -531,12 +645,6 @@ namespace Overtime
             var lift = Vector3.Dot(aim, up);
             var pitch = Mathf.Atan2(lift, lift > 0f ? Vector3.Dot(aim, transform.forward) : Vector3.ProjectOnPlane(aim, up).magnitude) * Mathf.Rad2Deg;
             pitch = Mathf.MoveTowards(_state.Pitch, Mathf.Clamp(pitch, -21f, 105f), _pitchSpeed * step);
-            if (mounted && !_state.EnforcerShieldDropped &&
-                !_enforcer.MagneticShieldClear(new Pose(transform.position, transform.rotation), pitch, _geometry))
-            {
-                pitch = Mathf.Min(pitch, 21f);
-            }
-
             _state.Pitch = pitch;
             _state.Aim = transform.rotation * Quaternion.Euler(-_state.Pitch, 0f, 0f) * Vector3.forward;
 
@@ -615,6 +723,8 @@ namespace Overtime
                 _state.Attacks++;
                 _state.Recoil = 1f;
                 _state.PhaseRemaining = 0.22f;
+                if (IsMagneticallyMounted && UsesGoap) _state.Goap.SurfaceShots++;
+                _state.Cover.RecentPressure = 1.15f;
                 _state.Cooldown = _cooldownSeconds * FieldOrders.CooldownScale(Order);
                 _enforcer.PlayShot(_state.Attacks, _director.ReducedMotion);
                 _director.PlayGuardWeapon(weapon, muzzle.origin, reload: false);
@@ -774,7 +884,7 @@ namespace Overtime
             }
 
             var moved = _crawlerNavigation.Advance(transform, ref _state.CrawlerUp, target, player.transform.up,
-                _moveSpeed, _yawSpeed, step, _geometry);
+                _moveSpeed * 1.5f, _yawSpeed, step, _geometry);
             _state.State = moved > 0f ? SecurityEnemyState.Moving : SecurityEnemyState.Idle;
             _state.StrideDistance += moved;
             _footTravel += moved;
@@ -828,11 +938,11 @@ namespace Overtime
             }
         }
 
-        private void SimulateGuard(SecurityGuardRig guard, Vector3 target, bool sawPlayer, float step)
+        private void SimulateGuard(SecurityGuardRig guard, Vector3 target, bool sawPlayer, float step, bool fromCover = false)
         {
             var weapon = guard.Weapon(_state.Loadout);
             var tuning = weapon.Tuning;
-            _state.GuardPursuingPlayer |= _state.SeesPlayer;
+            _state.GuardPursuingPlayer |= KnowsActivePlayer || _state.SeesPlayer;
 
             var clearShot = _director.HasLivingPlayer && _state.SeesPlayer && GuardHasFiringLine(transform.position, target);
             if (!clearShot)
@@ -840,7 +950,7 @@ namespace Overtime
                 _state.ShotsRemaining = 0;
                 if (_director.HasLivingPlayer && _state.GuardPursuingPlayer)
                 {
-                    if (!IsMagneticallyMounted)
+                    if (!fromCover && !IsMagneticallyMounted)
                     {
                         MoveGuardToFiringLine(target, step);
                     }
@@ -850,7 +960,7 @@ namespace Overtime
 
                 _state.GuardFollowingPath = false;
                 _state.GuardReplan = 0f;
-                var heading = IsMagneticallyMounted ? Vector3.zero : MoveOnRoute(step);
+                var heading = fromCover || IsMagneticallyMounted ? Vector3.zero : MoveOnRoute(step);
                 if (heading.sqrMagnitude > 0.0001f)
                 {
                     TurnToward(heading, step);
@@ -870,7 +980,7 @@ namespace Overtime
             }
 
             var reacting = _state.State == SecurityEnemyState.Alert && _state.PhaseRemaining > 0f;
-            if (!reacting && !IsMagneticallyMounted)
+            if (!reacting && !fromCover && !IsMagneticallyMounted)
             {
                 var range = weapon.Type == WeaponType.Scatter ? _preferredRange * 0.7f : _preferredRange;
                 var horizontal = Vector3.ProjectOnPlane(target - transform.position, Vector3.up);
@@ -929,7 +1039,7 @@ namespace Overtime
             {
                 var roll = NextGuardRandom(ref _state.RandomState);
                 var maximum = weapon.Type == WeaponType.Carbine ? 6u : weapon.Type == WeaponType.SemiAutomatic ? 3u : 1u;
-                _state.ShotsRemaining = Mathf.Min(_state.Magazine, 1 + (int)(roll % maximum));
+                _state.ShotsRemaining = FieldOrders.GuardBurst(Order, 1 + (int)(roll % maximum), _state.Magazine);
             }
 
             _state.State = SecurityEnemyState.Attacking;
@@ -938,13 +1048,16 @@ namespace Overtime
             _state.ShotsRemaining--;
             _state.Recoil = 1f;
             _state.PhaseRemaining = (float)tuning.Interval;
+            if (fromCover) _state.Cover.Shots++;
+            if (IsMagneticallyMounted && UsesGoap) _state.Goap.SurfaceShots++;
+            _state.Cover.RecentPressure = 1.15f;
             guard.PlayShot(_state.Loadout, _state.Attacks, _director.ReducedMotion);
             _director.PlayGuardWeapon(weapon, muzzle, reload: false);
 
             if (_state.Magazine == 0)
             {
                 _state.State = SecurityEnemyState.Reloading;
-                _state.ReloadRemaining = tuning.Reload;
+                _state.ReloadRemaining = FieldOrders.GuardReload(Order, tuning.Reload);
                 _director.PlayGuardWeapon(weapon, AttackOrigin, reload: true);
             }
             else if (_state.ShotsRemaining == 0)
@@ -961,7 +1074,8 @@ namespace Overtime
                 _state.State = sawPlayer || _state.State == SecurityEnemyState.Moving ? SecurityEnemyState.Moving : SecurityEnemyState.Idle;
                 if (_kind == SecurityEnemyKind.Drone)
                 {
-                    OrientDrone(PatrolDrone(step), step);
+                    if (KnowsActivePlayer) SeekDroneLine(target, step);
+                    else OrientDrone(PatrolDrone(step), step);
                 }
                 else
                 {
@@ -1105,90 +1219,100 @@ namespace Overtime
             }
         }
 
+        internal const float OverstampSpeed = 46f;
+        private const float OverstampRadius = .105f;
+        internal const float AuditorWindupScale = .76f;
+        internal const float AuditorRecoveryScale = .64f;
+        // Minimum reach of the warning, not a perception cutoff. Lock captures a
+        // finite per-shot trace sized from the actual lane instead.
+        private float OverstampMinimumTrace => _annexDuty == AnnexDuty.Reader ? 22f : _detectionRange;
+
+        // Enemy aim only; the captured warning and launched shot always share this heading.
+        internal static Vector3 OverstampLead(Vector3 delta, Vector3 velocity, float warningTime, float muzzle)
+        {
+            velocity = Vector3.ClampMagnitude(velocity, 14f);
+            var position = delta;
+            for (var index = 0; index < 3; index++)
+            {
+                var flightTime = Mathf.Max(0f, position.magnitude - muzzle) / OverstampSpeed;
+                position = delta + Vector3.ClampMagnitude(velocity * (warningTime + flightTime), 6f);
+            }
+
+            return position;
+        }
+
         private void SimulateAuditor(Vector3 toPlayer, float step)
         {
             if (_state.State == SecurityEnemyState.Attacking && _state.PhaseRemaining > 0f)
-            {
                 return;
-            }
 
             if (_state.Cooldown > 0f)
             {
                 _state.State = SecurityEnemyState.Recovering;
                 _state.DirectionLocked = false;
-                if (_state.SeesPlayer)
-                {
-                    TurnToward(toPlayer, step);
-                }
-
+                if (_state.SeesPlayer) TurnToward(toPlayer, step);
                 return;
             }
 
-            if (!_state.DirectionLocked && !_state.SeesPlayer)
+            if (!_director.HasLivingPlayer || !_state.DirectionLocked && !_state.SeesPlayer)
             {
                 _state.State = SecurityEnemyState.Idle;
+                _state.DirectionLocked = false;
                 return;
             }
 
-            var lockedTime = Mathf.Min(_lockedSeconds, _aimSeconds);
+            var lockedTime = Mathf.Clamp(_lockedSeconds, .35f, .55f);
             if (_state.State != SecurityEnemyState.Aiming)
             {
                 _state.State = SecurityEnemyState.Aiming;
-                _state.PhaseRemaining = _aimSeconds;
+                // Shorter lead-up, same readable final locked dodge window.
+                _state.PhaseRemaining = Mathf.Max(_aimSeconds * AuditorWindupScale, lockedTime);
                 _director.StartAuditorCharge(AttackOrigin);
             }
 
             if (!_state.DirectionLocked)
             {
-                TurnToward(toPlayer, step);
-                if (_state.PhaseRemaining <= lockedTime && Vector3.Angle(_state.Aim, toPlayer) <= AimTolerance)
+                var velocity = _director.ControlledPlayer.Motor.Velocity;
+                var lead = OverstampLead(toPlayer, velocity, lockedTime, _presentation.AuditorMuzzleOffset);
+                _state.AuditorTraceRange = Mathf.Max(OverstampMinimumTrace, lead.magnitude + 1.5f);
+                TurnToward(lead, step);
+                if (_state.PhaseRemaining <= lockedTime && Vector3.Angle(_state.Aim, lead) <= AimTolerance)
                 {
                     _state.DirectionLocked = true;
+                    _state.Aim = lead.normalized;
                 }
 
-                if (!_encounterReady)
-            {
+                _state.PhaseRemaining = Mathf.Max(_state.PhaseRemaining, lockedTime);
+                _state.BeamDistance = OverstampVisibleDistance();
                 return;
             }
 
-            _state.PhaseRemaining = Mathf.Max(_state.PhaseRemaining, lockedTime);
-                _state.BeamDistance = BeamDistance(AttackOrigin, false, out _);
-                return;
-            }
+            _state.BeamDistance = OverstampVisibleDistance();
+            if (_state.PhaseRemaining > 0f) return;
 
-            if (_state.PhaseRemaining <= 0f)
-            {
-                var origin = AttackOrigin;
-                _state.BeamDistance = BeamDistance(origin, _director.CanDamagePlayer, out var hitsPlayer);
-                _state.State = SecurityEnemyState.Attacking;
-                _state.PhaseRemaining = _beamSeconds;
-                _state.Cooldown = _cooldownSeconds * FieldOrders.CooldownScale(Order);
-                _state.Recoil = 1f;
-                _director.Sound(FieldCue.GuardFire + (int)_kind, AttackOrigin);
-                _state.Attacks++;
-                if (hitsPlayer)
-                {
-                    _director.DamagePlayer(ScaledDamage(_damage), origin);
-                }
-            }
-            else
-            {
-                _state.BeamDistance = BeamDistance(AttackOrigin, false, out _);
-            }
+            var origin = AttackOrigin;
+            var muzzleOffset = _presentation.AuditorMuzzleOffset;
+            // Keep the swept bolt on the warning line even if cover moved across the muzzle.
+            // Start inside the line, not beyond an obstruction.
+            var flightOrigin = origin + _state.Aim * Mathf.Min(muzzleOffset, Mathf.Max(0f, _state.BeamDistance - .16f));
+            var range = _state.AuditorTraceRange - Vector3.Distance(origin, flightOrigin);
+            var damage = ScaledDamage(_annexDuty == AnnexDuty.Reader ? 18 : _damage);
+            if (_projectiles == null || !_projectiles.TryLaunchOverstamp(flightOrigin, _state.Aim, range, OverstampRadius, damage, transform))
+                return;
+
+            _state.State = SecurityEnemyState.Attacking;
+            _state.PhaseRemaining = _beamSeconds;
+            _state.Cooldown = (_annexDuty == AnnexDuty.Reader ? 2.2f :
+                _cooldownSeconds * FieldOrders.CooldownScale(Order)) * AuditorRecoveryScale;
+            _state.Recoil = 1f;
+            _director.Sound(FieldCue.AuditorFire, flightOrigin);
+            _state.Attacks++;
         }
 
-        private float BeamDistance(Vector3 origin, bool includePlayer, out bool hitsPlayer)
+        private float OverstampVisibleDistance()
         {
-            var capsule = _director.PlayerCapsule;
-            var layers = includePlayer ? _geometry.value | (1 << capsule.gameObject.layer) : _geometry.value;
-            if (Physics.Raycast(origin, _state.Aim, out var hit, _detectionRange, layers, QueryTriggerInteraction.Ignore))
-            {
-                hitsPlayer = includePlayer && hit.collider == capsule;
-                return hit.distance;
-            }
-
-            hitsPlayer = false;
-            return _detectionRange;
+            return Physics.Raycast(AttackOrigin, _state.Aim, out var hit, _state.AuditorTraceRange,
+                _geometry, QueryTriggerInteraction.Ignore) ? hit.distance : _state.AuditorTraceRange;
         }
 
         private void TurnToward(Vector3 direction, float step, bool trackPlayer = false)
@@ -1293,7 +1417,7 @@ namespace Overtime
             var up = IsMagneticallyMounted ? transform.up : Vector3.up;
             var heading = Vector3.ProjectOnPlane(target - position, up);
             var rotation = heading.sqrMagnitude > 0.0001f ? Quaternion.LookRotation(heading, up) : transform.rotation;
-            var origin = position + rotation * Vector3.Scale(_attackOrigin, transform.lossyScale);
+            var origin = position + rotation * Vector3.Scale(_attackOrigin, transform.lossyScale) + CoverOffset;
             var barrel = origin + rotation * Vector3.right * SecurityGuardRig.BarrelSideOffset;
             var range = _stagedEncounter ? _detectionRange * 1.35f : _detectionRange;
             return (target - origin).sqrMagnitude <= range * range
@@ -1325,11 +1449,11 @@ namespace Overtime
             _state.GuardReplan = _state.GuardFollowingPath ? 0.15f : 0.45f;
         }
 
-        private Vector3 PatrolDrone(float step)
+        private Vector3 PatrolDrone(float step, float speedScale = 1f)
         {
             if (_patrol.Length == 0)
             {
-                FlyDrone(Vector3.zero, step);
+                FlyDrone(Vector3.zero, step, speedScale);
                 return Vector3.zero;
             }
 
@@ -1341,9 +1465,16 @@ namespace Overtime
                 delta = LimitFlight(_patrol[_state.Waypoint].position - transform.position);
             }
 
-            var moved = FlyDrone(Vector3.ClampMagnitude(delta * 2f, _moveSpeed), step);
+            var moved = FlyDrone(Vector3.ClampMagnitude(delta * 2f, _moveSpeed * speedScale), step, speedScale);
             _state.DronePatrolBlocked = moved ? 0f : _state.DronePatrolBlocked + step;
             return _state.DroneVelocity;
+        }
+
+        private void SeekDroneLine(Vector3 target, float step)
+        {
+            var approach = target - transform.position;
+            FlyDrone(Vector3.ClampMagnitude(approach * 1.65f, _moveSpeed), step);
+            OrientDrone(_state.DroneVelocity, step, target);
         }
 
         private void MoveDrone(Vector3 target, float step)
@@ -1373,7 +1504,7 @@ namespace Overtime
             }
             else if (!CanMove(course))
             {
-                desired = DroneDetour(course);
+                desired = DroneDetour(course, _returnToSender != null ? speedScale : 1f);
                 _state.DroneDetourVelocity = desired;
                 _state.DroneDetourRemaining = DroneDetourDuration;
             }
@@ -1383,9 +1514,9 @@ namespace Overtime
             return TryMove(LimitFlight(_state.DroneVelocity * step), step * speedScale);
         }
 
-        private Vector3 DroneDetour(Vector3 course)
+        private Vector3 DroneDetour(Vector3 course, float speedScale)
         {
-            var speed = _moveSpeed * 0.72f;
+            var speed = _moveSpeed * 0.72f * speedScale;
             var side = Vector3.Cross(Vector3.up, course).normalized * (_rewardId % 2 == 0 ? -speed : speed);
             if (CanMove(LimitFlight(side * DroneLookAhead)))
             {
@@ -1442,7 +1573,24 @@ namespace Overtime
             var blocked = halfSegment == Vector3.zero
                 ? Physics.SphereCast(position, _moveRadius, direction, out _, length + 0.03f, _geometry, QueryTriggerInteraction.Ignore)
                 : Physics.CapsuleCast(position - halfSegment, position + halfSegment, _moveRadius, direction, out _, length + 0.03f, _geometry, QueryTriggerInteraction.Ignore);
-            return !blocked && !MovesIntoNeighbor(position, position + delta);
+            return !blocked && !BlocksCarriageRoute(position, position + delta) && !MovesIntoNeighbor(position, position + delta);
+        }
+
+        private bool BlocksCarriageRoute(Vector3 from, Vector3 to)
+        {
+            if (_kind is not (SecurityEnemyKind.Guard or SecurityEnemyKind.Enforcer) || _director == null || _body is not BoxCollider body)
+                return false;
+
+            var size = Vector3.Scale(body.size, body.transform.lossyScale) * .5f;
+            var bias = body.transform.TransformPoint(body.center) - transform.position;
+            var radius = Mathf.Max(_moveRadius, new Vector2(size.x, size.z).magnitude + new Vector2(bias.x, bias.z).magnitude) + .022f;
+            var height = Mathf.Max(_moveRadius + .40f, Mathf.Abs(size.y) + Mathf.Abs(bias.y));
+            var actors = _director.WorldActors;
+            for (var i = 0; i < actors.Count; i++)
+            {
+                if (actors[i] is ArenaMechanism mover && mover.BlocksGroundRoute(from, to, radius, height)) return true;
+            }
+            return false;
         }
 
         private bool MovesIntoNeighbor(Vector3 position, Vector3 candidate)
@@ -1528,6 +1676,7 @@ namespace Overtime
         internal override void Present(TemporalTimeline timeline, TemporalMode mode, bool showTraces)
         {
             PresentCombatReadout((float)timeline.Position);
+            PresentFieldOrderStatus();
             AnnexPresent();
             if (_machine != null) PresentMachine(timeline);
             if (_deathCommitted || (_stagedEncounter && !_encounterReady))
@@ -1551,6 +1700,11 @@ namespace Overtime
 
         private void PresentPose(float time, float preview, in AiState previousState, Vector3 previousPosition)
         {
+            if (_returnToSender != null)
+            {
+                PresentReturnToSender(time);
+                return;
+            }
             if (PresentWreck()) return;
             if (_plant != null)
             {
@@ -1575,8 +1729,8 @@ namespace Overtime
                 return;
             }
 
-            var aiming = _annexDuty == AnnexDuty.None && _kind == SecurityEnemyKind.Auditor && _state.State == SecurityEnemyState.Aiming;
-            var firing = _annexDuty == AnnexDuty.None && _kind == SecurityEnemyKind.Auditor && _state.State == SecurityEnemyState.Attacking;
+            var aiming = _kind == SecurityEnemyKind.Auditor && _state.State == SecurityEnemyState.Aiming;
+            var firing = _kind == SecurityEnemyKind.Auditor && _state.State == SecurityEnemyState.Attacking;
             var charge = aiming ? 1f - _state.PhaseRemaining / _aimSeconds : _state.State == SecurityEnemyState.Alert ? 1f - Mathf.Clamp01(_state.PhaseRemaining / Mathf.Max(0.01f, _reactionSeconds)) : _state.State == SecurityEnemyState.Aiming ? 1f : 0f;
             var velocity = _kind == SecurityEnemyKind.Drone ? _state.DroneVelocity : (transform.position - previousPosition) / (float)TemporalTimeline.TickDuration;
             var travel = transform.InverseTransformDirection(velocity);
@@ -1614,11 +1768,13 @@ namespace Overtime
         private void SetHitboxes(bool alive)
         {
             PresentFieldOrder(alive);
+            SetReturnToSenderVisibility(alive);
             if (!alive)
             {
                 _combatReadout?.Hide();
             }
             _body.enabled = alive;
+            ApplyCoverHitboxes(alive);
             if (_weakPoint != null)
             {
                 _weakPoint.enabled = alive;
@@ -1666,21 +1822,31 @@ namespace Overtime
             internal float DispatchLeft;
             internal float InstabilityRemaining;
             internal float ChillRemaining;
+            internal WeaponPayload ChillInk;
             internal float InstabilityMagnitude;
             internal bool FieldOrderAnnounced;
+            internal bool FieldRepairSpent;
+            internal float FieldRepairCharge;
             internal float Cooldown;
             internal float HeadYaw;
             internal float Pitch;
             internal ArchiveAction Archive;
             internal MillState Mill;
             internal AnnexWreckState Wreck;
+            internal ReturnToSenderState Sender;
             internal EscalationState Escalation;
+            internal Vector3 ReloadKickDirection;
+            internal float ReloadKickDistance;
+            internal float ReloadKickRemaining;
+            internal GoapMemory Goap;
+            internal SecurityCoverState Cover;
             internal Vector3 DroneVelocity;
             internal Vector3 DroneDetourVelocity;
             internal float DroneDetourRemaining;
             internal float DronePatrolBlocked;
             internal float DroneYawSpeed;
             internal float BeamDistance;
+            internal float AuditorTraceRange;
             internal float Recoil;
             internal uint RandomState;
             internal int Loadout;

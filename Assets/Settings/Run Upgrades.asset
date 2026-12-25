@@ -388,15 +388,15 @@ MonoBehaviour:
     _unit: 10
   - _id: 62
     _title: "DROP CLAUSE"
-    _description: "Detach from a wall or ceiling, then land to detonate at the landing point."
+    _description: "Set off a delayed blast at the next surface you attach to. Short cooldown."
     _numbers: "Directive • Termination shell • Severance Mk II"
     _category: 1
     _rarity: 0
     _maxLevel: 3
     _magnitude: 1
-    _seconds: 0
-    _radius: 0
-    _limit: 0
+    _seconds: 0.23
+    _radius: 1
+    _limit: 0.92
     _icon: {fileID: 21300000, guid: 10c3f4c5c6e2b2a4ce4c7a4ec76bb135, type: 3}
     _rankValues:
     - 1
@@ -451,6 +451,40 @@ MonoBehaviour:
     - 0.2
     - 0.3
     - 0.4
+    _unit: 0
+  - _id: 66
+    _title: "CUTTING COVER"
+    _description: "A direct knife kill grants 5 shield. Your earned shield does not regenerate."
+    _numbers: "+5 shield per knife kill / 30/40/50 max"
+    _category: 7
+    _rarity: 2
+    _maxLevel: 3
+    _magnitude: 5
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 46c26215a6ac4feb9ac648e4e17799d8, type: 3}
+    _rankValues:
+    - 30
+    - 40
+    - 50
+    _unit: 12
+  - _id: 67
+    _title: "BACK CHANNEL"
+    _description: "Your direct shots into an enemy's rear deal more damage. Does not amplify blasts or status effects."
+    _numbers: "+25/50/75% direct rear damage"
+    _category: 8
+    _rarity: 2
+    _maxLevel: 3
+    _magnitude: 0.25
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 8e1759a2c2d641e7ac32c94e8cf0ad17, type: 3}
+    _rankValues:
+    - 0.25
+    - 0.5
+    - 0.75
     _unit: 0
   _rarityWeights: {x: 55, y: 35, z: 10}
   _premiumWeights: {x: 6, y: 2}

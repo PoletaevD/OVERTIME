@@ -101,7 +101,7 @@ namespace Overtime
             foreach (var enemy in _enemies)
             {
                 enemy.SetEncounterReady(false);
-                enemy.SetNeighbors(_enemies);
+                enemy.SetNeighbors(_enemies, this);
             }
 
             _gate.SetOpen(false, true);

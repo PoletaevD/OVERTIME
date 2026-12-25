@@ -90,6 +90,12 @@ namespace Overtime
             return Slot(Cursor);
         }
 
+        internal void DiscardForwardCredit()
+        {
+            if (Direction == TemporalDirection.Forward)
+                _forwardRemainder = 0d;
+        }
+
         internal void BeginReverse()
         {
             Direction = TemporalDirection.Reverse;

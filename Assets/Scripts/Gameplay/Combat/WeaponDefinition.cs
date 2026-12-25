@@ -247,6 +247,8 @@ namespace Overtime
         internal Vector3 Muzzle => _muzzle;
     }
 
+    internal enum HeldOrderState : byte { Idle, Charging, Armed, ReleasePending, LockedUntilRelease }
+
     internal struct WeaponState
     {
         internal int Magazine;
@@ -255,6 +257,10 @@ namespace Overtime
         internal double ActionCycleRemaining;
         internal double ReloadRemaining;
         internal float ReloadDuration;
+        internal ulong ReloadAction;
+        internal HeldOrderState HeldOrder;
+        internal double CompoundHeldSeconds;
+        internal double CompoundAcceptedSeconds;
         internal double ChargeElapsed;
         internal int RecoilIndex;
         internal uint RecoilSerial;

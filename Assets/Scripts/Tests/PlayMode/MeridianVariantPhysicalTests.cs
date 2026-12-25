@@ -1,0 +1,134 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Obj=UnityEngine.Object;
+namespace Overtime.Tests
+{
+    // Tests built physical program geometry using actual encounter prefabs, never a hand-built test floor.
+    public sealed class MeridianVariantPhysicalTests
+    {
+        [UnityTest] public IEnumerator Admin01()=>Run(1,0,1,82741);
+        [UnityTest] public IEnumerator Admin02()=>Run(1,1,2,99173);
+        [UnityTest] public IEnumerator Admin03()=>Run(1,2,3,82741);
+        [UnityTest] public IEnumerator Admin04()=>Run(1,3,4,99173);
+        [UnityTest] public IEnumerator Admin05()=>Run(1,4,5,82741);
+        [UnityTest] public IEnumerator Admin06()=>Run(1,5,6,99173);
+        [UnityTest] public IEnumerator Admin07()=>Run(1,6,7,82741);
+        [UnityTest] public IEnumerator Admin08()=>Run(1,7,8,99173);
+        [UnityTest] public IEnumerator Admin09()=>Run(1,8,9,82741);
+        [UnityTest] public IEnumerator Admin10()=>Run(1,9,10,99173);
+        [UnityTest] public IEnumerator Admin11()=>Run(1,10,11,82741);
+        [UnityTest] public IEnumerator Admin12()=>Run(1,11,12,99173);
+        [UnityTest] public IEnumerator Admin13()=>Run(1,12,13,82741);
+        [UnityTest] public IEnumerator Admin14()=>Run(1,13,14,99173);
+        [UnityTest] public IEnumerator Admin15()=>Run(1,14,15,82741);
+        [UnityTest] public IEnumerator Admin16()=>Run(1,15,16,99173);
+        [UnityTest] public IEnumerator Operations01()=>Run(2,0,1,82741);
+        [UnityTest] public IEnumerator Operations02()=>Run(2,1,2,99173);
+        [UnityTest] public IEnumerator Operations03()=>Run(2,2,3,82741);
+        [UnityTest] public IEnumerator Operations04()=>Run(2,3,4,99173);
+        [UnityTest] public IEnumerator Operations05()=>Run(2,4,5,82741);
+        [UnityTest] public IEnumerator Operations06()=>Run(2,5,6,99173);
+        [UnityTest] public IEnumerator Operations07()=>Run(2,6,7,82741);
+        [UnityTest] public IEnumerator Operations08()=>Run(2,7,8,99173);
+        [UnityTest] public IEnumerator Operations09()=>Run(2,8,9,82741);
+        [UnityTest] public IEnumerator Operations10()=>Run(2,9,10,99173);
+        [UnityTest] public IEnumerator Operations11()=>Run(2,10,11,82741);
+        [UnityTest] public IEnumerator Operations12()=>Run(2,11,12,99173);
+        [UnityTest] public IEnumerator Operations13()=>Run(2,12,13,82741);
+        [UnityTest] public IEnumerator Operations14()=>Run(2,13,14,99173);
+        [UnityTest] public IEnumerator Operations15()=>Run(2,14,15,82741);
+        [UnityTest] public IEnumerator Operations16()=>Run(2,15,16,99173);
+        private IEnumerator Run(int deck,int first,int end,int seed)
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);yield return null;
+            var route=Obj.FindAnyObjectByType<SectorRoute>();var director=Obj.FindAnyObjectByType<TemporalDirector>();
+            var templates=deck==1?new[]{"cargo","tactical","inspection-maze","power","junction","transit"}:
+                      new[]{"annex-index","annex-audit","annex-vault","annex-cold","annex-dispatch"};
+            // Deck 2 definitions are composed for this live campaign, not stored in the serialized source library.
+            var all=route.DebugLibrary.Concat(Enumerable.Range(0,route.Plan.Count).SelectMany(i=>route.Plan.At(i)).Select(x=>x.Room));
+            var available=all.Where(x=>templates.Contains(x.Id)).GroupBy(x=>x.Id).Select(x=>x.First()).ToArray();Assert.That(available.Length,Is.GreaterThanOrEqualTo(2));
+            for(int idx=first;idx<end;idx++){
+                var v=MeridianVariantCatalog.Get(deck,idx);var label=v.Id;v.Validate();
+                var def=available[idx%available.Length];var n=new RouteNode(88+idx,4,def,0,RoomReward.AmmunitionCache,deck);
+                n.Interior=new DepartmentRecipe(v,RoomRandom.Mix(seed,idx,777*deck));
+                var room=Obj.Instantiate(def.Prefab,new Vector3(179,12,375),Quaternion.Euler(0,90,0));
+                try{
+                    MeridianHall.Fit(room,n,seed,director,deck==1?-1f:.73f);
+                    room.Encounter.Gate.SetOpen(true,true);room.SetArrivalSeal(false);
+                    Physics.SyncTransforms();yield return null;
+                    var dep=room.GetComponent<DepartmentRoom>();var p=n.Interior.Plan;var basis=room.transform;
+                    var art=room.GetComponentInChildren<MeridianOfficeInterior>();
+                    Assert.That(dep!=null&&art!=null&&p.Program==v,Is.True,label+" binding");
+                    Assert.That(art.Groups,Is.GreaterThanOrEqualTo(p.Props.Count),label+" station count");
+                    Assert.That(art.CoverBoxes,Is.GreaterThanOrEqualTo(p.Props.Count),label+" physical fixtures");
+                    Assert.That(art.Modules("FloorTile"),Is.GreaterThanOrEqualTo(p.CoreCount),label);
+                    Assert.That(art.Modules("WindowBay")>0&&art.Modules("Louver")>0,Is.True,label+" office materials");
+                    Vector3 C(int c)=>basis.TransformPoint(new Vector3(p.X(c),0,p.Z(c)));
+                    foreach(float z in new[]{.72f,p.Length-.72f}){
+                        var pos=basis.TransformPoint(new Vector3(0,0,z));var dir=z<2?-basis.forward:basis.forward;
+                        Assert.That(Physics.CapsuleCast(pos+basis.up*.50f,pos+basis.up*1.52f,.34f,dir,1.5f,1,QueryTriggerInteraction.Ignore),Is.False,label+" threshold");
+                    }
+                    var topo=new List<int>[p.Floor.Length];for(int c=0;c<topo.Length;c++)topo[c]=new List<int>(4);
+                    for(int c=0;c<topo.Length;c++){
+                        if(!p.Inside(c)||p.Occupied.Contains(c)||dep.MachineSeats.Contains(c))continue;
+                        var pos=C(c);
+                        // Ground filter rejects height-changing ramp surfaces for the independent lower route test.
+                        if(!Physics.Raycast(pos+basis.up*.72f,-basis.up,out var h,.9f,1,QueryTriggerInteraction.Ignore)
+                          || Mathf.Abs(Vector3.Dot(h.point-pos,basis.up))>.05f)continue;
+                        if(Physics.CheckCapsule(pos+basis.up*.40f,pos+basis.up*1.55f,.31f,1,QueryTriggerInteraction.Ignore))continue;
+                        for(int d=0;d<4;d++){
+                            int j=p.Neighbor(c,d);if(!p.IsOpen(c,j)||p.Occupied.Contains(j)||dep.MachineSeats.Contains(j))continue;
+                            if(!Physics.CapsuleCast(pos+basis.up*.42f,pos+basis.up*1.55f,.31f,basis.TransformDirection(DepartmentRoom.Direction(d)),4f,1,QueryTriggerInteraction.Ignore))topo[c].Add(j);
+                        }
+                    }
+                    int[] Walk(int avoid){
+                        var pred=Enumerable.Repeat(-2,topo.Length).ToArray();var q=new Queue<int>();q.Enqueue(p.Entrance);pred[p.Entrance]=-1;
+                        while(q.Count>0){var c=q.Dequeue();foreach(int j in topo[c])if(j!=avoid&&pred[j]==-2&&topo[j].Contains(c)){pred[j]=c;q.Enqueue(j);}}
+                        return pred;
+                    }
+                    var parent=Walk(-1);Assert.That(parent[p.Exit],Is.GreaterThanOrEqualTo(0),label+" genuine lower circulation from open gate");
+                    for(int c=parent[p.Exit];c!=p.Entrance&&c>=0;c=parent[c])
+                        Assert.That(Walk(c)[p.Exit],Is.GreaterThanOrEqualTo(0),label+" choke at physical bay "+c);
+                    foreach(var wp in dep.AlternateSockets){
+                        var l=basis.InverseTransformPoint(wp);int c=p.At(l.x,l.z);
+                        Assert.That(!p.VerticalStations.Contains(c)&&parent[c]!=-2,Is.True,label+" unreachable alternate spawn "+c);
+                    }
+                    foreach(var marker in room.Markers){
+                        if(marker?.Point==null)continue;var pp=basis.InverseTransformPoint(marker.Point.position);int c=p.At(pp.x,pp.z);
+                        Assert.That(c>=0&&!p.VerticalStations.Contains(c)&&!p.Occupied.Contains(c)&&parent[c]!=-2,Is.True,label+" illegal enemy marker "+c);
+                    }
+                    foreach(var pad in room.AmmoSockets){if(!pad)continue;var pp=basis.InverseTransformPoint(pad.position);Assert.That(parent[p.At(pp.x,pp.z)],Is.Not.EqualTo(-2),label+" ammo");}
+                    var groups=room.GetComponentsInChildren<Transform>().Where(t=>t.name.StartsWith("Office station / ")).ToArray();
+                    var upper=groups.Where(g=>g.name.Contains("Upper / ")).ToArray();
+                    if(v.Upper.Kind==MeridianUpperKind.None)Assert.That(upper,Is.Empty,label);
+                    else{
+                        Assert.That(upper.Length,Is.EqualTo(3),label+" physical ramp–deck–ramp");
+                        var u=v.Upper;
+                        Vector3 P(int x,int z)=>new Vector3(p.X(z*p.Columns+x),0,p.Z(z*p.Columns+x));
+                        var s=P(u.StartX,u.StartZ);var e=P(u.EndX,u.EndZ);var ax=(e-s).normalized;
+                        var pts=new[]{P(u.AccessX,u.AccessZ)-ax*.68f,s+ax*.68f+Vector3.up*u.Height,e-ax*.68f+Vector3.up*u.Height,P(u.AccessX2,u.AccessZ2)+ax*.68f};
+                        for(int seg=0;seg<3;seg++){
+                            int samples=Mathf.CeilToInt(Vector3.Distance(pts[seg],pts[seg+1])/.30f);
+                            for(int j=1;j<samples;j++){
+                                var local=Vector3.Lerp(pts[seg],pts[seg+1],(float)j/samples);var at=basis.TransformPoint(local);
+                                Assert.That(Physics.Raycast(at+basis.up*.21f,-basis.up,out var hit,.36f,1,QueryTriggerInteraction.Ignore),Is.True,label+" no upper support "+seg+":"+j);
+                                Assert.That(Mathf.Abs(Vector3.Dot(hit.point-at,basis.up)),Is.LessThan(.06f),label+" mismatch mesh and support");
+                                Assert.That(Vector3.Dot(hit.normal,basis.up),Is.GreaterThan(.82f),label+" slope beyond ~35°");
+                                Assert.That(Physics.CheckCapsule(at+basis.up*.66f,at+basis.up*1.60f,.30f,1,QueryTriggerInteraction.Ignore),Is.False,label+" no upper headroom");
+                            }
+                        }
+                    }
+                    Debug.Log("[Office32] "+label+" / "+def.Id+" / physical lower alternates / furniture="+p.Props.Count+" clear spawn seats="+dep.AlternateSockets.Count+" upper="+upper.Length);
+                } finally{Obj.Destroy(room.gameObject);}
+                yield return null;
+                if((idx&3)==3)yield return Resources.UnloadUnusedAssets();
+            }
+        }
+    }
+}

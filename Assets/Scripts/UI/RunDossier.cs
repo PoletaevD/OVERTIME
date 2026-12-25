@@ -211,7 +211,7 @@ namespace Overtime
             foreach(var mod in item.Affixes)
             {
                 if(_detail.Length>0) _detail.Append("    /    ");
-                _detail.Append(WeaponModCatalog.Name(mod.Kind));
+                _detail.Append(WeaponModCatalog.Name(mod));
             }
             view.Mods.text=_detail.Length>0?_detail.ToString():"STANDARD ISSUE";
         }

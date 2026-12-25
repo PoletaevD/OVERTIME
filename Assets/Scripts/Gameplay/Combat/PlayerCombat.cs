@@ -7,21 +7,21 @@ namespace Overtime
     {
         [SerializeField] private CombatHealth _health;
         [SerializeField] private CombatWeapon _weapon;
-        [SerializeField, Min(0.1f)] private float _recoverySeconds = 2f;
 
         [SerializeField] private KnifeTuning _knifeTuning = new();
 
         private KnifeAttack _knife;
-        private double _recoveryRemaining;
         private PlayerUpgradeEffects _effects;
 
         private RunUpgradeState _build;
-        private int _shield;
+        private int _shield, _knifeShield;
         private float _rechargeDelay, _rechargeFraction;
         private bool _reviveShield, _acceleratedAfterRevive;
+        private const float RechargeShieldPointsPerSecond = 3f;
         private int RegularShieldCap => Mathf.RoundToInt(_build?.Bonus(UpgradeId.RechargeShield) ?? 0f);
-        internal int ShieldCurrent => _shield;
-        internal int ShieldMaximum => Mathf.Max(RegularShieldCap, _reviveShield && _shield>0 ? 60 : 0);
+        private int KnifeShieldCap => Mathf.RoundToInt(_build?.Bonus(UpgradeId.KnifeShield) ?? 0f);
+        internal int ShieldCurrent => _shield + _knifeShield;
+        internal int ShieldMaximum => Mathf.Max(RegularShieldCap, _reviveShield && _shield>0 ? 60 : 0) + KnifeShieldCap;
         internal bool ShieldRegenerates => RegularShieldCap > 0;
         internal bool ShieldRechargePending => ShieldRegenerates && _shield < RegularShieldCap && _rechargeDelay > 0f;
         internal int LastShieldDamage { get; private set; }
@@ -31,13 +31,13 @@ namespace Overtime
         internal KnifeAttack Knife => _knife ??= new KnifeAttack(_knifeTuning);
         internal bool Alive => _health.Alive;
         internal bool GameOver { get; private set; }
-        internal double RecoveryRemaining => _recoveryRemaining;
 
         internal void BindUpgrades(RunUpgradeState build, PlayerUpgradeEffects effects)
         {
             _build = build;
             _health.SetMaximumBonus(Mathf.RoundToInt(build.Bonus(UpgradeId.HealthCapacity)));
             _shield=RegularShieldCap;
+            _knifeShield=0;
             _reviveShield=_acceleratedAfterRevive=false;
             _effects = effects;
             _weapon.BindUpgrades(build, effects);
@@ -60,6 +60,15 @@ namespace Overtime
             }
         }
 
+        internal bool GrantKnifeKillShield(int rewardId)
+        {
+            if (!Alive || GameOver || _build?.ClaimKnifeShield(rewardId) != true) return false;
+            var old = _knifeShield;
+            var gain = Mathf.RoundToInt(_build.Definition(UpgradeId.KnifeShield).Magnitude);
+            _knifeShield = Mathf.Min(KnifeShieldCap, _knifeShield + gain);
+            return old != _knifeShield;
+        }
+
         internal bool TakeDamage(int amount)
         {
             LastShieldDamage = 0;
@@ -68,15 +77,16 @@ namespace Overtime
             if (incoming == 0) return false;
             _rechargeDelay = _acceleratedAfterRevive ? 3f : 4f;
             _rechargeFraction = 0f;
-            LastShieldDamage = Mathf.Min(incoming, _shield);
+            LastShieldDamage = Mathf.Min(incoming, ShieldCurrent);
             if (LastShieldDamage > 0)
             {
-                _shield -= LastShieldDamage;
+                var knifeSpent = Mathf.Min(LastShieldDamage, _knifeShield);
+                _knifeShield -= knifeSpent;
+                _shield -= LastShieldDamage - knifeSpent;
                 if (_shield <= RegularShieldCap) _reviveShield = false;
                 ShieldDamaged?.Invoke(LastShieldDamage);
             }
             var result = _health.ApplyDamage(incoming - LastShieldDamage);
-            if (result.Killed) _recoveryRemaining = _recoverySeconds;
             return LastShieldDamage != 0 || result.Amount != 0;
         }
 
@@ -86,7 +96,7 @@ namespace Overtime
             if (GameOver || !Alive || step<=0 || cap<=0 || _shield>=cap) return;
             var waited=Mathf.Min(_rechargeDelay, step);
             _rechargeDelay-=waited;
-            _rechargeFraction+=(step-waited) * 12f;
+            _rechargeFraction+=(step-waited) * RechargeShieldPointsPerSecond;
             var points=Mathf.FloorToInt(_rechargeFraction);
             if(points==0) return;
             _rechargeFraction-=points;
@@ -103,13 +113,7 @@ namespace Overtime
             _acceleratedAfterRevive = _build.Powered(Circuit.ProtectedReturn);
             _rechargeDelay = _acceleratedAfterRevive ? 3f : 4f;
             _rechargeFraction=0f;
-            _recoveryRemaining=0d;
             return true;
-        }
-
-        internal void AdvanceRecoveryClock(double elapsed)
-        {
-            _recoveryRemaining = Math.Max(0d, _recoveryRemaining - elapsed);
         }
 
         internal void EndRecovery()
@@ -121,9 +125,9 @@ namespace Overtime
         {
             GameOver = false;
             _shield=RegularShieldCap;
+            _knifeShield=0;
             _rechargeDelay=_rechargeFraction=0f;
             _reviveShield=_acceleratedAfterRevive=false;
-            _recoveryRemaining = 0d;
             _health.Restore(_health.Maximum);
             _weapon.ResetState();
             Knife.Restore(default);
@@ -131,26 +135,24 @@ namespace Overtime
 
         internal Snapshot Capture()
         {
-            return new Snapshot(_health.Current, _weapon.Capture(), _effects?.State ?? default, Knife.State, _shield, _rechargeDelay, _rechargeFraction, _reviveShield);
+            return new Snapshot(_health.Current, _weapon.Capture(), _effects?.State ?? default, Knife.State, _shield, _rechargeDelay, _rechargeFraction, _reviveShield, _knifeShield);
         }
 
         internal void Restore(in Snapshot snapshot)
         {
             _health.Restore(snapshot.HitPoints);
-            _shield=snapshot.Shield; _rechargeDelay=snapshot.ShieldDelay; _rechargeFraction=snapshot.ShieldFraction;
+            _shield=snapshot.Shield; _knifeShield=snapshot.KnifeShield;
+            _rechargeDelay=snapshot.ShieldDelay; _rechargeFraction=snapshot.ShieldFraction;
             _reviveShield=snapshot.TemporaryShield;
             _weapon.Restore(snapshot.Weapon);
             _effects?.Restore(snapshot.Effects);
             Knife.Restore(snapshot.Knife);
-            if (Alive)
-            {
-                _recoveryRemaining = 0d;
-            }
+
         }
 
         internal readonly struct Snapshot
         {
-            internal readonly int HitPoints, Shield;
+            internal readonly int HitPoints, Shield, KnifeShield;
             internal readonly float ShieldDelay, ShieldFraction;
             internal readonly bool TemporaryShield;
             internal readonly CombatWeapon.Snapshot Weapon;
@@ -159,9 +161,10 @@ namespace Overtime
 
             internal readonly KnifeAttack.Snapshot Knife;
 
-            internal Snapshot(int hitPoints, CombatWeapon.Snapshot weapon, PlayerUpgradeEffects.Snapshot effects, KnifeAttack.Snapshot knife = default, int shield = 0, float shieldDelay = 0f, float shieldFraction = 0f, bool temporaryShield = false)
+            internal Snapshot(int hitPoints, CombatWeapon.Snapshot weapon, PlayerUpgradeEffects.Snapshot effects, KnifeAttack.Snapshot knife = default, int shield = 0, float shieldDelay = 0f, float shieldFraction = 0f, bool temporaryShield = false, int knifeShield = 0)
             {
-                HitPoints = hitPoints; Shield=shield; ShieldDelay=shieldDelay; ShieldFraction=shieldFraction; TemporaryShield=temporaryShield;
+                HitPoints = hitPoints; Shield=shield; KnifeShield=knifeShield;
+                ShieldDelay=shieldDelay; ShieldFraction=shieldFraction; TemporaryShield=temporaryShield;
                 Weapon = weapon;
                 Effects = effects;
                 Knife = knife;

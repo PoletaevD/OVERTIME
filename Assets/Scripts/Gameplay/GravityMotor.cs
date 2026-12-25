@@ -106,7 +106,22 @@ namespace Overtime
         internal Collider ManualCandidate => _manualCandidate.collider;
         internal Collider AutomaticCandidate { get; private set; }
         internal float ManualAttachmentProgress => ManualCandidate != null ? Mathf.Clamp01(_holdTime / Mathf.Max(_attachmentHoldDuration, 0.001f)) : 0f;
+        private bool _backdraftSpent;
         internal bool JumpInFlight { get; private set; }
+
+        internal bool TryLegendaryBackdraft(Vector3 shotDirection)
+        {
+            if (!JumpInFlight || Grounded || _backdraftSpent || Transitioning) return false;
+            var away = Vector3.ProjectOnPlane(-shotDirection, Up);
+            if (away.sqrMagnitude < .04f) return false;
+            var planar = Vector3.ProjectOnPlane(Velocity, Up);
+            var cap = Mathf.Max(planar.magnitude, MovementSpeed * 1.33f);
+            var pushed = Vector3.ClampMagnitude(planar + away.normalized * 3.25f, cap);
+            if ((pushed - planar).sqrMagnitude <= .0001f) return false;
+            Velocity = pushed + Up * Vector3.Dot(Velocity, Up);
+            _backdraftSpent = true;
+            return true;
+        }
         internal TransitionReason CurrentTransitionReason { get; private set; }
         internal bool Grounded => Surface != null;
         internal bool Magnetic => _magnetic;
@@ -185,6 +200,7 @@ namespace Overtime
             ClearMagneticHold();
             _waitForNewPress = false;
             JumpInFlight = false;
+            _backdraftSpent = false;
             CurrentTransitionReason = TransitionReason.Spawn;
             _lastSupport = default;
             _outerCorner = default;
@@ -250,6 +266,7 @@ namespace Overtime
             private readonly Collider _surface;
             private readonly Collider _automaticCandidate;
             private readonly bool _jumpInFlight;
+            private readonly bool _backdraftSpent;
             private readonly TransitionReason _transitionReason;
             private readonly bool _obstructed;
 
@@ -288,6 +305,7 @@ namespace Overtime
                 _surface = motor.Surface;
                 _automaticCandidate = motor.AutomaticCandidate;
                 _jumpInFlight = motor.JumpInFlight;
+                _backdraftSpent = motor._backdraftSpent;
                 _transitionReason = motor.CurrentTransitionReason;
                 _obstructed = motor.Obstructed;
             }
@@ -323,6 +341,7 @@ namespace Overtime
                 motor.Surface = _surface;
                 motor.AutomaticCandidate = _automaticCandidate;
                 motor.JumpInFlight = _jumpInFlight;
+                motor._backdraftSpent = _backdraftSpent;
                 motor.CurrentTransitionReason = _transitionReason;
                 motor.Obstructed = _obstructed;
             }
@@ -438,6 +457,7 @@ namespace Overtime
             if (liftOff)
             {
                 velocity = Vector3.ProjectOnPlane(velocity, Up) + Up * _jumpSpeed;
+                _backdraftSpent = false;
                 Jumped?.Invoke();
             }
 
@@ -502,7 +522,11 @@ namespace Overtime
             Velocity = tangent + (landed ? Vector3.zero : radialSpeed * Up);
             transform.SetPositionAndRotation(_center, _orientation);
 
-            if (liftOff) Jumped?.Invoke();
+            if (liftOff)
+            {
+                _backdraftSpent = false;
+                Jumped?.Invoke();
+            }
             if (landed && -radialSpeed > 1.8f) Landed?.Invoke(Mathf.Clamp01(-radialSpeed / 12f));
         }
 

@@ -1,6 +1,6 @@
 namespace Overtime
 {
-    internal enum FieldOrder { Standard, Armored, Rapid }
+    internal enum FieldOrder { Standard, Armored, Rapid, Suppressive, HotSwap, SelfRepair }
 
     internal static class FieldOrders
     {
@@ -15,6 +15,44 @@ namespace Overtime
             order = (Mix(basis ^ 0xb5297a4du) & 1u) == 0 ? FieldOrder.Armored : FieldOrder.Rapid;
             return (int)(Mix(basis ^ 0x68e31da4u) % (uint)eligibleCount);
         }
+
+        // Fill only empty legacy room rolls. Domain separated so no other
+        // seed, roster, field order, or enemy loadout draw is consumed.
+        internal static int PickSupplemental(int seed, int node, int deck, int eligibleCount, bool legacyAssigned,
+            out FieldOrder order)
+        {
+            order = FieldOrder.Standard;
+            if (legacyAssigned || eligibleCount == 0 || deck < 1) return -1;
+            uint basis = unchecked((uint)seed ^ (uint)node * 0x9e3779b9u ^ (uint)deck * 0x85ebca6bu);
+            if (Mix(basis ^ 0x50939ac9u) % 100u >= (deck == 1 ? 14u : 33u)) return -1;
+            order = (Mix(basis ^ 0xf6a57b43u) % 3u) switch
+            {
+                0u => FieldOrder.Suppressive,
+                1u => FieldOrder.HotSwap,
+                _ => FieldOrder.SelfRepair
+            };
+            return (int)(Mix(basis ^ 0x12d52ed9u) % (uint)eligibleCount);
+        }
+
+        internal static bool Supplemental(FieldOrder order) =>
+            order is FieldOrder.Suppressive or FieldOrder.HotSwap or FieldOrder.SelfRepair;
+
+        internal static bool SupplementalEligible(SecurityEnemyKind kind, AnnexDuty duty, bool unique, bool shield, bool wall) =>
+            kind == SecurityEnemyKind.Guard && duty == AnnexDuty.None && !unique && !shield && !wall;
+
+        internal static int GuardBurst(FieldOrder order, int rolled, int magazine) =>
+            System.Math.Min(magazine, rolled + (order == FieldOrder.Suppressive ? 2 : 0));
+
+        internal static float GuardReload(FieldOrder order, float duration) =>
+            order == FieldOrder.HotSwap ? duration * .65f : duration;
+
+        internal const float RepairSeconds = 2.2f;
+        internal static bool CanChargeRepair(FieldOrder order, bool spent, bool seesPlayer, bool playerAlive,
+            int health, int maximum) =>
+            order == FieldOrder.SelfRepair && !spent && !seesPlayer && playerAlive &&
+            health > 0 && health <= maximum * .75f;
+
+        internal static int RepairAmount(int maximum) => System.Math.Max(1, (int)(maximum * .18f));
 
         internal static bool Eligible(SecurityEnemyKind kind) =>
             kind is SecurityEnemyKind.Guard or SecurityEnemyKind.Drone;

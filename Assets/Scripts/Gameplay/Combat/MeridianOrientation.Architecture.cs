@@ -28,8 +28,12 @@ namespace Overtime
             material.SetVector("_Extent", new Vector4(width, roof, length, .32f));
             material.SetFloat("_DeckProfile", 1f);
 
-            var paper = Pigment(0xd2fff1);
-            var brass = Pigment(0xe0aa72);
+            var paper = Pigment(0xe4e0d4);
+            var brass = Pigment(0x817d76);
+            // Preserve the tutorial's original red guide and interaction locations. In the new
+            // office the route is a low burgundy runner with restrained stationery-coloured edges.
+            art.Box(new Vector3(0,floor+.024f,length*.52f),new Vector3(1.46f,.012f,Mathf.Max(1f,length-3.45f)),Pigment(0x533c3a));
+            for(int edge=-1;edge<=1;edge+=2)art.Box(new Vector3(edge*.704f,floor+.032f,length*.52f),new Vector3(.021f,.005f,Mathf.Max(1f,length-3.5f)),brass);
             var x = -width + .36f;
             // Keep the guided route to the left; graphics sit flush with walkable surfaces.
             for (float z = 4f; z < length - 3f; z += 1.12f)

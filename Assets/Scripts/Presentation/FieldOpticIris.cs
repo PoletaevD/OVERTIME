@@ -14,9 +14,19 @@ namespace Overtime
 
         internal static MeshRenderer Mount(Transform optic, WeaponOptic kind, Bounds glass)
         {
-            var mark = FieldMesh.Child(optic, Name);
             var radius = Mathf.Clamp(Mathf.Min(glass.extents.x, glass.extents.y), .019f, .045f);
-            mark.localPosition = new Vector3(0f, 0f, glass.min.z - .0008f);
+            return Mount(optic, kind, glass.min.z - .0008f, radius);
+        }
+
+        // ARC Field Standard is an open emitter, not a glass optic. This mark is
+        // inside that authored notch, on the same model, and does not create HUD.
+        internal static MeshRenderer MountOpenStandard(Transform optic) =>
+            Mount(optic, WeaponOptic.Standard, -.012f, .037f);
+
+        private static MeshRenderer Mount(Transform optic, WeaponOptic kind, float depth, float radius)
+        {
+            var mark = FieldMesh.Child(optic, Name);
+            mark.localPosition = new Vector3(0f, 0f, depth);
             mark.localScale = Vector3.one * radius;
             var filter = mark.gameObject.AddComponent<MeshFilter>();
             filter.sharedMesh = Shape(kind);
@@ -52,7 +62,23 @@ namespace Overtime
                 _ => new Color(1f, .83f, .52f, .92f)
             };
 
-            if (kind == WeaponOptic.Prism)
+            if (kind == WeaponOptic.Standard)
+            {
+                const int segments = 16;
+                const float dotRadius = .049f;
+                points.Add(Vector3.zero);
+                ink.Add(new Color(1f, .60f, .16f, 1f));
+                for (var i = 0; i < segments; ++i)
+                {
+                    var theta = i * (2f * Mathf.PI / segments);
+                    points.Add(new Vector3(Mathf.Cos(theta), Mathf.Sin(theta), 0f) * dotRadius);
+                    ink.Add(new Color(1f, .37f, .055f, .94f));
+                    triangles.Add(0);
+                    triangles.Add(i + 1);
+                    triangles.Add((i + 1) % segments + 1);
+                }
+            }
+            else if (kind == WeaponOptic.Prism)
             {
                 Stroke(new Vector2(-.21f,-.15f), Vector2.zero);
                 Stroke(Vector2.zero, new Vector2(.21f,-.15f));

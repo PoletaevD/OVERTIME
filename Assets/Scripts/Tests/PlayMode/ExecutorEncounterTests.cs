@@ -223,6 +223,7 @@ namespace Overtime.Tests
             _boss.DebugHealth(_boss.Health.Maximum * .69f);
             Advance(.04f);
             Assert.That(_boss.State.Phase, Is.EqualTo(ExecutorPhase.Pursuit));
+            Assert.That(_boss.Health.PreciseCurrent, Is.EqualTo(_boss.Health.Maximum * (.69f - .35f / 3f)).Within(.02f));
             Assert.That(_boss.State.Stage, Is.EqualTo(ExecutorStage.Transition));
             Assert.That(_boss.ActiveProjectiles, Is.Zero);
             Advance(_boss.Tuning.TransitionTime + .05f);
@@ -230,7 +231,7 @@ namespace Overtime.Tests
             _boss.DebugHealth(_boss.Health.Maximum * .34f);
             Advance(.05f);
             Assert.That(_boss.State.Phase, Is.EqualTo(ExecutorPhase.Overdrive));
-            Assert.That(_boss.Health.PreciseCurrent, Is.EqualTo(_boss.Health.Maximum * .34f * 2f / 3f).Within(.02f));
+            Assert.That(_boss.Health.PreciseCurrent, Is.EqualTo(_boss.Health.Maximum * .34f * 4f / 9f).Within(.02f));
             Advance(_boss.Tuning.TransitionTime + .05f);
             Assert.That(_boss.State.Fold, Is.LessThan(.05f));
             _boss.DebugHealth(0);
@@ -1084,6 +1085,39 @@ namespace Overtime.Tests
         }
 
         [Test]
+        public void FloorPurgeStopsAlreadyWindingAndForcedRamButKeepsNonRamCasts()
+        {
+            _boss.DebugPhase(ExecutorPhase.Pursuit);
+            Advance(_boss.Tuning.TransitionTime + .32f);
+            Advance(.04f);
+            Assert.That(_player.Motor.Grounded, Is.True);
+            _boss.DebugPurge();
+            Assert.That(_boss.State.PurgeSurface, Is.EqualTo(ExecutorSurface.Floor));
+            Advance(_boss.Tuning.PurgeWarning - .18f);
+            _boss.DebugForce(ExecutorAttack.MultiCharge);
+            Assert.That(_boss.State.Attack, Is.EqualTo(ExecutorAttack.MultiCharge));
+            Advance(.28f);
+            Assert.That(_boss.PurgePhase(_boss.State), Is.EqualTo(SurfaceHeatPhase.Burst));
+            Assert.That(ExecutorAttackScheduler.IsRoll(_boss.State.Attack), Is.False);
+            _boss.DebugForce(ExecutorAttack.RollingSlam);
+            Assert.That(_boss.State.Attack, Is.Not.EqualTo(ExecutorAttack.None));
+            var attackSeen = false;
+            for (var tick = 0; tick < 330 && _boss.PurgePhase(_boss.State) is SurfaceHeatPhase.Burst or SurfaceHeatPhase.Hot; tick++)
+            {
+                _director.Advance(Step, default);
+                Assert.That(ExecutorAttackScheduler.IsRoll(_boss.State.Attack), Is.False);
+                attackSeen |= _boss.State.Stage == ExecutorStage.Execution;
+            }
+            Assert.That(attackSeen, Is.True);
+            Advance(_boss.Tuning.PurgeSettle + .1f);
+            if (_boss.PurgePhase(_boss.State) is SurfaceHeatPhase.Burst or SurfaceHeatPhase.Hot)
+                Advance(_boss.Tuning.PurgeHot);
+            Assert.That(_boss.PurgePhase(_boss.State), Is.Not.EqualTo(SurfaceHeatPhase.Hot));
+            _boss.DebugForce(ExecutorAttack.RollingCharge);
+            Assert.That(_boss.State.Attack, Is.EqualTo(ExecutorAttack.RollingCharge));
+        }
+
+        [Test]
         public void AutomaticPurgeKeepsAttacksAndRewindsItsOwnLockedCountdown()
         {
             for (var tick = 0; tick < 4800 && !_boss.State.Purge.Active; tick++)
@@ -1155,26 +1189,28 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void ArmorPlatesHave135HealthAndHitsBehindThemDealNormalDamage()
+        public void ArmorPlatesHave90HealthAndHitsBehindThemDealNormalDamage()
         {
             _boss.DebugForce(ExecutorAttack.LaserSweep);
             Advance(.35f);
             var one = _boss.BreakableArmor.Panels[0];
             var two = _boss.BreakableArmor.Panels[1];
-            Assert.That(_boss.Tuning.ArmorPlateHealth, Is.EqualTo(135f));
+            Assert.That(_boss.Tuning.ArmorPlateHealth, Is.EqualTo(90f));
             Assert.That(one.BackingHitbox.enabled || one.Backing.enabled, Is.False);
             var before = _boss.Health.PreciseCurrent;
-            _director.DamageTarget(_boss, one.Hitbox, 110f, out var weak);
+            _director.DamageTarget(_boss, one.Hitbox, 70f, out var weak);
             Assert.That(weak, Is.False);
             Assert.That(one.Hitbox.enabled, Is.True);
             Advance(.20f);
-            _director.DamageTarget(_boss, one.Hitbox, 80f, out weak);
+            _director.DamageTarget(_boss, one.Hitbox, 50f, out weak);
             Advance(.14f);
             Assert.That(weak, Is.False);
             Assert.That(one.Hitbox.enabled || one.Surface.enabled, Is.False);
             Assert.That(two.Hitbox.enabled && two.Surface.enabled, Is.True);
-            Assert.That(before - _boss.Health.PreciseCurrent, Is.EqualTo(190f * _boss.Tuning.ArmorMultiplier).Within(.01f));
+            Assert.That(before - _boss.Health.PreciseCurrent, Is.EqualTo(120f * _boss.Tuning.ArmorMultiplier).Within(.01f));
             Assert.That(one.BackingHitbox.enabled && one.Backing.enabled, Is.True);
+            Assert.That(one.Backing.sharedMaterial.IsKeywordEnabled("_EMISSION"), Is.True);
+            Assert.That(one.Backing.sharedMaterial.GetColor("_EmissionColor").maxColorComponent, Is.GreaterThan(1.4f));
 
             var backing = one.BackingHitbox.bounds.center;
             var inward = one.Anchor.forward;
@@ -1188,7 +1224,7 @@ namespace Overtime.Tests
             Advance(.22f, TemporalMode.Override);
             Assert.That(one.Hitbox.enabled && one.Surface.enabled, Is.True);
             Assert.That(one.BackingHitbox.enabled || one.Backing.enabled, Is.False);
-            Assert.That(before - _boss.Health.PreciseCurrent, Is.EqualTo(110f * _boss.Tuning.ArmorMultiplier).Within(.01f));
+            Assert.That(before - _boss.Health.PreciseCurrent, Is.EqualTo(70f * _boss.Tuning.ArmorMultiplier).Within(.01f));
         }
 
         [Test]

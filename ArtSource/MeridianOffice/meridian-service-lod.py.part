@@ -1,0 +1,286 @@
+# Companion mid/back LOD variants only; same mesh/Finish/UV/pivot/collider contract.
+
+zl_new=[]
+
+def zl_begin(n): zl_new.append(n);start(n)
+
+
+def zl_rbox(x,y,z,w,h,d,k,r=.025):
+    chamfer(x,y,z,w,h,d,k,r)
+
+def zl_lathe(x,y,z,profile,m,steps=24):
+    layers=[[(x+r*math.cos(j*math.tau/steps),y+h,z+r*math.sin(j*math.tau/steps)) for j in range(steps)] for h,r in profile]
+    for i,(a,b) in enumerate(zip(layers,layers[1:])):
+        for j in range(steps):
+            n=(j+1)%steps
+            if profile[i][1]==0: poly((a[j],b[j],b[n]),m)
+            elif profile[i+1][1]==0: poly((a[j],b[j],a[n]),m)
+            else: poly((a[j],b[j],b[n],a[n]),m)
+
+
+def zl_tube(points,r,m,n=10):
+    n=min(n,7)
+    pts=[Vector(p) for p in points]
+    rings=[]
+    for i,p in enumerate(pts):
+        tangent=(pts[min(i+1,len(pts)-1)]-pts[max(i-1,0)]).normalized()
+        u=tangent.cross(Vector((0,0,1)))
+        if u.length_squared<.003: u=tangent.cross(Vector((1,0,0)))
+        u=u.normalized()*r
+        v=tangent.cross(u)
+        rings.append([p+u*math.cos(i*math.tau/n)+v*math.sin(i*math.tau/n) for i in range(n)])
+    poly(rings[0][::-1],m);poly(rings[-1],m)
+    for a,b in zip(rings,rings[1:]):
+        for i in range(n):
+            j=(i+1)%n;poly((a[i],a[j],b[j],b[i]),m)
+
+
+def zl_cup(x,y,z,s=1,m=26,side=1):
+    zl_lathe(x,y,z,[(a*s,b*s) for a,b in [(0,0),(.001,.036),(.012,.046),(.063,.060),(.092,.062),(.101,.060),(.100,.054),(.088,.054),(.020,.039),(.015,0)]],m,24)
+    pts=[]
+    for j in range(11):
+        a=math.radians(-106+j*21.2)
+        pts.append((x+side*s*(.064+.026*math.cos(a)),y+s*(.063+.031*math.sin(a)),z))
+    zl_tube(pts,.008*s,m,8)
+
+
+def zl_dish(x,y,z,r,m):
+    zl_lathe(x,y,z,[(0,0),(.002,r*.64),(.010,r*.91),(.018,r),(.025,r*.985),(.022,r*.92),(.011,r*.72),(.011,0)],m)
+
+
+def zl_tray(x,y,z,w,d,m):
+    zl_rbox(x,y+.008,z,w,.016,d,m,.036)
+    for sz in (-1,1):
+        zl_rbox(x,y+.022,z+sz*(d/2-.012),w-.029,.022,.021,m,.009)
+        zl_rbox(x+sz*(w/2-.012),y+.022,z,.022,.022,d-.027,m,.009)
+
+
+def zl_pull(x,y,z,w=.20):
+    zl_tube([(x-w/2,y,z+.016),(x-w/2,y,z-.013),(x-w/2+.014,y,z-.032),(x+w/2-.014,y,z-.032),(x+w/2,y,z-.013),(x+w/2,y,z+.016)],.009,16,8)
+
+
+def zl_switch(x,y,z,r,m):
+    # true circular machined button axis Z, drawn as solid disc and raised bezel
+    def hoop(zz,rad):
+        return [(x+rad*math.cos(j*math.tau/10),y+rad*math.sin(j*math.tau/10),zz) for j in range(10)]
+    a,b,c=hoop(z+.009,r),hoop(z-.006,r),hoop(z-.012,r*.76)
+    poly(a,16);poly(c[::-1],m)
+    for i in range(10):
+        j=(i+1)%10;poly((a[i],b[i],b[j],a[j]),16);poly((b[i],c[i],c[j],b[j]),m)
+
+
+def zl_page(x,y,z,w,d,m=20):
+    zl_rbox(x,y+.009,z,w,.017,d,m,.014)
+    for i in range(4):box(x-.02,y+.019,z-.052+i*.024,w*(.66-.08*(i%2)),.002,.003,14)
+
+
+def zl_frontpanel(x,y,z,w,h,m):
+    zl_rbox(x,y,z,w,h,.025,m,.014)
+
+
+def zl_manifest_plate(x,y,z,w=.213,h=.085,m=20):
+    zl_rbox(x,y,z,w,h,.007,m,.008)
+    for i in range(3):
+        a=(i*17)%5
+        box(x-w*.334+i*w*.223,y+h*.06,z-.005,w*(.024+.013*(i%3)),h*(.27+.056*a),.004,2)
+    box(x+w*.292,y-h*.20,z-.005,w*.178,h*.087,.004,14)
+
+
+def zl_latched_box(x,y,z,w,h,d,m,lip=5):
+    zl_rbox(x,y+h*.46,z,w,h*.90,d,m,.026)
+    zl_rbox(x,y+h*.931,z,w*.986,h*.138,d*.988,lip,.017)
+    for sx in (-1,1):
+        for zz in (-1,1):zl_rbox(x+sx*w*.37,y+h*.778,z+zz*d*.487,w*.133,h*.236,.019,16,.008)
+    box(x,y+h*.717,z-d*.507,w*.306,h*.076,.014,5)
+    zl_manifest_plate(x,y+h*.42,z-d*.516,w*.32,h*.245,20)
+
+
+def zl_taped_packet(x,y,z,w,h,d,m=15):
+    zl_rbox(x,y+h*.5,z,w,h,d,m,.015)
+    box(x-.021,y+h*.997,z,.041,.004,d*.973,20)
+    box(x-.021,y+h*.76,z-d*.501,.042,h*.491,.006,20)
+    zl_manifest_plate(x+w*.228,y+h*.36,z-d*.507,w*.352,min(.053,h*.45),20)
+
+
+def zl_output(x,y,z,w,d):
+    zl_rbox(x,y+.017,z,w,.032,d,5,.021)
+    for xx in (-w*.458,w*.458):zl_rbox(x+xx,y+.041,z,.027,.049,d*.90,16,.013)
+    box(x,y+.03,z-d*.43,w*.855,.026,.022,2)
+    for i in range(5):box(x-w*.352+i*w*.176,y+.035,z,.020,.013,d*.635,16)
+
+
+def zl_rolled_page(x,y,z,w,d,m):
+    # Curved printed test sheet, raised a few millimetres at its feed-out edge.
+    def p(i,s):
+        t=i/4
+        return (x+s*w/2,y+.023*t*t*t,z+d/2-d*t)
+    for j in range(4):
+        v=[p(j,-1),p(j+1,-1),p(j+1,1),p(j,1)]
+        poly(v,m);poly(v[::-1],m)
+    for i in range(1):
+        t=.19+i*.116
+        yy=y+.023*t*t*t+.0015
+        box(x-.024,yy,z+d/2-d*t,w*(.64-.09*(i%2)),.002,.005,14)
+
+
+def zl_scan_deck(x,y,z,w,d,m):
+    zl_rbox(x,y,z,w,.087,d,m,.030)
+    zl_rbox(x,y+.05,z,w*.867,.026,d*.859,2,.021)
+    for az in (z-d*.34,z+d*.331):box(x,y+.066,az,w*.823,.012,.021,16)
+    zl_rbox(x,y+.076,z+.035,w*.78,.035,d*.633,26,.019)
+    box(x,y+.067,z-d*.315,w*.321,.008,.040,5)
+
+
+def zl_control(x,y,z,n=5):
+    zl_rbox(x,y,z,.327,.122,.092,2,.021)
+    zl_rbox(x-.056,y+.007,z-.054,.154,.073,.015,5,.014)
+    for i in range(3):box(x-.099+i*.044,y+.006,z-.064,.026,.013,.003,18 if not i else 20)
+    for j in range(n):
+        xx=x+.065+(j%3)*.035;yy=y+.023-(j//3)*.048
+        zl_switch(xx,yy,z-.051,.013,26 if j%2 else 16)
+
+
+def zl_print_body(x,m,role='copy'):
+    # Old base bounding module 1.10 Р“вЂ” 1.19 Р“вЂ” .83; a shallow visible output recess.
+    zl_rbox(x,.472,0,1.10,.934,.830,m,.069)
+    zl_rbox(x,.085,.018,1.022,.154,.751,2,.039)
+    for xx in (-.475,.475):zl_rbox(x+xx,1.078,0,.150,.234,.830,m,.038)
+    zl_rbox(x,1.102,.048,.825,.247,.568,5,.032)
+    box(x,1.081,-.252,.801,.112,.031,2)
+    box(x,1.153,-.277,.764,.013,.012,16)
+    zl_output(x,.939,-.247,.799,.408)
+    zl_rbox(x+.095,1.235,.070,.840,.180,.690,m,.035)
+    box(x+.095,1.193,-.285,.753,.016,.018,18)
+    for j in range(3):
+        y=.307+j*.208
+        zl_frontpanel(x,y,-.418,.932,.188,4 if role=='finish' else 26)
+        zl_pull(x,y+.038,-.415,.286-j*.036)
+        zl_manifest_plate(x-.332,y-.012,-.437,.118,.043,20)
+    for side in (-1,1):
+        for j in range(5):
+            box(x+side*.544,.752+j*.043,.111,.008,.008,.296,5 if j%3 else 16)
+        zl_rbox(x+side*.541,.432,.041,.016,.452,.375,m,.017)
+    for j in range(3):box(x+.362-j*.036,.154,-.427,.020,.024,.008,16 if j%2 else 18)
+    # Back reads as a serviced device too; no featureless cover cubes from opposite entry.
+    zl_rbox(x,.468,.416,.792,.527,.022,4,.023)
+    for j in range(5): box(x,.282+j*.052,.430,.408,.008,.007,2)
+    box(x+.305,.374,.430,.059,.089,.009,2)
+
+
+def zl_bogie(x,z,y=.104):
+    for zz in (z-.034,z+.034):
+        zl_switch(x,y,zz,.101,2)
+    zl_rbox(x,y+.079,z,.143,.129,.124,16,.028)
+    zl_rbox(x,y+.184,z,.234,.076,.156,5,.022)
+
+
+def zl_cart_base(m=5):
+    # DispatchCart physical bands use unchanged 2.17Р“вЂ”.17Р“вЂ”.89 deck and 1.70Р“вЂ”.55Р“вЂ”.74 cargo.
+    for x in (-.831,.831):
+        for z in (-.296,.296):zl_bogie(x,z)
+    zl_rbox(0,.480,0,2.170,.170,.890,m,.054)
+    zl_rbox(0,.370,0,2.062,.066,.792,5,.038)
+    for sx in (-1,1):
+        x=1.018; z=.354*sx
+        zl_tube([(x,.540,z),(x,.986,z),(x-.043,1.195,z)],.023,16)
+    zl_tube([(.975,1.195,-.354),(.973,1.213,-.241),(.973,1.213,.244),(.975,1.195,.354)],.024,5)
+    for x in (-.891,.891):box(x,.452,-.439,.091,.036,.012,16)
+
+
+def zl_sortframe(w,h,d,m,ys):
+    for sx in (-1,1):
+        x=sx*(w/2-.043)
+        zl_rbox(x,h/2,0,.086,h,d,m,.022)
+        box(x,h*.812,-d*.489,.048,.117,.012,16)
+    zl_rbox(0,h/2,d/2-.031,w-.14,h,.062,5,.021)
+    for yy in ys:zl_rbox(0,yy,0,w,.070,d,m,.031)
+
+
+def zl_mail_slot(x,y,z,w,height,mark=20):
+    zl_rbox(x,y,z,w,.036,.552,16,.011)
+    for i in (-1,1):zl_rbox(x+i*(w/2-.017),y+.112,z,.034,height,.532,14,.010)
+    zl_rbox(x,y+.053,z-.274,w-.027,.109,.029,14,.014)
+    zl_manifest_plate(x,y+.062,z-.291,w*.49,.064,mark)
+
+
+def zl_supply_frame():
+    ly=(.080,.71667,1.35333,1.990)
+    zl_sortframe(2.99,2.05,1.04,5,ly)
+    for sx in (-1,1):
+        for zz in (-.476,.475):
+            x=sx*1.425
+            zl_rbox(x,1.022,zz,.132,2.044,.081,16,.023)
+            for j in range(15):box(x,.130+j*.121,zz+(-.038 if zz<0 else .037),.042,.035,.008,2)
+        # Original side collider remains visibly closed; two bolts/struts stand proud by 4 mm.
+        box(sx*1.485,1.015,0,.010,1.824,.825,4)
+        for side in (-1,1):
+            x=sx*1.480
+            zl_tube([(x,1.852,-.328*side),(x,1.014,.003),(x,.183,.326*side)],.014,16)
+    for y in ly:
+        zl_rbox(0,y,-.507,2.862,.043,.022,16,.009)
+        for x in (-.992,0,.992):box(x,y+.001,-.514,.275,.023,.011,18 if y<.10 else 14)
+    return ly
+
+
+zl_begin('CopyStationUpgradeLow')
+zl_print_body(-.72,26);zl_scan_deck(-.625,1.346,.051,.791,.565,16)
+zl_print_body(.72,4,'finish');zl_scan_deck(.815,1.352,.097,.786,.530,5)
+for x,z,n in ((-.72,-.269,4),(.72,-.264,3)):
+    for i in range(n):zl_rolled_page(x+.012*math.sin(i),.980+.0035*i,z,.328,.405,26 if not i%2 else 20)
+zl_control(-.503,1.349,-.357);zl_control(.878,1.338,-.297,4)
+for j in range(3):zl_page(-.82+.026*j,1.44,.125,.253,.194,26)
+end()
+
+zl_begin('MailSorterWallUpgradeLow')
+ms=(.080,.4675,.855,1.2425,1.630);zl_sortframe(2.94,1.69,.75,14,ms)
+zl_rbox(0,.140,.010,2.90,.26,.73,5,.039)
+for row,base in enumerate(ms[:-1]):
+    count=(5,6,6,5)[row];pitch=2.74/count
+    for i in range(count):
+        x=(i-(count-1)/2)*pitch
+        zl_mail_slot(x,base+.048,.002,pitch-.027,.268,20 if (i+row)%3 else 26)
+        if (i+row*2)%4==0:
+            zl_taped_packet(x,base+.074,-.028,pitch*.68,.183,.279,15)
+        elif (i+row)%4!=1:
+            zl_rbox(x,base+.092,-.008,pitch*.66,.049,.289,20,.014)
+            zl_rolled_page(x,base+.118,-.026,pitch*.69,.343,26)
+for sx in (-1,1):
+    for j in range(4):box(sx*1.467,.45+j*.297,.002,.006,.020,.456,16)
+for x in (-.927,0,.927):zl_manifest_plate(x,1.636,-.368,.421,.047,20)
+end()
+
+zl_begin('SupplyPalletRackUpgradeLow')
+ly=zl_supply_frame()
+for j,items in enumerate((
+ ((-.934,.866,.484,.791,15),(.018,.771,.445,.712,13),(.977,.771,.440,.647,15)),
+ ((-1.051,.627,.455,.696,13),(-.242,.752,.525,.603,15),(.627,.840,.414,.741,15)),
+ ((-.814,.831,.416,.619,15),(.151,.593,.307,.653,13),(.896,.665,.371,.574,15)))):
+    y=ly[j]+.037
+    for i,(x,w,h,d,m) in enumerate(items):
+        z=.020+.079*(i%2)
+        zl_rbox(x,y+.027,z,w,.050,d,23,.015)
+        for xx in (-w*.32,w*.32):zl_rbox(x+xx,y+.013,z,.087,.026,d*.85,14,.010)
+        if (i+j)%3:
+            zl_taped_packet(x,y+.055,z,w*.899,h,d*.866,m)
+            for t in (-1,1):box(x+t*w*.299,y+.05+h*.54,z-d*.445,.022,h*.766,.012,14)
+        else:zl_latched_box(x,y+.055,z,w*.895,h,d*.854,m,5)
+end()
+
+zl_begin('SupplyGearRackLow')
+ly=zl_supply_frame()
+for row,(x,w,h,d,m) in enumerate([(-.943,.897,.468,.753,5),(.120,.965,.491,.783,14),(.991,.562,.290,.688,25)]):
+    zl_latched_box(x,ly[0]+.043,.044,w,h,d,m,16)
+for j,(x,w,h,d,m) in enumerate(((-.962,.839,.351,.583,14),(-.110,.736,.315,.686,25),(.894,.691,.409,.595,5))):
+    zl_latched_box(x,ly[1]+.045,.080,w,h,d,m,5 if j else 16)
+for x in (-1.011,-.319,.548):
+    y=ly[2]+.046
+    zl_latched_box(x,y,.086,.519,.220,.583,14,16)
+    # Actual coiled cable turns, not a solid-looking painted disk.
+    if x!=-.319:
+      for j in range(2):
+        rr=.15-.023*j
+        pts=[(x+rr*math.cos(i*math.tau/12),y+.306+.013*j,.083+rr*math.sin(i*math.tau/12)) for i in range(13)]
+        zl_tube(pts,.014,2 if j%2 else 16,7)
+      for zz in (-.02,.16):box(x,y+.311,zz,.271,.039,.037,14)
+zl_latched_box(1.059,ly[2]+.046,.1,.414,.430,.616,13)
+end()

@@ -9,13 +9,14 @@ namespace Overtime
         internal enum Form
         {
             Compliance, Pellet, Deadline, Directive, Sentinel, Drone, Blast, Slug, KnifeWave, ExecutorPulse, ExecutorLance,
-            MicroPulse, ReformCharge, CommandPulse, Disk, OvertimePulse, EchoPulse, EchoAnchor, ChronoBolt
+            MicroPulse, ReformCharge, CommandPulse, Disk, OvertimePulse, EchoPulse, EchoAnchor, ChronoBolt, Overstamp
         }
 
         private static readonly int s_tint = Shader.PropertyToID("_Tint");
         private static readonly int s_lens = Shader.PropertyToID("_FlightStyle");
         private static readonly int s_accent = Shader.PropertyToID("_FlightAccent");
         private static readonly int s_emissionColor = Shader.PropertyToID("_EmissionColor");
+        private static readonly int s_magneticGuide = Shader.PropertyToID("_MagneticGuide");
         private static readonly Vector4 s_playerColor = new(1f, 0.76f, 0.012f, 1f);
         private static readonly Vector4 s_enemyColor = new(1f, 0.024f, 0.035f, 1f);
 
@@ -28,10 +29,11 @@ namespace Overtime
         private readonly bool _player;
         private Form _form;
         private float _rear;
-        private bool _courier;
+        private bool _courier, _paperCut;
         private float _rotationPerMetre;
         private float _traceWidth;
         private float _traceLength;
+        private float _magneticGuide;
         private bool _wake;
         private float _baseScale;
         private Vector4 _traceTint;
@@ -80,12 +82,15 @@ namespace Overtime
             _trace.enabled = false;
         }
 
-        internal void SetStyle(Form form, float radius, float referenceRadius, bool hot, WeaponPayload payload = WeaponPayload.None)
+        internal void SetStyle(Form form, float radius, float referenceRadius, bool hot, WeaponPayload payload = WeaponPayload.None, float magneticBend = 0f, bool paperCut = false)
         {
             _form = form;
+            _magneticGuide = Mathf.Clamp01(magneticBend);
             _courier = _player && _assets.CanSculpt(form);
-            _filter.sharedMesh = _assets.MeshFor(form, _courier);
-            _body.sharedMaterial = _courier ? _assets.Courier : _assets.Metal;
+            _paperCut = _player && form == Form.KnifeWave && paperCut && _assets.PaperCutMaterial != null;
+            _filter.sharedMesh = _paperCut ? _assets.PaperCutMesh : _assets.MeshFor(form, _courier);
+            _body.sharedMaterial = _paperCut ? _assets.PaperCutMaterial : _courier ? _assets.Courier : _assets.Metal;
+            if (_paperCut) _body.SetPropertyBlock(null);
             _rotationPerMetre = form switch
             {
                 Form.Disk => 78f,
@@ -125,6 +130,7 @@ namespace Overtime
                     Form.Drone => (.157f, 1.65f, .44f),
                     Form.ExecutorPulse => (.202f, 2.12f, .57f),
                     Form.ExecutorLance => (.156f, 2.71f, .48f),
+                    Form.Overstamp => (.228f, 1.16f, .41f),
                     _ => (.169f, 1.92f, .46f)
                 };
             }
@@ -133,23 +139,23 @@ namespace Overtime
             _halo.transform.localScale = Vector3.one * haloDiameter;
 
             var color = _player ? PlayerInk(form) : form == Form.ExecutorLance
-                ? new Vector4(1f, .44f, .22f, 1f) : s_enemyColor;
+                ? new Vector4(1f, .44f, .22f, 1f) : form == Form.Overstamp ? new Vector4(1.7f, .19f, .14f, 1f) : s_enemyColor;
             // Colour carries allegiance/family; a small independent edge shows the status.
             // In particular, a status never makes a hostile shot look friendly.
             var accent = payload == WeaponPayload.None ? color : (Vector4)WeaponModCatalog.Color(payload);
             _accentTint = accent;
-            _accentTint.w = (float)payload;
+            _accentTint.w = _player && form == Form.Blast && payload == WeaponPayload.None ? 7f : (float)payload;
             _traceTint = color;
             _traceTint.w = hot ? 1.07f : form is Form.Pellet or Form.MicroPulse ? .73f : .89f;
             if (!_player) _traceTint.w = form == Form.Pellet ? .83f : 1.12f;
             else _traceTint.w = hot ? 1.12f : form is Form.Pellet or Form.MicroPulse ? .89f : 1.04f;
             _lens = Lens(form, _player);
 
-            if (!_courier)
+            if (!_courier && !_paperCut)
             {
                 var properties = _assets.Properties;
                 properties.Clear();
-                properties.SetVector(s_emissionColor, color * (form == Form.ExecutorLance ? 3.45f : hot ? 2.54f : 1.86f));
+                properties.SetVector(s_emissionColor, color * (form is Form.ExecutorLance or Form.Overstamp ? 3.45f : hot ? 2.54f : 1.86f));
                 _body.SetPropertyBlock(properties);
             }
             _paintMode = int.MinValue;
@@ -231,9 +237,15 @@ namespace Overtime
         private static float MuzzleWeight(float distance, float joinDistance) => joinDistance > 0f ? Mathf.Clamp01(1f - distance / joinDistance) : 0f;
 
         internal void Present(Vector3 position, Vector3 direction, float segment, float speed, Ray view, bool showTraces, bool rewind, bool slowMotion,
-            Vector3 muzzleOffset, float joinDistance, Vector3 surfaceUp = default, float remaining = 0f)
+            Vector3 muzzleOffset, float joinDistance, Vector3 surfaceUp = default, float remaining = 0f,
+            Vector3 arcRoundAxis = default, TemporalProjectileEmitter.BodyLockCurve magnetic=default)
         {
-            var visualDirection = SetPose(position, direction, segment, muzzleOffset, joinDistance, surfaceUp);
+            var bowed = arcRoundAxis.sqrMagnitude > .5f;
+            var smart = magnetic.Valid && segment > magnetic.Start && segment < magnetic.Start+magnetic.Span+4.4f;
+            var tangent = bowed || smart
+                ? (direction + arcRoundAxis * TemporalProjectileEmitter.ArcRoundBowSlope(segment) + magnetic.Slope(segment)).normalized
+                : direction;
+            var visualDirection = SetPose(position, tangent, segment, muzzleOffset, joinDistance, surfaceUp);
             // Spin is a function of recorded travel, not Time.time or transform
             // accumulation. Replaying a pose (even on a reused slot) is exact.
             if (_courier && showTraces && _rotationPerMetre != 0f)
@@ -252,6 +264,15 @@ namespace Overtime
                     : Mathf.Lerp(.56f, 1.13f, remaining);
                 _root.localScale = Vector3.one * (_baseScale * (showTraces ? size : 1f));
             }
+            if (_paperCut)
+            {
+                // Expand into the broad silhouette after the near-eye start.
+                // Its solid red centre stays on the existing damage sweep;
+                // thin dark-red wings are the visual swing, not extra hit boxes.
+                var bloomIn = Mathf.SmoothStep(.56f, 1f, Mathf.InverseLerp(.30f, .88f, segment));
+                _root.localScale = Vector3.one * (_baseScale * bloomIn);
+            }
+
             var visiblePosition = _root.position;
             var depth = _player ? Vector3.Dot(visiblePosition - view.origin, view.direction) : float.PositiveInfinity;
             var visible = depth > (_courier ? .27f + _rear : .24f);
@@ -292,6 +313,9 @@ namespace Overtime
             if (!_player)
                 length = Mathf.Min(_traceLength * (wake ? 1.29f : 1f), speed * (wake ? .166f : .105f));
 
+            // Keep the curved physical approach visible as one trace. It stays bounded
+            // and cannot cross a bank or appear in front of this round.
+            if (bowed || smart) length = Mathf.Max(length, Mathf.Min(4.4f, speed * .15f));
             // Segment distance resets at launch and ricochet, including when restored from history.
             var trailLength = Mathf.Min(available - _rear, length);
             _trace.enabled = trailLength > 0.012f;
@@ -308,20 +332,29 @@ namespace Overtime
 
             // Sample the recorded muzzle join only while the curvature is actually on screen. No historical
             // line of particles survives ricochet, interrupted fire, or rewind; straight paths stay two points.
-            var samples = _form == Form.ReformCharge || joinDistance > 0f && segment - trailLength - _rear < joinDistance ? 5 : 2;
+            var samples = smart ? 13 : bowed ? 9 : _form == Form.ReformCharge || joinDistance > 0f && segment - trailLength - _rear < joinDistance ? 5 : 2;
             if (samples != _samples)
             {
                 _samples = samples;
                 _trace.positionCount = samples;
             }
-            _trace.SetPosition(0, visiblePosition - visualDirection * _rear);
-            for (var i = 1; i < samples; i++)
+            if (!smart) _trace.SetPosition(0, visiblePosition - visualDirection * _rear);
+            for (var i = smart ? 0 : 1; i < samples; i++)
             {
                 var along = _rear + trailLength * i / (samples - 1);
                 var bend = MuzzleWeight(segment - along, joinDistance);
                 var arcTime = _form == Form.ReformCharge ? along / Mathf.Max(speed, .1f) : 0f;
                 var arc = Physics.gravity * (.5f * ArcProfile.FuseGravityScale * arcTime * arcTime);
-                _trace.SetPosition(i, position - direction * along + muzzleOffset * (bend * bend) + arc);
+                if (bowed) arc += arcRoundAxis * (TemporalProjectileEmitter.ArcRoundBow(segment - along) -
+                    TemporalProjectileEmitter.ArcRoundBow(segment));
+                var sample = position - direction * along + muzzleOffset * (bend * bend) + arc;
+                if (smart) sample += magnetic.Offset(segment-along)-magnetic.Offset(segment);
+                if ((bowed || smart) && _player)
+                {
+                    var sampleDepth = Vector3.Dot(sample - view.origin, view.direction);
+                    if (sampleDepth < .36f) sample += view.direction * (.36f - sampleDepth);
+                }
+                _trace.SetPosition(i, sample);
             }
         }
 
@@ -348,6 +381,9 @@ namespace Overtime
             block.Clear();
             block.SetVector(s_tint, _traceTint);
             block.SetVector(s_accent, _accentTint);
+            // Independent trail seam: never replaces another payload's ink
+            // and stays zero on unassisted / copied / pooled projectiles.
+            block.SetFloat(s_magneticGuide, _magneticGuide);
             block.SetVector(s_lens, new Vector4(_lens, _player ? 1f : 0f, quiet ? 1f : 0f, mode));
             if (_courier) _body.SetPropertyBlock(block);
             if (_player && _form == Form.ChronoBolt)
@@ -387,6 +423,75 @@ namespace Overtime
                 Load("Drone"), Load("Blast"), Load("Slug"), Load("Knife Wave"), Load("Blast"), Load("Deadline")
             };
 
+            private Material _paperCutMaterial;
+            private Mesh _paperCutMesh;
+            private bool _paperCutShaderChecked;
+
+            internal Material PaperCutMaterial
+            {
+                get
+                {
+                    if (_paperCutShaderChecked) return _paperCutMaterial;
+                    _paperCutShaderChecked = true;
+                    var shader = Resources.Load<Shader>("DeadAir/NeonPulse");
+                    if (shader == null || !shader.isSupported) return null;
+                    _paperCutMaterial = new Material(shader)
+                    {
+                        name = "MERIDIAN / PAPER CUT / saturated red",
+                        hideFlags = HideFlags.HideAndDontSave
+                    };
+                    _paperCutMaterial.SetFloat("_Strength", 2.45f);
+                    return _paperCutMaterial;
+                }
+            }
+
+            internal Mesh PaperCutMesh => _paperCutMesh != null ? _paperCutMesh : _paperCutMesh = MakePaperCutArc();
+
+            private static Mesh MakePaperCutArc()
+            {
+                const int rows = 29;
+                const int bands = 5;
+                var vertices = new Vector3[rows * bands];
+                var colors = new Color[vertices.Length];
+                var triangles = new int[(rows - 1) * (bands - 1) * 6];
+                var index = 0;
+                for (var row = 0; row < rows; ++row)
+                {
+                    var u = row / (float)(rows - 1);
+                    var t = (u * 2f - 1f) * 1.21f;
+                    var x = Mathf.Sin(t) * .79f;
+                    var curve = Mathf.Cos(t);
+                    var y = (curve - .71f) * .33f;
+                    var z = (curve - 1f) * .39f;
+                    var taper = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(u * Mathf.PI)), .62f);
+                    var centre = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.19f, .38f, Mathf.Abs(x)));
+                    for (var lane = 0; lane < bands; ++lane)
+                    {
+                        var v = lane * .5f - 1f;
+                        var edge = 1f - Mathf.Abs(v);
+                        var width = (.031f + .091f * centre) * taper;
+                        var colour = new Color(Mathf.Lerp(.54f, 1f, centre),
+                            Mathf.Lerp(.005f, .052f, centre * edge),
+                            Mathf.Lerp(.016f, .043f, centre * edge),
+                            edge * taper * Mathf.Lerp(.23f, .98f, centre));
+                        var i = row * bands + lane;
+                        vertices[i] = new Vector3(x, y + v * width, z - Mathf.Abs(v) * .051f);
+                        colors[i] = colour;
+                        if (row == rows - 1 || lane == bands - 1) continue;
+                        triangles[index++] = i; triangles[index++] = i + bands; triangles[index++] = i + 1;
+                        triangles[index++] = i + 1; triangles[index++] = i + bands; triangles[index++] = i + bands + 1;
+                    }
+                }
+                var mesh = new Mesh
+                {
+                    name = "PAPER CUT / 1.48m red sweep, 0.46m collision unchanged",
+                    hideFlags = HideFlags.HideAndDontSave,
+                    vertices = vertices, colors = colors, triangles = triangles
+                };
+                mesh.UploadMeshData(true);
+                return mesh;
+            }
+
             private Material _courier;
             internal Material Courier => _courier != null ? _courier : _courier = new Material(Resources.Load<Shader>(Folder + "Meridian Courier"))
             {
@@ -394,7 +499,7 @@ namespace Overtime
                 hideFlags = HideFlags.HideAndDontSave
             };
 
-            internal bool CanSculpt(Form form) => form is not (Form.KnifeWave or Form.Sentinel or Form.Drone or Form.ExecutorPulse or Form.ExecutorLance);
+            internal bool CanSculpt(Form form) => form is not (Form.KnifeWave or Form.Sentinel or Form.Drone or Form.ExecutorPulse or Form.ExecutorLance or Form.Overstamp);
 
             internal Mesh MeshFor(Form form, bool courier) => courier || (int)form >= Forms.Length ? _arc.Read(form) : Forms[(int)form];
 
@@ -409,6 +514,8 @@ namespace Overtime
             {
                 _arc.Dispose();
                 if (_courier != null) UnityEngine.Object.Destroy(_courier);
+                if (_paperCutMaterial != null) UnityEngine.Object.Destroy(_paperCutMaterial);
+                if (_paperCutMesh != null) UnityEngine.Object.Destroy(_paperCutMesh);
             }
 
             private static Mesh Load(string name)

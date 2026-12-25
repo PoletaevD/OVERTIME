@@ -165,19 +165,22 @@ namespace Overtime
             _volley.text = _equipped == null ? $"<b><i>{damage:0.#}</i></b>" : $"<b><i>{damage:0.#}</i></b> <size=70%>vs {current:0.#} held</size>";
             _pattern.text = Behavior(definition.Id);
             _handling.text = $"[RMB]  {aim.FieldOfView:0}°   /   {aim.Transition * 1000f:0} ms     MAG   +{definition.Tuning.MagazinePerLevel} per level";
-            _stored.text = $"<b><i>{_hovered.Stored.Magazine:00}</i></b> <size=70%>{EncounterLoot.AmmoName(definition.Id)}</size>";
+            var countLabel = _hovered.UnlimitedMagazine ? "\u221e" : _hovered.Stored.Magazine.ToString("00");
+            _stored.text = $"<b><i>{countLabel}</i></b> <size=70%>{EncounterLoot.AmmoName(definition.Id)}</size>";
             _action.text = _replace ? "SWAP" : "TAKE";
             _destination.text = _replace ? $"Exchanges slot {_destinationSlot+1:00}" : "Fills empty slot 02";
             _vs.text = _replace ? "VS" : "+";
             _outgoingSlot.text = _replace ? $"SLOT {_destinationSlot+1:00}  /  WILL BE REPLACED" : "SLOT 02  /  AVAILABLE";
             _outgoingName.text = _equipped?.Definition.DisplayName ?? "Empty weapon slot";
             _outgoingStats.text = _equipped==null ? "Your equipped weapon stays" :
-                $"{_equipped.Rarity}   /   {current:0.#} DMG   /   {weapon.Capacity(_destinationSlot)} MAG" + (_equipped.HasGlyph ? "   /   GLYPH" : "");
+                $"{_equipped.Rarity}   /   {current:0.#} DMG   /   {(_equipped.UnlimitedMagazine ? "\u221e" : weapon.Capacity(_destinationSlot).ToString())} MAG" + (_equipped.HasGlyph ? "   /   GLYPH" : "");
             _outgoingArt.sprite=_equipped?.Definition.Icon;
             _outgoingArt.enabled=_outgoingArt.sprite!=null;
 
             var affixCount = _hovered.Affixes.Count;
-            var count = affixCount + (_hovered.HasGlyph ? 1 : 0);
+            var signature = _hovered.Signature;
+            var signatureRow = signature!=WeaponSignature.None ? 1 : 0;
+            var count = signatureRow + affixCount + (_hovered.HasGlyph ? 1 : 0);
             var visible = Mathf.Max(1, count);
             while (_rows.Count < visible)
             {
@@ -187,6 +190,9 @@ namespace Overtime
                 glyph.raycastTarget = false;
                 var name = Label(root, "Name", 66, 0, 179, 50, 18, s_paper);
                 name.fontStyle = FontStyles.Bold;
+                name.enableAutoSizing = true;
+                name.fontSizeMin = 14f;
+                name.fontSizeMax = 18f;
                 var effect = Label(root, "Effect", 251, 0, 241, 50, 17, s_secondary, true);
                 _rows.Add(new Row { Root = root, Glyph = glyph, Name = name, Effect = effect });
             }
@@ -199,8 +205,16 @@ namespace Overtime
                     continue;
                 }
 
-                row.Glyph.enabled = i < affixCount;
-                if (_hovered.HasGlyph && i == affixCount)
+                var affixIndex = i-signatureRow;
+                row.Glyph.enabled = affixIndex>=0 && affixIndex<affixCount;
+                if (affixIndex<0)
+                {
+                    row.Name.text = LegendaryArmory.Name(signature);
+                    row.Effect.text = LegendaryArmory.Detail(signature);
+                    row.Effect.color = grade;
+                    continue;
+                }
+                if (_hovered.HasGlyph && affixIndex == affixCount)
                 {
                     row.Name.text = GlyphModule.ModifierName;
                     row.Effect.text = GlyphModule.ModifierDescription;
@@ -216,12 +230,11 @@ namespace Overtime
                     continue;
                 }
 
-                var affix = _hovered.Affixes[i];
+                var affix = _hovered.Affixes[affixIndex];
                 var inlay = ModuleInlay.For(affix.Kind);
                 row.Glyph.SetArtwork(inlay, grade);
-                row.Name.text = inlay.Title;
-                row.Effect.text = definition.Id == WeaponId.Severance && affix.Kind == WeaponModifier.RicochetChamber
-                    ? "+1 rebound (max 5)" : Effect(affix);
+                row.Name.text = WeaponModCatalog.Name(affix);
+                row.Effect.text = WeaponModCatalog.Describe(affix,_hovered);
                 row.Effect.color = inlay.Accent;
             }
 
@@ -243,21 +256,6 @@ namespace Overtime
             WeaponId.Termination => "Close-range spread / pause between volleys.",
             WeaponId.Compliance => "Sustained fire / automatic.",
             _ => "One shot per press / semi-automatic."
-        };
-
-        private static string Effect(WeaponAffix affix) => affix.Kind switch
-        {
-            WeaponModifier.BurstModule => $"{affix.Magnitude * 1000f:0} ms interval",
-            WeaponModifier.SlugConversion => $"{affix.Magnitude:0.#}x single shot",
-            WeaponModifier.Splitter => $"Split at {affix.Magnitude:0.#} m",
-            WeaponModifier.ExplosiveCore => $"{affix.Magnitude:0.#} m radius",
-            WeaponModifier.RicochetChamber => $"{affix.Magnitude:0%} retained",
-            WeaponModifier.CryoPayload => $"{affix.Magnitude:0.#} s slow",
-            WeaponModifier.FanOutput => $"{affix.Magnitude:0.#} degrees",
-            WeaponModifier.GyroscopicStabilizer => $"-{affix.Magnitude:0%} recoil",
-            WeaponModifier.PhaseAccelerator => "Accelerating bolt",
-            WeaponModifier.OverloadCell => $"{affix.Magnitude:0.#}x last shot",
-            _ => WeaponModCatalog.Summary(affix.Kind)
         };
 
         private TMP_Text Label(RectTransform parent, string name, float x, float y, float width, float height, float size, Color color, bool right = false)

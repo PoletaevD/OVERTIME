@@ -56,9 +56,6 @@ namespace Overtime
         private bool _recoveryPad;
         private RectTransform _recoveryFrame;
         private Image _recoveryRule;
-        private TMP_Text _deadline;
-        private float _recoveryWindow;
-        private int _lastTenth;
         private CanvasGroup _stationGroup;
         private Color _healthColor;
         private float _energy = -1f;
@@ -323,9 +320,6 @@ namespace Overtime
             ProtocolInk.Style(_deathTitle, 26f, amber, FontStyles.Bold | FontStyles.Italic);
             _deathTitle.characterSpacing = 4f;
             ProtocolInk.Style(_deathInfo, 33f, ProtocolInk.Paper, FontStyles.Bold, minimum: 22f);
-            _deadline = ProtocolInk.Label("Recovery Deadline", _recoveryFrame, _deathTitle);
-            ProtocolInk.Style(_deadline, 56f, amber, FontStyles.Bold | FontStyles.Italic, minimum: 38f);
-            _deadline.alignment = TextAlignmentOptions.Right;
 
             _recoveryRule = new GameObject("Recovery Window", typeof(RectTransform)).AddComponent<Image>();
             _recoveryRule.rectTransform.SetParent(_recoveryFrame, false);
@@ -341,7 +335,6 @@ namespace Overtime
             _deathGroup.blocksRaycasts = false;
             _restart.gameObject.SetActive(false);
             _deathInfo.SetText(string.Empty);
-            _deadline.SetText(string.Empty);
         }
 
         private RecoveryCue CurrentCue(PlayerCombat combat)
@@ -381,13 +374,6 @@ namespace Overtime
                 return;
             }
 
-            var remaining = (float)combat.RecoveryRemaining;
-            if (_recoveryCue == RecoveryCue.Hidden || remaining > _recoveryWindow)
-            {
-                _recoveryWindow = remaining;
-                _lastTenth = -1;
-            }
-
             var pad = _player.Input.UsingGamepad;
             if (_recoveryCue != cue || _recoveryPad != pad)
             {
@@ -395,20 +381,6 @@ namespace Overtime
             }
 
             FitRecoveryFrame();
-            if (cue == RecoveryCue.DrillOver)
-            {
-                return;
-            }
-
-            // The simulation owns the deadline. No fading out over a successful
-            // rescue and no independent tween ticking through a suspended frame.
-            SetFill(_recoveryRule, remaining / _recoveryWindow);
-            var tenth = Mathf.Max(1, Mathf.CeilToInt(remaining * 10f));
-            if (_lastTenth != tenth)
-            {
-                _lastTenth = tenth;
-                _deadline.SetText("{0:1}<size=60%> s</size>", tenth * 0.1f);
-            }
         }
 
         private void FitRecoveryFrame()
@@ -435,19 +407,16 @@ namespace Overtime
             var retry = cue == RecoveryCue.DrillOver;
             var width = retry ? 560f : pad ? 864f : 704f;
             _recoveryFrame.sizeDelta = new Vector2(width, 116f);
-            ProtocolInk.Place(_deathTitle.rectTransform, 24f, 65f, width - 184f, 38f);
-            ProtocolInk.Place(_deathInfo.rectTransform, 24f, 20f, width - 184f, 46f);
-            ProtocolInk.Place(_deadline.rectTransform, width - 152f, 20f, 128f, 84f);
+            var textWidth = width - (retry ? 184f : 48f);
+            ProtocolInk.Place(_deathTitle.rectTransform, 24f, 65f, textWidth, 38f);
+            ProtocolInk.Place(_deathInfo.rectTransform, 24f, 20f, textWidth, 46f);
             ProtocolInk.Place(_recoveryRule.rectTransform, 24f, 12f, width - 48f, 4f);
-            _deadline.enabled = !retry;
             _recoveryRule.gameObject.SetActive(!retry);
             _restart.gameObject.SetActive(retry);
             _deathGroup.blocksRaycasts = retry;
             _deathGroup.alpha = 1f;
             if (retry)
             {
-                _recoveryWindow = 0f;
-                _deadline.SetText(string.Empty);
                 ProtocolInk.Place((RectTransform)_restart.transform, 264f, 33f, 270f, 50f);
                 _deathTitle.SetText("GAME OVER");
                 _deathInfo.SetText("F5  /  RETRY");

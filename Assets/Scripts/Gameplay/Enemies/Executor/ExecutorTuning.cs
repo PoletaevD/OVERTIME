@@ -22,6 +22,10 @@ namespace Overtime
         [Range(0.01f, 0.99f)] public float PursuitThreshold = 0.70f;
         [Range(0.01f, 0.99f)] public float OverdriveThreshold = 0.35f;
         [Range(.1f, 1f)] public float OverdriveHealthFactor = 2f / 3f;
+        [Tooltip("Retain this fraction of the existing Pursuit phase damage budget.")]
+        [Range(.1f, 1f)] public float PursuitBalanceFactor = 2f / 3f;
+        [Tooltip("Retain this fraction of the already-discounted Overdrive phase budget.")]
+        [Range(.1f, 1f)] public float OverdriveBalanceFactor = 2f / 3f;
         [Min(0.001f)] public float ArmorMultiplier = 0.02f;
         [Min(0.001f)] public float ExposedMultiplier = 1.5f;
         public float ActivationTime = 2.15f;
@@ -48,7 +52,7 @@ namespace Overtime
         public float WalkSpeed = 6.35f;
         public float KillEnergy = 35f;
         public int MaximumHealth = 4888;
-        [Min(1f)] public float ArmorPlateHealth = 135f;
+        [Min(1f)] public float ArmorPlateHealth = 90f;
         [Min(0.001f)] public float BareMultiplier = 1f;
         [Min(0f)] public float WallImpactShake = 2.4f;
         [Min(0f)] public float LeapLandingShake = 2.6f;
@@ -86,6 +90,38 @@ namespace Overtime
             new(ExecutorAttack.RollingSlam, 2, 7, 0.24f, 0.14f, 1.45f, 0.72f, 6.5f, 33, 2.1f, 1, 0, ExecutorNodes.Core),
             new(ExecutorAttack.OverdriveBarrage, 2, 6, 0.37f, 0.43f, 2.08f, 0.47f, 4.8f, 17, 0.22f, 4, 22, ExecutorNodes.Sides | ExecutorNodes.Upper)
         };
+
+        internal float NominalPhaseHealth(ExecutorPhase phase, float maximum) => maximum * (phase switch
+        {
+            ExecutorPhase.Lockdown => 1f - PursuitThreshold,
+            ExecutorPhase.Pursuit => (PursuitThreshold - OverdriveThreshold) * PursuitBalanceFactor,
+            _ => OverdriveThreshold * OverdriveHealthFactor * OverdriveBalanceFactor
+        });
+
+        internal float TransitionHealth(ExecutorPhase phase, float current, float maximum) => phase switch
+        {
+            // Reserve the same threshold for the next phase; subtract only from Pursuit's budget.
+            ExecutorPhase.Pursuit => Mathf.Max(0f, current - (maximum * (PursuitThreshold - OverdriveThreshold) -
+                NominalPhaseHealth(ExecutorPhase.Pursuit, maximum))),
+            ExecutorPhase.Overdrive => Mathf.Max(0f, current * OverdriveHealthFactor * OverdriveBalanceFactor),
+            _ => current
+        };
+
+        // Reward thresholds follow actual progress through the active phases, not the
+        // bookkeeping jump in raw health when a new phase starts.
+        internal float FightDamageFraction(ExecutorPhase phase, float current, float maximum)
+        {
+            var first = NominalPhaseHealth(ExecutorPhase.Lockdown, maximum);
+            var second = NominalPhaseHealth(ExecutorPhase.Pursuit, maximum);
+            var third = NominalPhaseHealth(ExecutorPhase.Overdrive, maximum);
+            var spent = phase switch
+            {
+                ExecutorPhase.Lockdown => Mathf.Clamp(maximum - current, 0f, first),
+                ExecutorPhase.Pursuit => first + Mathf.Clamp(second - (current - maximum * OverdriveThreshold), 0f, second),
+                _ => first + second + Mathf.Clamp(third - current, 0f, third)
+            };
+            return first + second + third > 0f ? spent / (first + second + third) : 0f;
+        }
 
         internal ExecutorPhase PhaseFor(float fraction) => fraction <= OverdriveThreshold ? ExecutorPhase.Overdrive : fraction <= PursuitThreshold ? ExecutorPhase.Pursuit : ExecutorPhase.Lockdown;
         internal float Multiplier(bool exposed, bool bare) => exposed ? ExposedMultiplier : bare ? BareMultiplier : ArmorMultiplier;

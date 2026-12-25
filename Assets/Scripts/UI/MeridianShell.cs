@@ -26,6 +26,10 @@ namespace Overtime
         // The printed selection mark spans y=17..50, centred on a 67-unit row.
         private const float RowHeight = 67f;
         private const float SettingsRowHeight = 60f;
+        internal const int NightShiftOption = 4;
+        // Opt-in prototype is paused. Retain its menu, scheduler and presentation for reactivation.
+        internal static bool VariantShiftAvailable { get; set; } = false;
+        private static int TitleQuitOption => NightShiftOption + (VariantShiftAvailable ? 1 : 0);
         private const int BackgroundOption = 5;
         private const int TimingOption = 6;
         private const int SettingsBack = 7;
@@ -125,6 +129,8 @@ namespace Overtime
             Page = Sheet.Closed;
             _overlay.gameObject.SetActive(false);
             MeridianLuminance.Attach(gameObject, route, director);
+            if (gameObject.scene.name == RunScene && NightShiftPilot.TakeRequest() && VariantShiftAvailable)
+                NightShiftPilot.Attach(route,director);
             if (_hud != null) gameObject.AddComponent<MeridianReadouts>().Bind(_hud,director,route);
         }
 
@@ -288,6 +294,7 @@ namespace Overtime
                     Action("FIELD MANUAL");
                     Action("SETTINGS");
                     Action("PRACTICE LOBBY");
+                    if (VariantShiftAvailable) Action("VARIANT SHIFT");
                     if (!Application.isEditor) Action("QUIT");
                     break;
                 case Sheet.Paused:
@@ -492,7 +499,8 @@ namespace Overtime
                     }
                     else if (_selected == 3 && Page == Sheet.Title) Travel(RunScene, orientation: true);
                     else if (_selected == 3) Show(Sheet.Leave);
-                    else if (_selected == 4) Show(Sheet.Exit);
+                    else if (VariantShiftAvailable && _selected == NightShiftOption && Page == Sheet.Title) Travel(RunScene, night:true);
+                    else if (!Application.isEditor && _selected == TitleQuitOption && Page == Sheet.Title) Show(Sheet.Exit);
                     else
                     {
                         _returnTo = Page;
@@ -522,7 +530,7 @@ namespace Overtime
                     break;
                 case Sheet.Exit:
                     if (_selected == 1 && !Application.isEditor) Application.Quit();
-                    else Show(Sheet.Title,4);
+                    else Show(Sheet.Title,TitleQuitOption);
                     break;
             }
         }
@@ -534,7 +542,7 @@ namespace Overtime
                 case Sheet.DeadAirSettings: Show(Sheet.Settings, TimingOption); break;
                 case Sheet.Paused: Resume(); break;
                 case Sheet.Leave: Show(Sheet.Paused,3); break;
-                case Sheet.Exit: Show(Sheet.Title,4); break;
+                case Sheet.Exit: Show(Sheet.Title,TitleQuitOption); break;
                 case Sheet.Manual:
                 case Sheet.Settings: Show(_returnTo,_returnIndex); break;
                 case Sheet.Closed: Suspend(false); break;
@@ -572,7 +580,7 @@ namespace Overtime
             RestoreTime();
         }
 
-        private void Travel(string destination, bool replay = false, bool orientation = false)
+        private void Travel(string destination, bool replay = false, bool orientation = false, bool night = false)
         {
             if (!Application.CanStreamedLevelBeLoaded(destination))
             {
@@ -582,6 +590,8 @@ namespace Overtime
             }
             ReplaySeed = replay ? _route.Progression.Seed : (int?)null;
             _orientationRequested = orientation;
+            NightShiftPilot.RequestNext(VariantShiftAvailable && destination == RunScene && !orientation &&
+                (night || NightShiftPilot.IsOptedIn(_route)));
             if (_route != null && !_player.Suspended)
             {
                 _player.Suspended = true;
@@ -627,7 +637,7 @@ namespace Overtime
                 else
                 {
                     _endSeen = false;
-                    if (escape) Cancel();
+                    if (escape && !VendingShopHud.BlocksPause) Cancel();
                 }
                 return;
             }

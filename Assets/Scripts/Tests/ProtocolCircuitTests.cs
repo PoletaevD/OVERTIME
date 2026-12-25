@@ -19,7 +19,7 @@ namespace Overtime.Tests
         public void OnlyRealBonusPerksAreGrantedOnceAndNeverEnterTheDrawPool()
         {
             var names=new HashSet<string>();
-            Assert.That(_catalog.Definitions.Length,Is.EqualTo(26));
+            Assert.That(_catalog.Definitions.Length,Is.EqualTo(28));
             int bonuses=0;
             foreach(var link in ProtocolCircuits.Links)
             {
@@ -82,7 +82,7 @@ namespace Overtime.Tests
                 }
             }
 
-            Assert.That(seen.Count, Is.EqualTo(26));
+            Assert.That(seen.Count, Is.EqualTo(28));
         }
 
         [Test]

@@ -36,6 +36,7 @@ namespace Overtime
 
         internal static Color Grade(WeaponRarity rarity) => rarity switch
         {
+            WeaponRarity.Legendary => new Color32(255, 212, 126, 255),
             WeaponRarity.Epic => new Color32(205, 169, 255, 255),
             WeaponRarity.Rare => new Color32(133, 195, 249, 255),
             WeaponRarity.Uncommon => new Color32(128, 225, 190, 255),
@@ -64,6 +65,9 @@ namespace Overtime
                 WeaponModifier.VaneSight => new Color32(147, 255, 215, 255),
                 WeaponModifier.OrbitSight => new Color32(255, 156, 74, 255),
                 WeaponModifier.IndexSight => new Color32(143, 193, 255, 255),
+                WeaponModifier.Detonation => new Color32(255, 141, 65, 255),
+                WeaponModifier.Kickback => new Color32(116, 225, 228, 255),
+                WeaponModifier.MagneticRounds => new Color32(179, 143, 252, 255),
                 _ => WeaponModCatalog.Color(WeaponModCatalog.Payload(kind))
             };
 
@@ -94,6 +98,9 @@ namespace Overtime
                 WeaponModifier.PhaseRounds => new Vector2[] { new(-46, -28), new(-27, -39), new(29, -39), new(46, -12), new(46, 28), new(27, 39), new(-29, 39), new(-46, 12) },
                 WeaponModifier.EchoRounds => Polygon(16, 45f, 37f, 11.25f),
                 WeaponModifier.CryoPayload => Polygon(6, 43f, 39f, 0f),
+                WeaponModifier.Detonation => Polygon(8, 41f, 41f, 0f),
+                WeaponModifier.Kickback => Polygon(4, 45f, 38f, 0f),
+                WeaponModifier.MagneticRounds => Polygon(6, 43f, 39f, 30f),
                 WeaponModifier.ExplosiveCore => Polygon(8, 41f, 41f, 22.5f),
                 WeaponModifier.GyroscopicStabilizer => Polygon(16, 39f, 39f, 11.25f),
                 WeaponModifier.SlugConversion => Polygon(6, 47f, 35f, 0f),
@@ -110,6 +117,29 @@ namespace Overtime
         {
             switch (kind)
             {
+                case WeaponModifier.MagneticRounds:
+                    Stroke(-21f, 17f, -21f, -8f, 5f, Ink.Pigment);
+                    Stroke(-21f, -8f, -12f, -20f, 5f, Ink.Pigment);
+                    Stroke(-12f, -20f, 12f, -20f, 5f, Ink.Pigment);
+                    Stroke(12f, -20f, 21f, -8f, 5f, Ink.Pigment);
+                    Stroke(21f, -8f, 21f, 17f, 5f, Ink.Pigment);
+                    Stroke(0f, 15f, 0f, 3f, 4f, Ink.Pigment);
+                    break;
+                case WeaponModifier.Detonation:
+                    for (var index = 0; index < 8; index++)
+                    {
+                        var angle = index * Mathf.PI * .25f;
+                        var x = Mathf.Cos(angle);
+                        var y = Mathf.Sin(angle);
+                        Stroke(x * 9f, y * 9f, x * 24f, y * 24f, 4f, Ink.Pigment);
+                    }
+                    break;
+                case WeaponModifier.Kickback:
+                    Stroke(-3f, 16f, -23f, 0f, 4f, Ink.Pigment);
+                    Stroke(-23f, 0f, -3f, -16f, 4f, Ink.Pigment);
+                    Stroke(3f, 16f, 23f, 0f, 4f, Ink.Pigment);
+                    Stroke(23f, 0f, 3f, -16f, 4f, Ink.Pigment);
+                    break;
                 case WeaponModifier.ReflexSight:
                     foreach (var side in new[] { -1, 1 })
                     {

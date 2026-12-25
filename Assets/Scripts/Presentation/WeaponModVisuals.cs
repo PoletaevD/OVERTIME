@@ -60,7 +60,10 @@ namespace Overtime
                 switch (cue.Payload)
                 {
                     case WeaponPayload.Arc:
+                        if (cue.Stage != WeaponModStage.Discharged || (cue.EndPoint-point).sqrMagnitude<.015f)
+                        { first.enabled=false; break; }
                         Link(first, point, cue.EndPoint, reduced, time);
+                        first.widthMultiplier=reduced?.038f:.068f;
                         if (!reduced)
                         {
                             second.enabled = true;
@@ -81,24 +84,25 @@ namespace Overtime
                         break;
                     case WeaponPayload.Phase:
                         var offset = (cue.EndPoint - point).normalized * (reduced ? 0.13f : 0.11f + time * 0.18f);
-                        Chevron(first, point - offset, horizontal, vertical, 0.21f);
+                        Transit(first, point-offset, horizontal, vertical, .19f);
                         second.enabled = true;
-                        Chevron(second, point + offset, horizontal, vertical, 0.21f);
+                        Transit(second, point+offset, horizontal, vertical, .25f);
                         break;
                     case WeaponPayload.Echo:
                         if (cue.Stage == WeaponModStage.Discharged)
                         {
-                            var spread = reduced ? Mathf.Min(cue.Radius, 0.65f) : Mathf.Lerp(0.31f, cue.Radius, time * 0.73f);
+                            var spread = Mathf.Lerp(.24f,cue.Radius,Mathf.SmoothStep(0f,1f,time));
+                            first.widthMultiplier=reduced?.025f:.043f;
                             Ring(first, point, horizontal, vertical, spread, 12, 0f, 1f);
                             second.enabled = !reduced;
-                            if (!reduced) Ring(second, point, horizontal, vertical, spread * 0.68f, 12, 0.05f, 1f);
+                            if (!reduced) Ring(second, point, horizontal, vertical, Mathf.Max(.19f,spread-.31f), 18, 0.05f, 1f);
                         }
                         else
                         {
                             var edge = reduced ? 0.32f : Mathf.Lerp(0.47f, 0.22f, time);
-                            Ring(first, point, horizontal, vertical, edge, 3, 0f, 0.50f);
+                            Ring(first, point, horizontal, vertical, edge, 16, 0f, 1f);
                             second.enabled = true;
-                            Ring(second, point, horizontal, vertical, edge, 3, 0.52f, 0.48f);
+                            Ring(second, point, horizontal, vertical, edge*.72f, 16, .08f, .82f);
                         }
                         break;
                     default:
@@ -177,13 +181,15 @@ namespace Overtime
             var delta = to - from;
             var perpendicular = Vector3.Cross(delta, Vector3.up).normalized;
             if (perpendicular.sqrMagnitude < 0.0001f) perpendicular = Vector3.right;
-            line.positionCount = reduced ? 2 : 7;
+            line.positionCount = reduced ? 5 : 10;
             line.SetPosition(0, from);
             line.SetPosition(line.positionCount - 1, to);
             for (var index = 1; index < line.positionCount - 1; index++)
             {
-                var progress = index / 6f;
-                var serration = (index % 2 == 0 ? 1f : -1f) * 0.14f * (1f - age * 0.7f);
+                var progress = index / (line.positionCount - 1f);
+                var serration=(index%2==0?1f:-1f)*Mathf.Sin(progress*Mathf.PI)*
+                    (reduced?.062f:.21f)*(1f-age*.55f);
+                if(!reduced)serration*=.83f+.17f*Mathf.Cos((index+1)*5.97f);
                 line.SetPosition(index, Vector3.Lerp(from, to, progress) + perpendicular * serration);
             }
         }
@@ -207,12 +213,14 @@ namespace Overtime
             line.SetPosition(3, center + radius * (0.66f * x + y));
         }
 
-        private static void Chevron(LineRenderer line, Vector3 center, Vector3 x, Vector3 y, float radius)
+        private static void Transit(LineRenderer line, Vector3 center, Vector3 x, Vector3 y, float radius)
         {
-            line.positionCount = 3;
-            line.SetPosition(0, center + radius * (-x - y));
-            line.SetPosition(1, center + radius * y);
-            line.SetPosition(2, center + radius * (x - y));
+            line.positionCount = 5;
+            line.SetPosition(0, center + radius * (-x*.66f - y));
+            line.SetPosition(1, center + radius * (-x*.66f + y));
+            line.SetPosition(2, center + radius * ( x*.66f + y));
+            line.SetPosition(3, center + radius * ( x*.66f - y));
+            line.SetPosition(4, center + radius * (-x*.66f - y));
         }
     }
 }

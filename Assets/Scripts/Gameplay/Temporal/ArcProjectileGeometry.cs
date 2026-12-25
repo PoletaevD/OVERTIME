@@ -70,6 +70,11 @@ namespace Overtime
                     draw.Band(24, .194f, .079f, -.028f, .024f, Ink.Bone, 4, true);
                     draw.Serrations(12, .228f, .29f);
                     break;
+                case Form.Overstamp:
+                    draw.Spindle(4, .078f, -.34f, .27f);
+                    draw.Band(4, .14f, .088f, -.085f, .105f, Ink.Bone, twist: 45f);
+                    draw.Tines(2, .166f, .081f, -.34f, .1f, .04f, Ink.Key);
+                    break;
                 case Form.ChronoBolt: // Focused capsule with two asymmetric clock registers.
                     draw.Spindle(8, .064f, -.18f, .32f);
                     draw.Band(18, .116f, .069f, -.075f, .044f, Ink.Bone, 6);

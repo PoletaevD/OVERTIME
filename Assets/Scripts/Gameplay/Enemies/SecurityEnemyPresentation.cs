@@ -38,6 +38,9 @@ namespace Overtime
         private MaterialPropertyBlock _shellProperties;
         private MaterialPropertyBlock _lensProperties;
         private MaterialPropertyBlock _beamProperties;
+        private LineRenderer[] _overstampRings;
+        private MaterialPropertyBlock _overstampInk;
+        internal float AuditorMuzzleOffset => _beamMuzzleOffset;
         private Color _shellColor;
         private Color _lensEmission;
         private Vector3 _recoilRest;
@@ -98,6 +101,29 @@ namespace Overtime
                     _beam.sharedMaterial = ink;
                     _beam.numCapVertices = 0;
                     _beamProperties = new MaterialPropertyBlock();
+                    _overstampInk = new MaterialPropertyBlock();
+                    _overstampRings = new LineRenderer[3];
+                    for (var ring = 0; ring < _overstampRings.Length; ring++)
+                    {
+                        var host = new GameObject("Overstamp Charge " + (ring + 1));
+                        host.transform.SetParent(_model, false);
+                        var line = host.AddComponent<LineRenderer>();
+                        line.useWorldSpace = false;
+                        line.loop = true;
+                        line.positionCount = 8;
+                        line.sharedMaterial = ink;
+                        line.textureMode = LineTextureMode.Stretch;
+                        line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        line.receiveShadows = false;
+                        line.enabled = false;
+                        for (var edge = 0; edge < 8; edge++)
+                        {
+                            var angle = (edge + .5f) * Mathf.PI / 4f;
+                            line.SetPosition(edge, new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f));
+                        }
+
+                        _overstampRings[ring] = line;
+                    }
                 }
             }
 
@@ -251,7 +277,8 @@ namespace Overtime
 
             if (_beam != null)
             {
-                PresentBeam(aim, origin, aiming, firing, charge, locked, beamDistance, beamColor);
+                PresentBeam(aim, origin, aiming, false, charge, locked, beamDistance, beamColor);
+                PresentOverstamp(origin, aim, !dead && aiming, !dead && firing, charge, recoil);
             }
         }
 
@@ -339,6 +366,32 @@ namespace Overtime
             var burst = Mathf.Clamp01(time / 0.30f);
             _rupture.localRotation = Quaternion.Euler(burst * 85f, 45f + burst * 80f, 40f);
             _rupture.localScale = _ruptureScale * ((1f - burst) * (0.35f + burst * 3.8f));
+        }
+
+        private void PresentOverstamp(Vector3 origin, Vector3 aim, bool charging, bool firing, float charge, float recoil)
+        {
+            if (_overstampRings == null || aim == Vector3.zero) return;
+
+            var kick = 1f - recoil;
+            var color = firing ? new Vector4(2.2f, .32f, .22f, recoil) : new Vector4(1.45f, .17f, .12f, .86f);
+            _overstampInk.SetVector(s_beamTint, color);
+            _overstampInk.SetVector(s_beamStyle, new Vector4(7f, 0f, 0f, 0f));
+
+            var frame = Quaternion.LookRotation(aim);
+            var muzzle = origin + aim * _beamMuzzleOffset;
+            for (var ring = 0; ring < _overstampRings.Length; ring++)
+            {
+                var line = _overstampRings[ring];
+                line.enabled = firing ? recoil > .1f : charging && charge > ring * .15f;
+                if (!line.enabled) continue;
+
+                var spread = firing ? .22f + kick * .58f + ring * .08f : (.23f + ring * .07f) * Mathf.Lerp(1.25f, .64f, charge);
+                var depth = firing ? ring * .115f + kick * .58f : .06f + ring * .11f * Mathf.Lerp(1.1f, .58f, charge);
+                line.transform.SetPositionAndRotation(muzzle + aim * depth, frame);
+                line.transform.localScale = Vector3.one * spread;
+                line.widthMultiplier = firing ? .038f * recoil : .027f;
+                line.SetPropertyBlock(_overstampInk);
+            }
         }
 
         private void PresentBeam(Vector3 aim, Vector3 origin, bool aiming, bool firing, float charge, bool locked, float distance, Color color)

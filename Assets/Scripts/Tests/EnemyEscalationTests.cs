@@ -31,17 +31,17 @@ namespace Overtime.Tests
         }
 
         [TestCase(0, SecurityEnemyKind.Guard, AnnexDuty.None, false)]
-        [TestCase(1, SecurityEnemyKind.Guard, AnnexDuty.None, false)]
+        [TestCase(1, SecurityEnemyKind.Guard, AnnexDuty.None, true)]
         [TestCase(2, SecurityEnemyKind.Guard, AnnexDuty.None, true)]
         [TestCase(3, SecurityEnemyKind.Guard, AnnexDuty.None, true)]
-        [TestCase(1, SecurityEnemyKind.Enforcer, AnnexDuty.None, false)]
+        [TestCase(1, SecurityEnemyKind.Enforcer, AnnexDuty.None, true)]
         [TestCase(2, SecurityEnemyKind.Enforcer, AnnexDuty.None, true)]
         [TestCase(2, SecurityEnemyKind.Enforcer, AnnexDuty.Ward, false)]
         [TestCase(2, SecurityEnemyKind.Drone, AnnexDuty.None, false)]
         [TestCase(2, SecurityEnemyKind.WallCrawler, AnnexDuty.None, false)]
         [TestCase(2, SecurityEnemyKind.Guard, AnnexDuty.Ward, false)]
         [TestCase(2, SecurityEnemyKind.Guard, AnnexDuty.Reclaim, false)]
-        public void MagnetismIsAnActTwoGrantForOrdinaryGroundSecurity(int deck, SecurityEnemyKind kind, AnnexDuty duty, bool granted)
+        public void MagnetismMayBeGrantedToOrdinaryGroundSecurityStartingOnActOne(int deck, SecurityEnemyKind kind, AnnexDuty duty, bool granted)
         {
             Assert.That(SecurityEnemy.CanGrantMagnetic(deck, kind, duty), Is.EqualTo(granted));
         }

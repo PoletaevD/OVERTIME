@@ -50,6 +50,60 @@ namespace Overtime.Tests
         }
 
         [UnityTest]
+        public IEnumerator GeneratedDeckOneHasNoFloatingOpticalActorOrColliderBeforeItsSolidWall()
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);
+            yield return null;
+            var route=Object.FindAnyObjectByType<SectorRoute>();
+            var director=Object.FindAnyObjectByType<TemporalDirector>();
+            director.ControlledPlayer.enabled=false;
+            director.ExecutorTestInvulnerable=true;
+
+            // Choose two distinct authored programmes from the actual current run, not a QA-built room.
+            var choices=Enumerable.Range(0,route.Plan.Count)
+                .SelectMany(index=>route.Plan.At(index).Select((node,branch)=>(Index:index,Branch:branch,Node:node)))
+                .Where(x=>x.Node.Deck==1 && x.Node.Interior?.Plan.Program!=null)
+                .GroupBy(x=>x.Node.Interior.Plan.Program.Number)
+                .Select(g=>g.First()).Take(2).ToArray();
+            Assert.That(choices,Has.Length.EqualTo(2));
+            foreach(var choice in choices)
+            {
+                Assert.That(route.DebugTravelCampaign(choice.Index,choice.Branch),Is.True);
+                float limit=Time.realtimeSinceStartup+9f;
+                while(route.Transferring && Time.realtimeSinceStartup<limit)
+                {
+                    director.Advance(.05d,default);
+                    yield return null;
+                }
+                Assert.That(route.Transferring,Is.False);
+                var room=route.ActiveRoom;
+                var plan=room.GetComponent<DepartmentRoom>().Plan;
+                Assert.That(route.CurrentNode,Is.SameAs(choice.Node));
+                Assert.That(plan.Program,Is.SameAs(choice.Node.Interior.Plan.Program));
+                var actors=room.GetComponentsInChildren<MeridianFracture>(true);
+                Assert.That(actors.Select(a=>a.name),Is.EqualTo(new[]{"Sacrificial wall enamel"}),
+                    "No optical GameObject, disabled fallback collider or glass shard actor should be created.");
+                Assert.That(room.GetComponentsInChildren<Transform>(true).Any(t=>t.name=="Optical service screen"),Is.False);
+                var office=room.GetComponentInChildren<MeridianOfficeInterior>();
+                Assert.That(office.Modules("WindowBay"),Is.GreaterThan(0),"The actual office windows stay.");
+                Assert.That(room.GetComponentInChildren<TemporalDestructionRoom>(),Is.Not.Null,
+                    "The independent temporal destruction for room surfaces and furniture still binds.");
+
+                // Old foil was at edge-.74m, 2.02m above ground. A ray crossing that exact
+                // former lane must meet the real perimeter, not the former inboard hitbox.
+                var side=(route.CurrentNode.Id&1)==0?1:-1;
+                var edge=DepartmentRoom.SideBay(plan,side,.38f);
+                var from=room.transform.TransformPoint(new Vector3(side*(edge.x-1.10f),2.02f,edge.y));
+                Physics.SyncTransforms();
+                var hits=Physics.RaycastAll(from,room.transform.right*side,1.42f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore);
+                Assert.That(hits.Any(h=>h.collider.GetComponentInParent<MeridianFracture>()!=null),Is.False,
+                    "No old collider had to be hidden from the renderer or ignored by weapons.");
+                Assert.That(hits.Any(h=>h.collider.name=="Solid department envelope" && h.distance>.98f && h.distance<1.22f),Is.True,
+                    "The physical wall behind the removed ghost must remain in the old ray lane.");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator LiveShardsIgnoreRecallAndReturnUnderWorldOverride()
         {
             yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);
@@ -57,9 +111,9 @@ namespace Overtime.Tests
             var route = Object.FindAnyObjectByType<SectorRoute>();
             var director = Object.FindAnyObjectByType<TemporalDirector>();
             Object.FindAnyObjectByType<PlaygroundPlayer>().enabled=false;
-            var cells = route.ActiveRoom.GetComponentsInChildren<MeridianFracture>();
-            Assert.That(cells.Length, Is.EqualTo(2));
-            var cell = cells.First(c => c.name.Contains("Optical"));
+            var cell = route.ActiveRoom.GetComponentsInChildren<MeridianFracture>().Single();
+            Assert.That(cell.name, Is.EqualTo("Sacrificial wall enamel"));
+            Assert.That(cell.IsServicePane, Is.False);
             var hitbox = cell.GetComponentInChildren<BoxCollider>();
             var pieces = cell.transform.Find("Tracked fragment set");
             Assert.That(pieces.childCount, Is.EqualTo(10));

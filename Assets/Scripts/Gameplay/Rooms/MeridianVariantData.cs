@@ -1,0 +1,47 @@
+using System;
+
+namespace Overtime
+{
+    internal static partial class MeridianVariantCatalog
+    {
+        private static readonly MeridianRoomVariant[] Data =
+        {
+            V(1,1,"reception","Main Reception",0,6,"........./........./..DD...../..d...b../..d...b../......b../.p.....p./........./.........",null),
+            V(1,2,"open-office","Open Office",0,6,"........./........./.dd...d../......d../..d.f..../..d.f.dd./....f..../.b......#/........#/.........",new[] {2, 3, 1, 6, 6, 1}),
+            V(1,3,"hr-wing","Human Resources Wing",1,6,"#.........#/.........../..b..w..f../.....w...../..#..w..b../..#.....b../.....w...../..d..w..d../.........../#.........#",new[] {4, 3, 1, 4, 4, 1, 5, 6, 1, 5, 7, 1}),
+            V(1,4,"checkpoint","Security Checkpoint",2,6,"......./......./.w...w./...k.../...k.../.b...b./...w.../......./.......",new[] {2, 3, 1, 3, 5, 1}),
+            V(1,5,"training","Training Theatre",1,8,"##.......##/.........../.bbb..bbb../.........../..bbb..bbb./.........../.bbb..bbb../.....t...../.........../##.......##",null),
+            V(1,6,"cafeteria","Staff Cafeteria",0,6,".........../.........../.ddb...t.../.d.....t.../.d..t....k./.ddTt....k./.........k./..B..B..B../.........../...........",new[] {1, 6, 0}),
+            V(1,7,"break-room","Break Room",0,6,"###....../###....../###.d..p./....D..../.b..D..../.b....t../..p...t../........./.........",null),
+            V(1,8,"medical","Occupational Health",1,6,"##.....##/##.....##/##b...b##/....k..../..w...w../..w.w.w../....w..../........./.........",new[] {2, 4, 0, 6, 4, 0}),
+            V(1,9,"print-shop","Print and Copy",2,7,"........./........./..k...K../..k...K../........./.b.K.k.b./...K.k.../........./..p...p../........./.........",null),
+            V(1,10,"mailroom","Mail Sorting",2,6,"......./......./.ff..../....k../..TT.../..TT.../.b...b./..w..../......./.......",new[] {1, 6, 0, 5, 6, 0}),
+            V(1,11,"legal","Legal Offices",1,6,"........./........./..d...d../..f.#.f../....#..../........./..b.w.b../..b.w.b../........./.........",new[] {3, 2, 1, 4, 6, 1, 4, 7, 1}),
+            V(1,12,"exhibit","Corporate Heritage",0,8,"##.......##/#.........#/....b.p..../..b.....b../......w..../.p........./....b..b.../..t.....p../#.........#/##.......##",new[] {5, 4, 1}),
+            V(1,13,"library","Technical Library",0,7,"........./........./.ff...b../......f../..ff..f../.......b./.ff....../.....ff../..b..b.../........./.........",new[] {5, 3, 1, 5, 4, 1}),
+            V(1,14,"locker","Staff Lockers",2,6,"#.....#/......./.f...f./.f...f./...b.../..bbb../.f...f./.f...f./......./#.....#",null),
+            V(1,15,"supply","Facilities Supply",2,8,".........../.........../..f.f.f.f../..f.f.f.f../.........../.k.f...f.k./...f...f.../.........../...........",new[] {2, 2, 0, 8, 2, 0}),
+            V(1,16,"office-garden","Staff Garden",0,7,"#.......#/........./..p...b../...p...../.....p.../.b....p../..p...b../...p...../........./#.......#",null),
+            V(2,1,"boardroom","Executive Boardroom",3,7,"#.........#/#.........#/...b...p.../..w..t...../..w..t...../.....t..b../.....t..b../.p........./#.........#/#.........#",new[] {2, 3, 0}),
+            V(2,2,"atrium","Operations Atrium",4,10,".........../.........../.p.b...b.p./.........../...b...b.../....ppp..../....ppp..../..Pb...bP../..p.....p../.........../...........",null, new MeridianUpperAnchor(MeridianUpperKind.Gallery, 3, 3, 7, 3, 2, 3, 8, 3, 2.7f)),
+            V(2,3,"dispatch","Late Dispatch",4,10,"#.......#/........./.d.d...../.d......./..d.d..../....D..../...D.D.../.....b.../..p....../........./#.......#",null, new MeridianUpperAnchor(MeridianUpperKind.Gallery, 7, 3, 7, 7, 7, 2, 7, 8, 2.7f)),
+            V(2,4,"surveillance","Surveillance Centre",4,8,"##.....##/#.......#/........./..d...d../...d.d.../....d..../..w...w../.w.....w./........./#.......#/##.....##",new[] {3, 4, 0, 5, 4, 0}),
+            V(2,5,"tape-archive","Tape Archive",3,8,".........../.........../.f.f...f.f./.f.f...f.f./.........../...f.f.f.../...f.f.f.../.p...b...p./.........../...........",new[] {5, 5, 0}),
+            V(2,6,"server","Server Room",4,8,"........./........./.k.f...k./.k.f...k./.....f.../..f..f.../..f....k./.......k./....b..../........./.........",new[] {4, 4, 1, 4, 5, 1}),
+            V(2,7,"lab","Validation Laboratory",5,8,"#.........#/.........../..tt...tt../..tk...tt../.........../....ttt..../....tkt..../.b.......b./.........../#.........#",new[] {2, 2, 0, 8, 2, 0}),
+            V(2,8,"power-hall","Power Hall",5,10,".........../.........../.k.......k./..kk...kk../..kk...kk../.........../...b...b.../..p.....p../.........../...........",null, new MeridianUpperAnchor(MeridianUpperKind.Bridge, 3, 5, 7, 5, 2, 5, 8, 5, 2.8f)),
+            V(2,9,"council","Executive Council",3,8,"##.......##/#.........#/.........../..p..t..p../....ttt..../....ttt..../.....t...../.p......b../.........../#.........#/##.......##",new[] {7, 4, 1, 7, 5, 1}),
+            V(2,10,"skybridge","Skybridge Concourse",4,9,"###.....###/###.....###/##..p....##/#.p.......#/.....#...../....###..../...#####.../....###..../.....#...../#.......p.#/##.......##/###.....###",null),
+            V(2,11,"receiving","Receiving Bay",5,10,"#.......#/........./......k../......k../....b..../....b..../.....k.../.....k.../....b..../........./.........",null, new MeridianUpperAnchor(MeridianUpperKind.Ramp, 2, 3, 2, 7, 2, 2, 2, 8, 2.6f)),
+            V(2,12,"lift-core","Service Lift Core",5,8,".........../.........../..b.....b../....###..../....###..../....###..../....###..../..k.....k../.........../...........",new[] {3, 3, 0, 7, 6, 0}),
+            V(2,13,"broadcast","Broadcast Booths",4,7,"........./........./..ww...b./..ww..w../......w../.ww.w..../.ww.w.p../........./.........",new[] {4, 5, 1, 4, 6, 1}),
+            V(2,14,"prototype","Prototype Workshop",5,10,"........./........./..tt...../..tk...../.....t.../.....k.../.tt....../.kt....../..b....../.p...b.../........./.........",null, new MeridianUpperAnchor(MeridianUpperKind.Gallery, 7, 3, 7, 7, 7, 2, 7, 8, 2.8f)),
+            V(2,15,"vault","Document Vault",3,8,"........./........./..w.....b/...w...../....w..../.f...w.../.f....w../.b.....w./........./.........",new[] {3, 2, 0, 4, 3, 0, 5, 4, 0, 6, 5, 0}),
+            V(2,16,"conservatory","Winter Conservatory",3,10,"##.......##/#.........#/..p.....p../...p...p.../....p.p..../.b.......b./.........../.b.......b./..p.....p../#.........#/##.......##",null, new MeridianUpperAnchor(MeridianUpperKind.Terraces, 3, 6, 7, 6, 2, 6, 8, 6, 2.6f)),
+        };
+
+        private static MeridianRoomVariant V(int deck,int number,string id,string title,int family,float height,
+            string diagram,int[] partitions,MeridianUpperAnchor upper=default)
+            => new MeridianRoomVariant(deck,number,id,title,family,height,diagram.Split('/'),partitions,upper);
+    }
+}

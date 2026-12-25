@@ -9,7 +9,8 @@ namespace Overtime
         Common,
         Uncommon,
         Rare,
-        Epic
+        Epic,
+        Legendary
     }
 
     internal enum WeaponModifier
@@ -34,18 +35,23 @@ namespace Overtime
         EchoRounds = 17,
         VaneSight = 18,
         OrbitSight = 19,
-        IndexSight = 20
+        IndexSight = 20,
+        Detonation = 21,
+        Kickback = 22,
+        MagneticRounds = 23
     }
 
     internal readonly struct WeaponAffix
     {
         internal WeaponModifier Kind { get; }
         internal float Magnitude { get; }
+        internal WeaponModTier Tier { get; }
 
-        internal WeaponAffix(WeaponModifier kind, float magnitude)
+        internal WeaponAffix(WeaponModifier kind, float magnitude, WeaponModTier tier = WeaponModTier.I)
         {
             Kind = kind;
-            Magnitude = magnitude;
+            Magnitude = WeaponModTiers.Magnitude(kind, magnitude, tier);
+            Tier = tier;
         }
     }
 
@@ -56,6 +62,9 @@ namespace Overtime
         internal int InstanceId { get; }
         internal WeaponDefinition Definition { get; }
         internal WeaponRarity Rarity { get; }
+        internal WeaponRarity DraftRarity { get; }
+        internal WeaponSignature Signature { get; }
+        internal bool UnlimitedMagazine => Signature==WeaponSignature.UnlimitedAccess;
         internal bool HasGlyph { get; }
         internal bool HasNativeDeadlineScope { get; }
         internal IReadOnlyList<WeaponAffix> Affixes => _affixes;
@@ -63,7 +72,9 @@ namespace Overtime
         internal WeaponOptic Optic { get; }
         internal WeaponPayload Payload { get; }
         internal float PayloadStrength { get; }
-        internal WeaponAimProfile AimProfile => WeaponModCatalog.Aim(Definition, Optic, HasNativeDeadlineScope);
+        internal WeaponModTier PayloadTier { get; }
+        internal WeaponModTier OpticTier { get; }
+        internal WeaponAimProfile AimProfile => WeaponModTiers.RefineOptic(WeaponModCatalog.Aim(Definition, Optic, HasNativeDeadlineScope), Optic, OpticTier);
 
         internal WeaponInstance(int instanceId, WeaponDefinition definition, WeaponRarity rarity, params WeaponAffix[] affixes)
             : this(instanceId, definition, rarity, false, affixes) { }
@@ -76,7 +87,10 @@ namespace Overtime
         {
             InstanceId = instanceId;
             Definition = definition;
-            Rarity = rarity;
+            DraftRarity = Rarity = rarity;
+            Signature = rarity == WeaponRarity.Legendary ? LegendaryArmory.SignatureOf(definition.Id) : WeaponSignature.None;
+            if (rarity == WeaponRarity.Legendary && Signature == WeaponSignature.None)
+                throw new ArgumentException("This receiver does not have an approved legendary signature.",nameof(definition));
             HasGlyph = hasGlyph;
             _affixes = (WeaponAffix[])affixes.Clone();
             foreach (var affix in _affixes)
@@ -84,13 +98,20 @@ namespace Overtime
                 if (Optic == WeaponOptic.Standard)
                 {
                     Optic = WeaponModCatalog.Optic(affix.Kind);
+                    if (Optic != WeaponOptic.Standard) OpticTier = affix.Tier;
                 }
 
                 if (Payload == WeaponPayload.None)
                 {
                     Payload = WeaponModCatalog.Payload(affix.Kind);
                     PayloadStrength = Payload != WeaponPayload.None ? affix.Magnitude : 0f;
+                    if (Payload != WeaponPayload.None) PayloadTier = affix.Tier;
                 }
+            }
+            foreach (var affix in _affixes)
+            {
+                var floor = WeaponModTiers.RarityFloor(affix.Tier);
+                if (floor > Rarity) Rarity = floor;
             }
             HasNativeDeadlineScope = definition.Id == WeaponId.Deadline &&
                 (Optic == WeaponOptic.Scope || (hasNativeDeadlineScope && Optic == WeaponOptic.Standard));
@@ -98,6 +119,13 @@ namespace Overtime
             {
                 Magazine = definition.Tuning.Magazine
             };
+        }
+
+        internal WeaponModTier TierOf(WeaponModifier kind)
+        {
+            foreach (var affix in _affixes)
+                if (affix.Kind == kind) return affix.Tier;
+            return WeaponModTier.I;
         }
 
         internal float Modifier(WeaponModifier kind)
@@ -117,6 +145,62 @@ namespace Overtime
     internal sealed class WeaponLootRoll
     {
         private static readonly WeaponModifier[] s_modifiers = (WeaponModifier[])Enum.GetValues(typeof(WeaponModifier));
+
+        internal bool CanRollPremium(RouteNode room, WeaponDefinition[] definitions)
+            => DrawModel(new System.Random(0), definitions, room.Depth, WeaponRarity.Rare, null)!=null;
+
+        internal WeaponInstance RollPremium(int seed, RouteNode room, WeaponDefinition[] definitions, bool approach)
+        {
+            var random=new System.Random(unchecked(seed*613 ^ room.Id*8191 ^room.Variant*3997 ^ 0x52415245));
+            var rarity=WeaponRarity.Rare;
+            var gun=DrawModel(random,definitions,room.Depth,rarity,null);
+            // The new room rewards are Rare or Legendary, without relabeling Epic.
+            // A story corridor may hold a rare weapon but isn't a Legendary shop.
+            var signatureRng = new System.Random(unchecked(seed*2281 ^ room.Id*23581 ^ room.Variant*8599 ^ 0x4C45474E));
+            if(LegendaryArmory.LootEnabled && !approach && room.Reward==RoomReward.PremiumWeapon &&
+                signatureRng.Next(100) < LegendaryArmory.RareRoomChancePercent)
+            {
+                var legendary = DrawModel(signatureRng,definitions,room.Depth,WeaponRarity.Legendary,null);
+                if (legendary!=null) (gun,rarity)=(legendary,WeaponRarity.Legendary);
+            }
+            if(gun==null) return null;
+            var id=unchecked(room.Id*10+(approach ? 8 : 7));
+            var instance=Draft(random,id,gun,rarity,null,RollGlyph(seed,id));
+            return RankLoot(ResolveDeadlineLoadout(instance,seed),seed,room.Depth,rarity==WeaponRarity.Rare);
+        }
+
+        // The baseline draft is pure and can still be used by debug/preview callers.
+        // Only a committed reward or a rebuilt-from-the-same-seed shop uses this entry point.
+        internal WeaponInstance[] RollAcquisition(int seed, RouteNode room, WeaponDefinition[] definitions, LegendaryAcquisition source)
+        {
+            var ordinary = Roll(seed, room, definitions);
+            if (!LegendaryArmory.LootEnabled || ordinary.Length == 0 || !LegendaryArmory.Eligible(room, source)) return ordinary;
+
+            var channel = source == LegendaryAcquisition.FieldWeaponReward ? 0x4649454C : 0x56454E44;
+            var chance = source == LegendaryAcquisition.FieldWeaponReward ? LegendaryArmory.FieldChancePercent : LegendaryArmory.VendorChancePercent;
+            var signatureRng = new System.Random(unchecked(seed*2281 ^ room.Id*23581 ^ room.Variant*8599 ^ channel));
+            if (signatureRng.Next(100) >= chance) return ordinary;
+
+            // Promote one existing eligible chassis, not an extra item or a replacement for
+            // another model. The first draw already enforced actual depth and allowed IDs.
+            Span<int> eligible = stackalloc int[2];
+            int count = 0;
+            for (int i = 0; i < ordinary.Length; i++)
+            {
+                if (LegendaryArmory.SignatureOf(ordinary[i].Definition.Id) != WeaponSignature.None)
+                    eligible[count++] = i;
+            }
+            if (count == 0) return ordinary;
+
+            int index = eligible[signatureRng.Next(count)];
+            var original = ordinary[index];
+            var other = ordinary.Length > 1 ? ordinary[index ^ 1] : null;
+            var signed = Draft(signatureRng, original.InstanceId, original.Definition, WeaponRarity.Legendary, other, original.HasGlyph);
+            var scopeSeed = unchecked(seed * 17401 ^ room.Id * 23311 ^ room.Variant * 5219);
+            ordinary[index] = RankLoot(ResolveDeadlineLoadout(signed, scopeSeed),
+                unchecked(seed * 1861 ^ channel ^ room.Variant * 2791), room.Depth);
+            return ordinary;
+        }
 
         internal WeaponInstance[] Roll(int seed, RouteNode room, WeaponDefinition[] definitions)
         {
@@ -146,14 +230,42 @@ namespace Overtime
             // happens to be a DEADLINE receiver.
             var reserve = second == null ? null : Draft(random, reserveId, second, secondRarity, lead, RollGlyph(glyphSeed, reserveId));
             var scopeSeed = unchecked(seed * 17401 ^ room.Id * 23311 ^ room.Variant * 5219);
-            lead = ResolveDeadlineLoadout(lead, scopeSeed);
-            return reserve == null ? new[] { lead } : new[] { lead, ResolveDeadlineLoadout(reserve, scopeSeed) };
+            var rankSeed = unchecked(seed * 1861 ^ room.Variant * 2791 ^ 0x52414E4B);
+            lead = RankLoot(ResolveDeadlineLoadout(lead, scopeSeed), rankSeed, room.Depth);
+            return reserve == null ? new[] { lead } :
+                new[] { lead, RankLoot(ResolveDeadlineLoadout(reserve, scopeSeed), rankSeed, room.Depth) };
+        }
+
+        internal WeaponInstance RiskDoorWeapon(int seed, RouteNode room, WeaponDefinition[] definitions)
+        {
+            // Different stream from the normal stands; choosing one branch cannot
+            // reroll another room. Reuse receiver eligibility and genuine Rare draft.
+            var random = new System.Random(unchecked(seed * 1861 ^ room.Id * 5471 ^ room.Variant * 313 ^ 0x5249534B));
+            var model = DrawModel(random, definitions, room.Depth, WeaponRarity.Rare, null);
+            return model == null ? null : RankLoot(Create(random, unchecked(room.Id * 10 + 3), model, WeaponRarity.Rare),
+                unchecked(seed ^ room.Variant * 2791 ^ 0x5249534B), room.Depth, rareOnly:true);
         }
 
         internal WeaponInstance Create(System.Random random, int id, WeaponDefinition definition, WeaponRarity rarity)
         {
             var draft = Draft(random, id, definition, rarity, null, RollGlyph((int)definition.Id * 4261, id));
             return ResolveDeadlineLoadout(draft, (int)definition.Id * 29761);
+        }
+
+        private static WeaponInstance RankLoot(WeaponInstance draft, int seed, int depth, bool rareOnly = false)
+        {
+            if (draft.Affixes.Count == 0) return draft;
+            var affixes = new WeaponAffix[draft.Affixes.Count];
+            var changed = false;
+            for (var i = 0; i < affixes.Length; ++i)
+            {
+                var affix = draft.Affixes[i];
+                var tier = WeaponModTiers.Roll(seed, draft.InstanceId, affix.Kind, depth, rareOnly);
+                affixes[i] = tier == WeaponModTier.I ? affix : new WeaponAffix(affix.Kind, affix.Magnitude, tier);
+                changed |= tier != WeaponModTier.I;
+            }
+            return changed ? new WeaponInstance(draft.InstanceId,draft.Definition,draft.DraftRarity,
+                draft.HasGlyph,draft.HasNativeDeadlineScope,affixes) : draft;
         }
 
         internal const int GlyphChancePercent = 24;
@@ -186,39 +298,12 @@ namespace Overtime
 
         private WeaponInstance ResolveDeadlineLoadout(WeaponInstance draft, int seed)
         {
-            if (draft.Definition.Id != WeaponId.Deadline) return draft;
-            var hasScope = RollDeadlineScope(seed, draft.InstanceId);
-            var affixes = new List<WeaponAffix>(draft.Affixes.Count);
-            foreach (var affix in draft.Affixes)
-            {
-                if (WeaponModCatalog.Slot(affix.Kind) != WeaponModSlot.Optic)
-                    affixes.Add(affix);
-            }
-
-            // Preserve the rarity's modifier budget without a second optic:
-            // a compatible non-optic replacement uses a separate random stream.
-            if (affixes.Count < draft.Affixes.Count)
-            {
-                Span<WeaponModifier> replacements = stackalloc WeaponModifier[s_modifiers.Length];
-                var remaining = 0;
-                foreach (var modifier in s_modifiers)
-                {
-                    if (WeaponModCatalog.Slot(modifier) == WeaponModSlot.Optic ||
-                        (int)WeaponModCatalog.MinRarity(modifier) > (int)draft.Rarity || !Compatible(draft.Definition, modifier))
-                        continue;
-                    var compatible = true;
-                    foreach (var affix in affixes) compatible &= CompatibleTogether(affix.Kind, modifier);
-                    if (compatible) replacements[remaining++] = modifier;
-                }
-                if (remaining > 0)
-                {
-                    var random = new System.Random((int)(Mix(DeadlineHash(seed, draft.InstanceId) ^ 0x5245504Cu) & 0x7FFFFFFFu));
-                    var modifier = DrawAffix(random, replacements[..remaining], WeaponModSlot.None, null);
-                    affixes.Add(new WeaponAffix(modifier, Magnitude(modifier, (float)random.NextDouble())));
-                }
-            }
-
-            return new WeaponInstance(draft.InstanceId, draft.Definition, draft.Rarity, draft.HasGlyph, hasScope, affixes.ToArray());
+            if (draft.Definition.Id != WeaponId.Deadline || draft.Optic != WeaponOptic.Standard) return draft;
+            // Deliberate optic choice is authoritative. The native 50/50
+            // tube belongs only to a gun without a rolled or specified optic.
+            var affixes = new List<WeaponAffix>(draft.Affixes);
+            return new WeaponInstance(draft.InstanceId,draft.Definition,draft.DraftRarity,
+                draft.HasGlyph,RollDeadlineScope(seed,draft.InstanceId),affixes.ToArray());
         }
 
         private WeaponInstance Draft(System.Random random, int id, WeaponDefinition definition, WeaponRarity rarity,
@@ -234,12 +319,14 @@ namespace Overtime
                 }
             }
 
-            var count = rarity == WeaponRarity.Common ? random.Next(2) : (int)rarity;
+            // Legendary adds its signature, not a fourth ordinary affix roll.
+            var ordinaryTier = rarity==WeaponRarity.Legendary ? WeaponRarity.Epic : rarity;
+            var count = ordinaryTier == WeaponRarity.Common ? random.Next(2) : (int)ordinaryTier;
             var affixes = new WeaponAffix[Mathf.Min(count, remaining)];
             for (var index = 0; index < affixes.Length && remaining > 0; index++)
             {
                 // Every Epic includes a sight and a chamber load; other drafts can roll miscellaneous kits.
-                var preferred = (index, rarity) switch
+                var preferred = (index, ordinaryTier) switch
                 {
                     (0, WeaponRarity.Epic) => WeaponModSlot.Optic,
                     (1, WeaponRarity.Epic) => WeaponModSlot.Payload,
@@ -309,46 +396,14 @@ namespace Overtime
 
         internal bool Compatible(WeaponDefinition definition, WeaponModifier modifier)
         {
-            if (!Compatible(definition.Type, modifier))
-            {
-                return false;
-            }
-
-            var id = definition.Id;
-            if (modifier == WeaponModifier.PhaseRounds && definition.Tuning.Targets > 1)
-            {
-                return false;
-            }
-
-            // Native firing kits retain their silhouettes and finite projectile budgets.
-            return id switch
-            {
-                WeaponId.Restructuring when WeaponModCatalog.Slot(modifier) == WeaponModSlot.Payload => false,
-                WeaponId.SeveranceMkII when modifier is WeaponModifier.ArcRounds or WeaponModifier.StasisRounds => false,
-                WeaponId.ChainOfCommand when modifier == WeaponModifier.ArcRounds => false,
-                WeaponId.Severance or WeaponId.SeveranceMkII or WeaponId.Restructuring or WeaponId.ChainOfCommand or WeaponId.Overtime
-                    when modifier is WeaponModifier.PhaseRounds or WeaponModifier.EchoRounds => false,
-                WeaponId.Micromanagement or WeaponId.Restructuring or WeaponId.ChainOfCommand
-                    or WeaponId.Severance or WeaponId.SeveranceMkII or WeaponId.Overtime
-                    when modifier is WeaponModifier.BurstModule or WeaponModifier.SlugConversion or WeaponModifier.Splitter
-                        or WeaponModifier.ExplosiveCore or WeaponModifier.FanOutput => false,
-                WeaponId.Micromanagement or WeaponId.Restructuring or WeaponId.ChainOfCommand or WeaponId.Overtime or WeaponId.SeveranceMkII
-                    when modifier == WeaponModifier.RicochetChamber => false,
-                _ => true
-            };
+            // This authored catalog contains only the ten ordinary receivers;
+            // the encounter-managed PhaseRail loan is not drafted here.
+            return definition != null && WeaponModCatalog.Slot(modifier) != WeaponModSlot.None;
         }
 
         internal bool Compatible(WeaponType type, WeaponModifier modifier)
         {
-            return modifier switch
-            {
-                WeaponModifier.BurstModule => type is WeaponType.SemiAutomatic or WeaponType.Carbine,
-                WeaponModifier.SlugConversion => type == WeaponType.Scatter,
-                WeaponModifier.Splitter or WeaponModifier.ExplosiveCore or WeaponModifier.ScopeSight => type != WeaponType.Scatter,
-                WeaponModifier.FanOutput => type != WeaponType.Charged,
-                WeaponModifier.PhaseRounds => type is not (WeaponType.Charged or WeaponType.Scatter),
-                _ => true
-            };
+            return WeaponModCatalog.Slot(modifier) != WeaponModSlot.None;
         }
 
         private static WeaponDefinition DrawModel(System.Random random, WeaponDefinition[] source, int depth, WeaponRarity rarity, WeaponId? excluded)
@@ -366,7 +421,8 @@ namespace Overtime
             for (var index = 0; index < source.Length; index++)
             {
                 var definition = source[index];
-                if (definition == null || definition.Id == excluded)
+                if (definition == null || definition.Id == excluded ||
+                      rarity==WeaponRarity.Legendary && LegendaryArmory.SignatureOf(definition.Id)==WeaponSignature.None)
                 {
                     continue;
                 }
@@ -471,6 +527,9 @@ namespace Overtime
                 WeaponModifier.ThermicRounds => Mathf.Lerp(0.35f, 0.45f, roll),
                 WeaponModifier.StasisRounds => Mathf.Lerp(1.7f, 2.1f, roll),
                 WeaponModifier.ArcRounds => Mathf.Lerp(4.5f, 6.0f, roll),
+                WeaponModifier.Detonation => Mathf.Lerp(20f, 25f, roll),
+                WeaponModifier.Kickback => Mathf.Lerp(1.35f, 1.65f, roll),
+                WeaponModifier.MagneticRounds => 1f,
                 WeaponModifier.EchoRounds => Mathf.Lerp(2.4f, 3.2f, roll),
                 _ => 1f
             };

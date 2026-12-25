@@ -32,7 +32,10 @@ namespace Overtime
         Payload,
         Chamber,
         Handling,
-        Cell
+        Cell,
+        ReloadDamage,
+        ReloadImpulse,
+        Guidance
     }
 
     internal readonly struct WeaponAimProfile
@@ -93,6 +96,9 @@ namespace Overtime
             WeaponModifier.RicochetChamber => WeaponModSlot.Chamber,
             WeaponModifier.GyroscopicStabilizer => WeaponModSlot.Handling,
             WeaponModifier.PhaseAccelerator or WeaponModifier.OverloadCell => WeaponModSlot.Cell,
+            WeaponModifier.Detonation => WeaponModSlot.ReloadDamage,
+            WeaponModifier.Kickback => WeaponModSlot.ReloadImpulse,
+            WeaponModifier.MagneticRounds => WeaponModSlot.Guidance,
             _ => WeaponModSlot.None
         };
 
@@ -102,6 +108,7 @@ namespace Overtime
             WeaponModifier.OrbitSight => WeaponRarity.Uncommon,
             WeaponModifier.PrismSight or WeaponModifier.ScopeSight or WeaponModifier.ThermicRounds or WeaponModifier.StasisRounds
                 or WeaponModifier.ArcRounds => WeaponRarity.Uncommon,
+            WeaponModifier.Detonation or WeaponModifier.Kickback or WeaponModifier.MagneticRounds => WeaponRarity.Rare,
             _ => WeaponRarity.Common
         };
 
@@ -145,8 +152,8 @@ namespace Overtime
             _ => 1f
         };
 
-        internal static int TargetLimit(WeaponPayload payload, int targets) =>
-            payload == WeaponPayload.Phase ? Mathf.Max(2, targets) : targets;
+        internal static int TargetLimit(WeaponPayload payload, int targets, WeaponModTier tier = WeaponModTier.I) =>
+            payload == WeaponPayload.Phase ? targets + WeaponModTiers.Rank(tier) : targets;
 
         internal static Color Color(WeaponPayload payload) => payload switch
         {
@@ -169,6 +176,9 @@ namespace Overtime
             WeaponModifier.ThermicRounds => "Thermic Rounds",
             WeaponModifier.StasisRounds => "Stasis Rounds",
             WeaponModifier.ArcRounds => "Arc Rounds",
+            WeaponModifier.Detonation => "Detonation",
+            WeaponModifier.Kickback => "Kickback",
+            WeaponModifier.MagneticRounds => "Magnetic Rounds",
             WeaponModifier.PhaseRounds => "Phase Rounds",
             WeaponModifier.EchoRounds => "Echo Rounds",
             WeaponModifier.BurstModule => "Burst Module",
@@ -184,6 +194,59 @@ namespace Overtime
             _ => "Unmarked Module"
         };
 
+        internal static string Name(in WeaponAffix affix) => $"{Name(affix.Kind)} {WeaponModTiers.Roman(affix.Tier)}";
+
+        internal static string Describe(in WeaponAffix affix, WeaponInstance instance)
+        {
+            if (affix.Kind == WeaponModifier.SlugConversion)
+                return string.Format("Heavy slug · ×{0:0.##}",CombatWeapon.SlugImpact(affix.Magnitude,instance.Definition.Tuning.Pellets));
+            if (affix.Kind == WeaponModifier.RicochetChamber && instance.Definition.Id == WeaponId.Severance)
+                return WeaponModTiers.Rank(affix.Tier) switch
+                {
+                    1 => "+1 powered rebound",
+                    2 => "+2 powered rebounds",
+                    _ => "+2 powered / +1 surface rebound"
+                };
+            if (affix.Kind == WeaponModifier.FanOutput && instance.Definition.Id == WeaponId.Restructuring)
+                return string.Format("+2 side charges · {0:0%} each",WeaponModTiers.FanSideDamage(affix.Tier,true));
+            if (affix.Kind == WeaponModifier.ArcRounds && instance.Definition.Id == WeaponId.ChainOfCommand)
+                return string.Format("+1 relay link · {0:0.0} m",ArcProfile.CommandRange + WeaponModTiers.ByRank(affix.Tier,0f,1f,2f));
+            if (affix.Kind == WeaponModifier.StasisRounds && instance.Definition.Id == WeaponId.SeveranceMkII && affix.Tier == WeaponModTier.I)
+                return string.Format("Integrated stasis · {0:0.0} s",ArcProfile.ChronoContact);
+            if (affix.Kind == WeaponModifier.OverloadCell && instance.UnlimitedMagazine)
+                return "Dormant: unlimited magazine has no last round";
+            return Summary(affix);
+        }
+
+        internal static string Summary(in WeaponAffix affix)
+        {
+            var magnitude = affix.Magnitude;
+            var tier = affix.Tier;
+            var rank = WeaponModTiers.Rank(tier);
+            return affix.Kind switch
+            {
+                WeaponModifier.BurstModule => $"{WeaponModTiers.BurstShots(tier)}-round burst",
+                WeaponModifier.Splitter => $"Forks at {magnitude:0.0} m" + (rank>1?" / tighter + stronger branches":""),
+                WeaponModifier.ExplosiveCore => $"Blast / {magnitude:0.0} m",
+                WeaponModifier.RicochetChamber => $"+{rank} rebound" + (rank>1?"s":""),
+                WeaponModifier.CryoPayload => $"Move / turn / attack slow · {magnitude:0.0} s",
+                WeaponModifier.FanOutput => $"+2 side shots · {WeaponModTiers.FanSideDamage(tier,false):0%} each",
+                WeaponModifier.GyroscopicStabilizer => $"-{magnitude:0%} lateral recoil",
+                WeaponModifier.PhaseAccelerator => $"Projectile accelerates · +{magnitude:0%}/s",
+                WeaponModifier.OverloadCell => $"Final round ×{magnitude:0.##}",
+                WeaponModifier.ThermicRounds => $"Burn · up to {magnitude:0%} / lower hit",
+                WeaponModifier.StasisRounds => $"Deep slow · {magnitude:0.0} s / lockout",
+                WeaponModifier.ArcRounds => $"Half-damage chain · {magnitude:0.0} m / +1 Chain link",
+                WeaponModifier.PhaseRounds => $"+{rank} body pass" + (rank>1?"es":"") + " / no cover bypass",
+                WeaponModifier.EchoRounds => $"Delayed splash · {magnitude:0.0} m / lower hit",
+                WeaponModifier.Detonation => $"Reload: {magnitude:0} DMG / {WeaponModTiers.DetonationRadius(tier):0.00} m",
+                WeaponModifier.Kickback => $"Reload: {magnitude:0.00} m push / {WeaponModTiers.KickbackRadius(tier):0.00} m range",
+                WeaponModifier.MagneticRounds => $"-30% DMG / late torso lock · {WeaponModTiers.MagneticReach(tier):0.#} m",
+                _ when Slot(affix.Kind)==WeaponModSlot.Optic && rank>1 => Summary(affix.Kind)+" / faster ADS",
+                _ => Summary(affix.Kind)
+            };
+        }
+
         internal static string Summary(WeaponModifier modifier) => modifier switch
         {
             WeaponModifier.ReflexSight => "Fast aim / wider grouping",
@@ -194,15 +257,18 @@ namespace Overtime
             WeaponModifier.IndexSight => "Tight frame / slow strafe",
             WeaponModifier.ThermicRounds => "Burn over time / lower hit",
             WeaponModifier.StasisRounds => "Deep slow / lockout",
-            WeaponModifier.ArcRounds => "Jumps once / lower hit",
-            WeaponModifier.PhaseRounds => "Pierces one / lower hit",
+            WeaponModifier.ArcRounds => "One jump: half damage / +1 Chain link",
+            WeaponModifier.Detonation => "Completed reload damages nearby enemies",
+            WeaponModifier.Kickback => "Completed reload pushes nearby enemies",
+            WeaponModifier.MagneticRounds => "-30% DMG / late torso lock",
+            WeaponModifier.PhaseRounds => "Passes one extra body (contact fuse bursts after the pass)",
             WeaponModifier.EchoRounds => "Delayed splash / lower hit",
             WeaponModifier.BurstModule => "Three-round burst",
-            WeaponModifier.SlugConversion => "One heavy projectile",
+            WeaponModifier.SlugConversion => "Heavy slug: concentrates a spread or reinforces a single shot",
             WeaponModifier.Splitter => "Projectile forks in flight",
             WeaponModifier.ExplosiveCore => "Blast on impact",
             WeaponModifier.RicochetChamber => "Bank off one more surface",
-            WeaponModifier.CryoPayload => "Slows on contact",
+            WeaponModifier.CryoPayload => "Slows move, turn and attacks",
             WeaponModifier.FanOutput => "Two extra side projectiles",
             WeaponModifier.GyroscopicStabilizer => "Reduces lateral recoil",
             WeaponModifier.PhaseAccelerator => "Projectile speed builds",

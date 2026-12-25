@@ -11,6 +11,7 @@ namespace Overtime
     internal sealed partial class MeridianHall : MonoBehaviour
     {
         private RoomRuntime _room;
+        private MeridianOfficeInterior _office;
         private TemporalDirector _director;
         private Material _material;
         private Texture2D _contact;
@@ -102,8 +103,15 @@ namespace Overtime
             hall._material.SetColor("_Incident", (Color)Amber);
             if (node.Deck == 2 && annexProgress >= 0f)
                 AnnexNightLighting.Install(room, hall._material, hall._length, hall._roof, annexProgress);
+            if (node.Room.Id != "annex-registrar") hall._office = MeridianOfficeInterior.Begin(room.transform,node.Deck==2);
             if (node.Interior != null) hall.AssembleDepartment(shell, fixtures, node.Interior.Plan);
             else hall.Assemble(shell, fixtures);
+            hall.FitCarriages();
+            if(hall._office != null)
+            {
+                hall._office.RoomDoors(room);
+                hall._office.Finish();
+            }
         }
 
         // Stable across Mono, IL2CPP and process restarts. Never consume gameplay / loot RNG.
@@ -164,7 +172,7 @@ namespace Overtime
                 ReadObstacles(fixtures);
                 Structure();
                 Populate(fixtures);
-                if (!BuildAnnex())
+                if (!BuildAnnex() && _office==null)
                 {
                     Distinguish();
                     InstallObjects();
@@ -172,12 +180,9 @@ namespace Overtime
                 InvertedStreet();
                 ConstructBypasses();
                 SideAccess();
-                ServiceComb();
-                PlaceMonuments();
-                PlaceHeroRelief();
-                PlaceHeroMotion();
+                if(_office==null){ServiceComb();PlaceMonuments();PlaceHeroRelief();PlaceHeroMotion();}
             }
-            PlaceCommuter();
+            if(_office==null)PlaceCommuter();
             if (_gallery != null)
             {
                 _gallery.Draw(_mesh);
@@ -189,7 +194,7 @@ namespace Overtime
                     "SERVICE  /  04",.29f,Ivory,180f,true);
             }
             BuildContactMap();
-            Chronometer();
+            if(_office==null)Chronometer();
             StructureTriangles = _mesh.TriangleCount;
             var shellRenderer = _mesh.Bake(_surround, "Architectural shell", _material);
             // Other parts share this material but animate in part space, not room space.
@@ -197,6 +202,13 @@ namespace Overtime
             var finish = new MaterialPropertyBlock();
             finish.SetFloat("_Directorate",1f);
             shellRenderer.SetPropertyBlock(finish);
+            if(_office!=null){
+                // Keep side-access collision/ramps and interactive objects; retire the previous surface art, not their physics.
+                shellRenderer.enabled=false;
+                foreach(var txt in _surround.GetComponentsInChildren<TMP_Text>(true))txt.enabled=false;
+                _office.SolidArt(fixtures);_office.SolidArt(_surround);if(Lounge)_office.LobbyFinish(_surround);if(_gallery)_office.SolidArt(_gallery.transform);
+                if(Lounge)_office.Place("DoorPair", new Vector3(0,0,_length-.35f),0,new Vector3(_room.SocketOpening.x/2.4f,_room.SocketOpening.y/2.6f,1));
+            }
             MeridianSpatialAudio.AttachRoom(_director,_room,_identity,_side,_halfWidth,_roof,_length,_plan);
             _mesh = null;
             _occupied.Clear();
@@ -236,6 +248,17 @@ namespace Overtime
 
         private void Structure()
         {
+            if(_office != null)
+            {
+                _office.Authored(_halfWidth,_roof,_length,_room.SocketOpening.x,_room.SocketOpening.y,_gallery,_plan);
+                for(int sign=-1;sign<=1;sign+=2){
+                    Vector3 foot=new Vector3(sign*(_halfWidth-.65f),0,sign<0?_length*.28f:_length*.73f);
+                    if(!Intersects(_occupied,new Bounds(foot+Vector3.up*.83f,new Vector3(1.05f,1.66f,1.1f))) &&
+                       !Intersects(_clearance,new Bounds(foot+Vector3.up*.83f,new Vector3(1.25f,1.66f,1.4f))))
+                        _office.PlaceGroundedPlanter(foot,sign*19,Vector3.one,gameObject.layer);
+                }
+                return;
+            }
             var w = _halfWidth;
             var h = _roof;
             var l = _length;

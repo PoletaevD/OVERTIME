@@ -35,6 +35,7 @@ namespace Overtime
     {
         internal const float ThermicInterval = 0.34f;
         internal const int ThermicTicks = 3;
+        internal const float ArcSecondaryFraction = .50f;
         internal const float StasisCooldown = 3.25f;
         internal const float EchoDelay = 0.62f;
         private const float Clearance = 0.055f;
@@ -49,9 +50,27 @@ namespace Overtime
         private readonly RaycastHit[] _hits = new RaycastHit[48];
         private readonly Collider[] _overlaps = new Collider[24];
         private readonly WeaponModVisuals _visuals;
+        private AmmoStatusInk _statusInk;
         private int _active, _visible;
 
         internal int ActiveCount => _active;
+
+        internal bool HasStasisOn(ICombatDamageable target)
+        {
+            if (target == null || !target.Health.Alive) return false;
+            foreach (var effect in _live)
+                if (effect.Active && effect.Payload == WeaponPayload.Stasis && ReferenceEquals(effect.Target, target)) return true;
+            return false;
+        }
+
+        internal float ThermicRemaining(ICombatDamageable target)
+        {
+            if (target == null || !target.Health.Alive) return 0f;
+            foreach (var effect in _live)
+                if (effect.Active && effect.Payload == WeaponPayload.Thermic && ReferenceEquals(effect.Target, target))
+                    return effect.Timer.TimeRemaining;
+            return 0f;
+        }
 
         internal WeaponModEffects(TemporalDirector director, int historySize)
         {
@@ -61,7 +80,7 @@ namespace Overtime
             _visuals = new WeaponModVisuals(director.transform, VisualCapacity);
         }
 
-        internal void Contact(WeaponPayload payload, float magnitude, ICombatDamageable target, Collider collider, Vector3 point, Vector3 normal, Vector3 incoming, float damage)
+        internal void Contact(WeaponPayload payload, float magnitude, ICombatDamageable target, Collider collider, Vector3 point, Vector3 normal, Vector3 incoming, float damage, WeaponModTier tier = WeaponModTier.I)
         {
             if (!_director.CanDamageWorld || collider == null || collider.TryGetComponent<CombatShield>(out _) ||
                 payload is WeaponPayload.None or WeaponPayload.Cryo || target == null || damage <= 0f)
@@ -79,7 +98,7 @@ namespace Overtime
             switch (payload)
             {
                 case WeaponPayload.Thermic:
-                    if (target.Health.Alive && Insert(payload, target, collider, origin, Mathf.Min(12f, damage * Mathf.Clamp(magnitude, 0.35f, 0.45f) / ThermicTicks), 0f, ThermicInterval, ThermicTicks))
+                    if (target.Health.Alive && Insert(payload, target, collider, origin, Mathf.Min(12f, damage * Mathf.Clamp(magnitude, 0.35f, WeaponModTiers.ByRank(tier,.45f,.57f,.70f)) / ThermicTicks), 0f, ThermicInterval, ThermicTicks))
                     {
                         Publish(payload, WeaponModStage.Applied, origin, 0.24f);
                     }
@@ -88,23 +107,26 @@ namespace Overtime
                     if (target.Health.Alive && target is (SecurityEnemy or ExecutorBossController) &&
                         Insert(payload, target, collider, origin, 0f, 0f, StasisCooldown, 1))
                     {
-                        var duration = Mathf.Clamp(magnitude, 1.7f, 2.1f);
+                        var duration = Mathf.Clamp(magnitude, 1.7f, WeaponModTiers.ByRank(tier,2.1f,2.36f,2.60f));
                         if (target is SecurityEnemy enemy)
                         {
-                            enemy.ApplyChill(duration);
+                            enemy.ApplyChill(duration, WeaponPayload.Stasis);
                         }
                         else if (target is ExecutorBossController boss)
                         {
-                            boss.ApplyChill(duration);
+                            boss.ApplyChill(duration, WeaponPayload.Stasis);
                         }
 
                         Publish(payload, WeaponModStage.Applied, origin, 0.38f);
                     }
                     break;
                 case WeaponPayload.Arc:
-                    if (FindNext(origin.Position, target, Mathf.Clamp(magnitude, 4.5f, 6f), null, out var link))
+                    if (target is (SecurityEnemy or ExecutorBossController) &&
+                        FindNext(origin.Position, target, Mathf.Clamp(magnitude, 4.5f, WeaponModTiers.ByRank(tier,6f,7.25f,8.50f)), null, out var link))
                     {
-                        if (SecondaryHit(link.Target, link.Hit, link.Point, Mathf.Min(30f, damage * 0.38f), payload) > 0f)
+                        // This dose is half of the already-resolved primary body hit. The recipient
+                        // still resolves its own one armor/protection gate, and cannot fire another arc.
+                        if (SecondaryHit(link.Target, link.Hit, link.Point, damage * ArcSecondaryFraction, payload) > 0f)
                         {
                             Publish(payload, WeaponModStage.Discharged, new SurfacePoint(null, point, outward), 0.20f, link.Point);
                         }
@@ -114,7 +136,7 @@ namespace Overtime
                     Publish(payload, WeaponModStage.Applied, new SurfacePoint(null, point, outward), 0.23f, origin.Position + incoming * 0.5f);
                     break;
                 case WeaponPayload.Echo:
-                    if (Insert(payload, target, collider, origin, Mathf.Min(48f, damage * 0.52f), Mathf.Clamp(magnitude, 2.4f, 3.2f), EchoDelay, 1))
+                    if (Insert(payload, target, collider, origin, Mathf.Min(48f, damage * 0.52f), Mathf.Clamp(magnitude, 2.4f, WeaponModTiers.ByRank(tier,3.20f,3.85f,4.50f)), EchoDelay, 1))
                     {
                         Publish(payload, WeaponModStage.Applied, origin, EchoDelay);
                     }
@@ -404,11 +426,49 @@ namespace Overtime
             }
 
             _visuals.Clear();
+            _statusInk?.Clear();
         }
 
         internal void Present()
         {
-            _visuals.Present(_cues, _visible, _director.PlayerAim, _director.ReducedMotion);
+            var view = _director.PlayerAim;
+            var reduced = _director.ReducedMotion;
+            _visuals.Present(_cues, _visible, view, reduced);
+            _statusInk?.Begin(view);
+            var actors = _director.WorldActors;
+            for (var i = 0; i < actors.Count; i++)
+            {
+                if (_statusInk != null && _statusInk.VisibleOwners >= AmmoStatusInk.MaximumOwners) break;
+                if (actors[i] is not ICombatDamageable owner || !actors[i].isActiveAndEnabled || !owner.Health.Alive) continue;
+                float chill;
+                WeaponPayload kind;
+                Collider body;
+                switch (actors[i])
+                {
+                    case SecurityEnemy { EncounterReady: true } enemy:
+                        chill = enemy.ChillRemaining;
+                        kind = enemy.ChillInk;
+                        body = enemy.Body;
+                        break;
+                    case ExecutorBossController boss when boss.State.Started:
+                        chill = boss.ChillRemaining;
+                        kind = boss.ChillInk;
+                        body = boss.BlastHitbox(view.origin);
+                        break;
+                    default: continue;
+                }
+                var burn = _active > 0 ? ThermicRemaining(owner) : 0f;
+                if (chill <= 0f && burn <= 0f || body == null || !body.enabled) continue;
+                var at = body.bounds;
+                var up = actors[i].transform.up;
+                var e = at.extents;
+                var half = Vector3.Dot(new Vector3(Mathf.Abs(up.x), Mathf.Abs(up.y), Mathf.Abs(up.z)), e);
+                var width = Mathf.Max(.26f, Mathf.Min(e.x, e.z));
+                _statusInk ??= AmmoStatusInk.Create(_director.transform);
+                if (_statusInk.VisibleOwners == 0) _statusInk.Begin(view);
+                _statusInk.Mark(at.center, up, half, width, owner.RewardId, kind, chill, burn, view, reduced);
+            }
+            _statusInk?.Commit();
         }
 
         private struct Effect
@@ -507,6 +567,7 @@ namespace Overtime
         }
 
         internal bool Active => _count > 0;
+        internal float TimeRemaining => Active ? Mathf.Max(0f, _remaining + (_count - 1) * _interval) : 0f;
 
         internal bool Advance(float step)
         {

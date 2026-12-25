@@ -13,7 +13,7 @@ namespace Overtime.Editor
         internal const string Help =
             "status    rooms    room <number> [branch]    boss 1|2|registrar    next    retry    clear\n" +
             "chrono [amount]    heal    drop med|chrono    reward    perks    perk <id>\n" +
-            "templates    test <id> [variant]    weapons    equip <name> [rarity] [sight only]    help\n" +
+            "crossfire    templates    test <id> [variant]    weapons    equip <name> [rarity] [sight only]    help\n" +
             "Count from 1. Try: test tactical   Р Р†Р вЂљРЎС›   equip Severance Epic   Р Р†Р вЂљРЎС›   perk ExtendedBattery";
 
         internal static string Execute(string line)
@@ -92,6 +92,9 @@ namespace Overtime.Editor
                     }
 
                     return "That boss is not part of this route.";
+                case "crossfire" when args.Length == 1:
+                    return Result(route.DebugTravelCrossfire(),
+                        "Queued: Dispatch / Split Angle. Right load wall to ceiling, or west steps to gallery. Try the other route with retry.");
                 case "next" when args.Length == 1:
                     return Result(route.DebugNextRoom(), "Next room queued.");
                 case "test" when args.Length == 2 || args.Length == 3:

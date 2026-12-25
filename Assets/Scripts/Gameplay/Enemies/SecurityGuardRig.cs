@@ -103,6 +103,13 @@ namespace Overtime
             var vertical = Vector3.Dot(aim, transform.up);
             var pitch = -Mathf.Atan2(vertical, Vector3.ProjectOnPlane(aim, transform.up).magnitude) * Mathf.Rad2Deg;
             _chest.rotation = Quaternion.AngleAxis(pitch * 0.38f, right) * Quaternion.AngleAxis(16f, transform.up) * chestRotation;
+            var lean = state.Cover.Offset;
+            if (lean.sqrMagnitude > .0001f)
+            {
+                _chest.position += lean * .76f;
+                var signedLean = Vector3.Dot(lean, transform.right);
+                _chest.rotation = Quaternion.AngleAxis(-signedLean * 32f, transform.forward) * _chest.rotation;
+            }
 
             var progress = state.ReloadRemaining > 0f ? 1f - state.ReloadRemaining / weapon.Definition.Tuning.Reload : 0f;
             var reloadPose = EaseWindow(progress, 0f, 0.22f, 0.75f, 1f);

@@ -138,6 +138,7 @@ namespace Overtime
                 director.PublishImpact(new ProjectileImpact(point, -offset.normalized, result, weak, result.Absorbed, true, melee: true));
             }
 
+            TemporalDestructionRoom.Knife(director, aim, range, damage, player);
             effects?.ResolveMelee(aim, hits, director, damage);
         }
 

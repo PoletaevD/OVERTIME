@@ -3,12 +3,15 @@ using UnityEngine;
 
 namespace Overtime
 {
-    internal sealed class TemporalProjectileEmitter : TemporalActor
+    internal sealed partial class TemporalProjectileEmitter : TemporalActor
     {
         private const int MaxCollisionIterations = 6;
         private const float SurfaceSkin = 0.004f;
         private const float GoldenAngle = 2.39996323f;
         private const float ReticleStartAdvance = 0.015f;
+        internal const float ArcRoundBowStart = .72f;
+        internal const float ArcRoundBowEnd = 7.3f;
+        internal const float ArcRoundBowRise = .20f;
 
         [SerializeField] private Transform[] _projectiles;
         [SerializeField] private bool _automatic = true;
@@ -36,7 +39,10 @@ namespace Overtime
         private float _untilEmission;
         private uint _generation;
         private int _activeCount;
+        private CustodyChain _legendaryCustody;
 
+        internal bool IsHostileCombatPool(TemporalDirector director) =>
+            !_automatic && !_playerPool && _combatDirector == director;
         internal uint Generation => _generation;
         internal int PoolCapacity => _projectiles.Length;
 
@@ -57,6 +63,15 @@ namespace Overtime
         }
 
         internal int ActiveCount => _activeCount;
+
+        // Shared audiovisual presentation only. Does not spawn a shot, spend
+        // ammunition, hit targets, or touch weapon modifiers and kill credit.
+        internal void ShowRestructuringBurst(Vector3 point, Vector3 up, float radius = ArcProfile.FuseRadius)
+        {
+            if (_arcSignals == null) return;
+            _arcSignals.Show(ArcWorldSignals.Effect.Fuse, point, point, up, radius);
+            _combatDirector.PublishArcCue(ArcCue.RestructuringBurst, point);
+        }
 
         internal override void Initialize(int capacity)
         {
@@ -119,6 +134,7 @@ namespace Overtime
             _untilEmission = _interval;
             _generation = 0;
             _activeCount = 0;
+            _legendaryCustody = default;
             for (var slot = 0; slot < _live.Length; slot++)
             {
                 _live[slot] = default;
@@ -134,6 +150,7 @@ namespace Overtime
         {
             _arcSignals?.Advance(step);
             _surfaceEffects?.Advance(step);
+            _legendaryCustody.Tick(step);
             SimulateFlight(step, true);
         }
 
@@ -146,12 +163,18 @@ namespace Overtime
                 var arc = projectile.Ballistics.Arc;
                 if (!projectile.Active || (arc != ArcKind.None) != arcOnly)
                     continue;
+                var flightStep = step;
+                if (projectile.WarrantFreezeRemaining > 0f)
+                {
+                    flightStep = ConsumeWarrantFreeze(ref projectile, step);
+                    if (flightStep <= 0f) continue;
+                }
 
                 // A queued echo occupies its own ordinary pool slot. There is no separate spawn
                 // after rewind, no delayed job, and no path stretching from the current shooter.
                 if (projectile.ArcDelay > 0f)
                 {
-                    projectile.ArcDelay = Mathf.Max(0f, projectile.ArcDelay - step);
+                    projectile.ArcDelay = Mathf.Max(0f, projectile.ArcDelay - flightStep);
                     if (projectile.ArcDelay > .00001f) continue;
                     projectile.ArcDelay = 0f;
                     if (!ArcOriginClear(projectile.Position, projectile.Radius, projectile.Layers, projectile.Owner))
@@ -161,8 +184,11 @@ namespace Overtime
                         Apply(slot);
                         continue;
                     }
+                    AssignBodyLock(ref projectile); // Historical echo acquires only when this physical bolt exists.
                     _arcSignals.Show(ArcWorldSignals.Effect.Echo, projectile.Position, projectile.Position, projectile.Direction);
                     _combatDirector.PublishArcCue(ArcCue.OvertimeEcho, projectile.Position);
+                    if(projectile.Ballistics.Signature == WeaponSignature.Carryover)
+                        LegendarySkinRig.Witness(projectile.LegendaryWeaponInstanceId, WeaponSignature.Carryover);
                     Apply(slot, true);
                     continue;
                 }
@@ -172,12 +198,12 @@ namespace Overtime
                 var payloadArmed = projectile.PayloadArmed;
                 if (projectile.Ballistics.Acceleration > 0f)
                 {
-                    projectile.Speed = Mathf.Min(projectile.InitialSpeed * 2.35f, projectile.Speed + projectile.InitialSpeed * projectile.Ballistics.Acceleration * step);
+                    projectile.Speed = Mathf.Min(projectile.InitialSpeed * 2.35f, projectile.Speed + projectile.InitialSpeed * projectile.Ballistics.Acceleration * flightStep);
                 }
 
                 // Only world ticks reach this branch. Direction and speed live in the captured
                 // projectile: resuming from a rewind continues the same arc without a second clock.
-                var dt = Mathf.Min(step, projectile.Remaining);
+                var dt = Mathf.Min(flightStep, projectile.Remaining);
                 if (arc == ArcKind.Fuse && !projectile.Settled)
                 {
                     var velocity = projectile.Direction * projectile.Speed + Physics.gravity * (ArcProfile.FuseGravityScale * dt);
@@ -198,15 +224,24 @@ namespace Overtime
                 }
                 if (_combatDirector != null)
                 {
-                    AdvanceProjectile(ref projectile, distance);
+                    if (projectile.Lock.Active && distance > 0f &&
+                        (projectile.Lock.Target != null ? projectile.SegmentDistance + distance >= projectile.Lock.Trigger
+                            : projectile.SegmentDistance < projectile.Lock.Curve.Start + projectile.Lock.Curve.Span))
+                        AdvanceBodyLock(ref projectile,distance);
+                    else if (projectile.ArcRoundAxis.sqrMagnitude > .5f && distance > 0f &&
+                        projectile.SegmentDistance < ArcRoundBowEnd &&
+                        projectile.SegmentDistance + distance > ArcRoundBowStart)
+                        AdvanceArcRound(ref projectile, distance);
+                    else
+                        AdvanceProjectile(ref projectile, distance);
                 }
                 else
                 {
                     Travel(ref projectile, distance);
                 }
 
-                projectile.Remaining = Mathf.Max(0f, projectile.Remaining - step);
-                if (arc == ArcKind.Fuse && !projectile.Hit)
+                projectile.Remaining = Mathf.Max(0f, projectile.Remaining - flightStep);
+                if (arc == ArcKind.Fuse && !projectile.FuseSide && !projectile.Hit)
                 {
                     if (projectile.Remaining <= .00001f || projectile.Range <= 0f)
                     {
@@ -258,6 +293,17 @@ namespace Overtime
                 Drone = drone,
                 Owner = owner,
                 Layers = layers
+            });
+        }
+
+        internal bool TryLaunchOverstamp(Vector3 origin, Vector3 direction, float range, float radius, int damage, Transform owner)
+        {
+            return TryLaunch(new Projectile
+            {
+                Position = origin, Direction = direction, Speed = SecurityEnemy.OverstampSpeed,
+                Remaining = range / SecurityEnemy.OverstampSpeed, Range = range,
+                Radius = radius, Damage = damage, Owner = owner, Layers = _impactLayers,
+                Overstamp = true
             });
         }
 
@@ -339,8 +385,11 @@ namespace Overtime
             return true;
         }
 
-        internal bool TryLaunchVolley(Ray aim, Vector3 aimUp, Vector3 muzzleOffset, float speed, float lifetime, float range, float radius, float damage, int layers, bool charged, bool hypervelocity, in ProjectileBallistics ballistics, int pellets, float spread, float twinDamage, float twinOffset, float fanSpread = 0f, Vector3? visualMuzzle = null)
+        internal bool TryLaunchVolley(Ray aim, Vector3 aimUp, Vector3 muzzleOffset, float speed, float lifetime, float range, float radius, float damage, int layers, bool charged, bool hypervelocity, in ProjectileBallistics ballistics, int pellets, float spread, float twinDamage, float twinOffset, float fanSpread = 0f, Vector3? visualMuzzle = null, WeaponModTier fanTier = WeaponModTier.I)
         {
+            // Single entry point: retain the percentage for pellets, echo, split,
+            // shields/banks and damage-derived statuses, even when no target is found.
+            if (_playerPool && ballistics.MagneticGuidance > 0f) damage *= SmartAmmoDamage;
             var twinCount = twinDamage > 0f ? 1 : 0;
             var regularCount = pellets + twinCount + (fanSpread > 0f ? 2 : 0);
             var arc = ArcProfile.Read(ballistics.Weapon);
@@ -377,6 +426,7 @@ namespace Overtime
                 Charged = charged,
                 Hypervelocity = hypervelocity,
                 Ballistics = ballistics,
+                LegendaryWeaponInstanceId = ballistics.SignatureInstanceId,
                 Retention = 1f,
                 Penetrations = ballistics.PenetrationsFor(false),
                 Ricochets = ballistics.RicochetLimit,
@@ -398,11 +448,18 @@ namespace Overtime
                     projectile.Direction = history.Aim.direction;
                     projectile.ArcUp = ArcProfile.SafeUp(projectile.Direction, history.Up);
                     projectile.Damage = damage * ArcProfile.EchoSecondary;
-                    projectile.ArcDelay = ArcProfile.EchoDelay;
+                    projectile.ArcDelay = EchoLaunchDelay(ballistics.Signature);
                     projectile.IsEcho = true;
+                    projectile.ArcRoundAxis = default;
                     projectile.PayloadArmed = false;
                     projectile.ChillArmed = false;
-                    projectile.Penetrations = ballistics.PenetrationsFor(false);
+                    projectile.MagneticBend = 0f;
+                    projectile.Lock = default;
+                    projectile.Penetrations = ballistics.PenetrationsFor(false, allowPerk: false);
+                    projectile.Ricochets = ballistics.RicochetLimit - ballistics.PerkRicochets;
+                    projectile.PerkRicochets = 0;
+                    projectile.CornerOfficeSpent = projectile.Split = projectile.BlastSpent = true;
+                    projectile.CommandSpent = true;
                     projectile.VisualMuzzleOffset = Vector3.zero;
                     projectile.VisualJoinDistance = 0f;
                     LaunchAt(slot, projectile);
@@ -411,23 +468,50 @@ namespace Overtime
                     continue;
                 }
 
-                projectile.PayloadArmed = next == 0 && ballistics.Payload is not (WeaponPayload.None or WeaponPayload.Cryo);
-                projectile.ChillArmed = arc.Kind == ArcKind.None || next == 0;
-                projectile.Penetrations = ballistics.PenetrationsFor(projectile.PayloadArmed);
+                var main = next == 0;
+                projectile.LegendaryWeaponInstanceId = main ? ballistics.SignatureInstanceId : 0;
+                // Native shotgun pellets retain their existing perk behavior; fan,
+                // twin, delayed echo and split branches never duplicate that spend.
+                var authored = next < pellets;
+                projectile.PayloadArmed = main && ballistics.Payload is not (WeaponPayload.None or WeaponPayload.Cryo);
+                projectile.ChillArmed = main && ballistics.ChillSeconds > 0f;
+                projectile.MagneticBend = 0f;
+                projectile.Penetrations = ballistics.PenetrationsFor(projectile.PayloadArmed, authored);
+                projectile.Ricochets = ballistics.RicochetLimit - (authored ? 0 : ballistics.PerkRicochets);
+                projectile.PerkRicochets = authored ? ballistics.PerkRicochets : 0;
+                projectile.CornerOfficeSpent = projectile.BlastSpent = !main;
+                projectile.Split = !main && !(authored && ballistics.Signature == WeaponSignature.FloorManager);
+                projectile.CommandSpent = !main;
+                projectile.FusePassed = false;
+                projectile.FuseSide = arc.Kind == ArcKind.Fuse && !main;
+                if(projectile.FuseSide)
+                {
+                    projectile.Penetrations=projectile.Ricochets=projectile.PerkRicochets=0;
+                    projectile.Radius=radius*.58f;
+                    projectile.Remaining=Mathf.Min(lifetime,ArcProfile.FuseDuration*.69f);
+                }
                 if (next < pellets)
                 {
-                    projectile.Direction = PelletDirection(pattern, next, pellets, spread);
-                    projectile.Damage = arc.Kind == ArcKind.Echo ? damage * ArcProfile.EchoPrimary : damage;
+                    projectile.Direction = ballistics.Signature == WeaponSignature.FloorManager
+                        ? FloorManagerDirection(pattern, next, spread, ballistics.SignatureAimed)
+                        : PelletDirection(pattern, next, pellets, spread);
+                    projectile.Damage = arc.Kind == ArcKind.Echo ? damage * ArcProfile.EchoPrimary : arc.Kind==ArcKind.Fuse && fanSpread > 0f ? damage*.62f : damage;
                 }
                 else
                 {
                     var duplicate = next == pellets && twinCount > 0;
                     var yaw = duplicate ? twinOffset : next == regularCount - 1 ? fanSpread : -fanSpread;
                     projectile.Direction = pattern * (Quaternion.Euler(duplicate ? -twinOffset * 0.5f : 0f, yaw, 0f) * Vector3.forward);
-                    projectile.Damage = damage * (duplicate ? twinDamage : 0.55f);
+                    projectile.Damage = damage * (projectile.FuseSide ? WeaponModTiers.FanSideDamage(fanTier,true)
+                        : duplicate ? twinDamage : WeaponModTiers.FanSideDamage(fanTier,false));
                 }
 
                 if (arc.Kind != ArcKind.None) projectile.ArcUp = ArcProfile.SafeUp(projectile.Direction, aimUp);
+                // Only the authored, Arc-armed round; don't multiply the bend and chain by
+                // pellet count, twin copies, split children or the delayed OVERTIME echo.
+                projectile.ArcRoundAxis = main && projectile.PayloadArmed && ballistics.Payload == WeaponPayload.Arc
+                    ? Vector3.ProjectOnPlane(aimUp, projectile.Direction).normalized : default;
+                AssignBodyLock(ref projectile);
 
                 if (projectile.VisualMuzzleOffset != Vector3.zero)
                 {
@@ -474,12 +558,13 @@ namespace Overtime
                 Layers = Physics.DefaultRaycastLayers,
                 RoomExclusions = excluded,
                 PiercingKnifeWave = piercing,
+                ArcUp = piercing ? _combatDirector.ControlledPlayer.AimUp : default,
                 Ballistics = new ProjectileBallistics(WeaponId.Directive, 1, 0, 0f, 0f, 0f, 0f, 0f, 0f, melee: true),
                 Retention = 1f
             });
         }
 
-        internal void Explode(Vector3 center, float radius, float damage, Transform owner, bool melee, ICombatDamageable excluded = null, ProjectileTargets targets = default)
+        internal void Explode(Vector3 center, float radius, float damage, Transform owner, bool melee, ICombatDamageable excluded = null, ProjectileTargets targets = default, Collider directEnvironment = null)
         {
             _combatDirector.PublishImpact(new ProjectileImpact(center, Vector3.up, default, false, false, true, melee: melee, explosion: true));
             foreach (var actor in _combatDirector.WorldActors)
@@ -516,26 +601,54 @@ namespace Overtime
                     _combatDirector.PublishImpact(new ProjectileImpact(sample, -delta.normalized, result, weak, result.Absorbed, true, melee: melee, executorContact: target is ExecutorBossController));
                 }
             }
+            TemporalDestructionRoom.Blast(_combatDirector, center, radius, damage, owner, directEnvironment);
         }
 
         private void Split(int slot)
         {
             ref var parent = ref _live[slot];
             parent.Split = true;
-            if (PoolCapacity - ActiveCount < 2)
+            var arc = ArcProfile.Read(parent.Ballistics.Weapon);
+            if (PoolCapacity - ActiveCount < 2 || arc.Kind != ArcKind.None && CountArc(arc.Kind) + 2 > arc.ActiveLimit)
             {
                 return;
             }
 
-            parent.Damage *= 0.55f;
-            parent.Radius *= 0.72f;
-            parent.BlastSpent = true;
-            var frame = Quaternion.LookRotation(parent.Direction);
+            if (parent.Ballistics.Signature == WeaponSignature.FloorManager)
+            {
+                SplitFloorManager(slot, ref parent);
+                return;
+            }
+
+            var fuse=arc.Kind==ArcKind.Fuse;
+            var fullDamage=parent.Damage;
+            parent.Damage *= fuse?.64f:.55f;
+            parent.Radius *= fuse?1f:.72f;
+            var tangent = (parent.Direction+parent.Lock.Curve.Slope(parent.SegmentDistance)).normalized;
+            var frame = Quaternion.LookRotation(parent.Lock.Curve.Valid ? tangent : parent.Direction);
             var child = parent;
             child.VisualJoinDistance = 0f;
-            child.Direction = frame * (Quaternion.Euler(0f, -10f, 0f) * Vector3.forward);
+            child.ArcRoundAxis = default;
+            child.LegendaryWeaponInstanceId = 0;
+            child.MagneticBend = 0f;
+            child.Lock = default; // Do not seed independent targeting on split children.
+            child.PayloadArmed = child.ChillArmed = false;
+            child.BlastSpent = child.CornerOfficeSpent = child.CommandSpent = true;
+            child.Penetrations = child.Ricochets = child.PerkRicochets = 0;
+            var tier = parent.Ballistics.SplitTier;
+            child.Damage *= WeaponModTiers.SplitStrength(tier);
+            if(fuse)
+            {
+                child.FuseSide=true;
+                child.FusePassed=false;
+                child.Damage=fullDamage*.18f*WeaponModTiers.SplitStrength(tier);
+                child.Radius=parent.Radius*.58f;
+                child.Remaining=Mathf.Min(child.Remaining,ArcProfile.FuseDuration*.62f);
+            }
+            var angle = WeaponModTiers.SplitAngle(tier);
+            child.Direction = frame * (Quaternion.Euler(0f, -angle, 0f) * Vector3.forward);
             TryLaunch(child);
-            child.Direction = frame * (Quaternion.Euler(0f, 10f, 0f) * Vector3.forward);
+            child.Direction = frame * (Quaternion.Euler(0f, angle, 0f) * Vector3.forward);
             TryLaunch(child);
             Apply(slot, true);
         }
@@ -577,7 +690,72 @@ namespace Overtime
             Apply(slot, true);
         }
 
+        internal static float ArcRoundBow(float distance)
+        {
+            var u = Mathf.Clamp01((distance - ArcRoundBowStart) / (ArcRoundBowEnd - ArcRoundBowStart));
+            var shoulder = u * (1f - u);
+            return ArcRoundBowRise * 16f * shoulder * shoulder;
+        }
+
+        internal static float ArcRoundBowSlope(float distance)
+        {
+            var u = Mathf.Clamp01((distance - ArcRoundBowStart) / (ArcRoundBowEnd - ArcRoundBowStart));
+            return ArcRoundBowRise * 32f / (ArcRoundBowEnd - ArcRoundBowStart) * u * (1f - u) * (1f - 2f * u);
+        }
+
+        private void AdvanceArcRound(ref Projectile projectile, float distance)
+        {
+            var direction = projectile.Direction;
+            var entrySpeed = projectile.Speed;
+            var slices = Mathf.Clamp(Mathf.CeilToInt(distance / .75f), 1, 4);
+            var step = distance / slices;
+            var collisions = MaxCollisionIterations;
+            var unspent = distance;
+            for (var i = 0; i < slices + 2 && unspent > .000001f &&
+                 projectile.Active && !projectile.Settled && collisions > 0; i++)
+            {
+                if (projectile.ArcRoundAxis.sqrMagnitude < .5f)
+                {
+                    // A real bank terminates the first leg. Its remaining budget and direction
+                    // are those already produced by the native collision handler.
+                    if (entrySpeed > 0f && projectile.Speed < entrySpeed) unspent *= projectile.Speed / entrySpeed;
+                    AdvanceProjectile(ref projectile, Mathf.Min(projectile.Range, unspent), 1f, ref collisions);
+                    return;
+                }
+                var from = projectile.SegmentDistance;
+                var span = Mathf.Min(projectile.Range, Mathf.Min(unspent, step));
+                // End a cast exactly at entry / exit of the bow. At high speed a swept chord
+                // reaching beyond .72 m must not pull the first section away from its old line.
+                if (from + .000001f < ArcRoundBowStart && from + span > ArcRoundBowStart)
+                    span = ArcRoundBowStart - from;
+                else if (from + .000001f < ArcRoundBowEnd && from + span > ArcRoundBowEnd)
+                    span = ArcRoundBowEnd - from;
+                unspent -= span;
+                var bend = ArcRoundBow(from + span) - ArcRoundBow(from);
+                if (Mathf.Abs(bend) <= .0000001f)
+                {
+                    AdvanceProjectile(ref projectile, span, 1f, ref collisions);
+                    continue;
+                }
+                var delta = direction * span + projectile.ArcRoundAxis * bend;
+                var length = delta.magnitude;
+                if (length <= .00001f) break;
+                projectile.Direction = delta / length;
+                AdvanceProjectile(ref projectile, length, span / length, ref collisions);
+                // Direction remains the existing authoritative launch/ballistic axis for
+                // the next tick. Collision already saw the true incoming chord.
+                if (projectile.ArcRoundAxis.sqrMagnitude > .5f)
+                    projectile.Direction = direction;
+            }
+        }
+
         private void AdvanceProjectile(ref Projectile projectile, float distance)
+        {
+            var collisions = MaxCollisionIterations;
+            AdvanceProjectile(ref projectile, distance, 1f, ref collisions);
+        }
+
+        private void AdvanceProjectile(ref Projectile projectile, float distance, float axialScale, ref int collisions)
         {
             var layers = projectile.Layers;
             var capsule = _combatDirector.PlayerCapsule;
@@ -586,15 +764,16 @@ namespace Overtime
                 layers |= 1 << capsule.gameObject.layer;
             }
 
-            for (var iteration = 0; iteration < MaxCollisionIterations && distance > 0f; iteration++)
+            while (collisions > 0 && distance > 0f)
             {
                 if (!FindImpact(projectile, distance, layers, out var collider, out var point, out var normal, out var travelled))
                 {
-                    Travel(ref projectile, distance);
+                    Travel(ref projectile, distance, axialScale);
                     return;
                 }
 
-                Travel(ref projectile, travelled);
+                collisions--;
+                Travel(ref projectile, travelled, axialScale);
                 distance -= travelled;
                 var beforeSpeed = projectile.Speed;
                 if (!ResolveImpact(ref projectile, capsule, collider, point, normal))
@@ -608,18 +787,24 @@ namespace Overtime
 
                 // A fuse bounce changes its remaining motion budget for this same
                 // fixed step. A disk keeps its speed while retention affects only damage.
+                if (axialScale != 1f && projectile.ArcRoundAxis.sqrMagnitude < .5f && !projectile.Lock.Curve.Valid)
+                {
+                    distance *= axialScale;
+                    axialScale = 1f;
+                }
                 if (beforeSpeed > 0f && projectile.Speed < beforeSpeed)
                     distance *= projectile.Speed / beforeSpeed;
-                distance = Mathf.Min(distance, projectile.Range);
+                distance = Mathf.Min(distance, projectile.Range / axialScale);
             }
         }
 
-        private void Travel(ref Projectile projectile, float distance)
+        private void Travel(ref Projectile projectile, float distance, float axialScale = 1f)
         {
             projectile.Position += projectile.Direction * distance;
-            projectile.Range -= distance;
-            projectile.Travelled += distance;
-            projectile.SegmentDistance += distance;
+            var budget = distance * axialScale;
+            projectile.Range -= budget;
+            projectile.Travelled += budget;
+            projectile.SegmentDistance += budget;
         }
 
         private bool FindImpact(in Projectile projectile, float distance, int layers, out Collider collider, out Vector3 point, out Vector3 normal, out float travelled)
@@ -652,6 +837,9 @@ namespace Overtime
             }
 
             var incoming = projectile.Direction;
+            var bowAxis = projectile.ArcRoundAxis;
+            var magnetic = projectile.Lock.Curve;
+            var arrivalCenter = projectile.Position;
             var segment = projectile.SegmentDistance;
             var join = projectile.VisualJoinDistance;
             var arc = projectile.Ballistics.Arc;
@@ -663,16 +851,31 @@ namespace Overtime
             var pierced = false;
             var reflected = false;
             ICombatDamageable directTarget = null;
-            if (arc == ArcKind.Fuse && _playerPool)
+            if (arc == ArcKind.Fuse && !projectile.FuseSide && _playerPool)
             {
                 var fuseContact = collider.GetComponentInParent<ICombatDamageable>();
                 var fuseShield = collider.TryGetComponent<CombatShield>(out _);
-                RegisterResidue(projectile, collider, point, normal, incoming, segment, join, form, payloadInk, fuseContact, fuseShield);
+                if (!fuseShield && projectile.Penetrations>0 && fuseContact is SecurityEnemy {CanPassContactFuse:true} unprotected)
+                {
+                    // The contact is real, but this charge spends one body pass
+                    // instead of exploding. All colliders of this owner now skip.
+                    projectile.Penetrations--;
+                    projectile.Targets.Add(fuseContact.RewardId);
+                    projectile.FusePassed=true;
+                    _combatDirector.PublishImpact(new ProjectileImpact(point,normal,default,false,false,true,
+                        piercing:true,incoming:incoming,look:form,payloadInk:payloadInk));
+                    projectile.Lock.Target=null;
+                    return true;
+                }
+                RegisterResidue(projectile, collider, point, normal, incoming, segment, join, form, payloadInk, fuseContact, fuseShield, bowAxis: bowAxis, magnetic:magnetic, arrivalCenter:arrivalCenter);
                 return StopOrBankCharge(ref projectile, collider, point, normal);
             }
 
             if (_playerPool)
             {
+                // Only this resolved contact, after the fuse's deferred-contact branch.
+                TemporalDestructionRoom.Impact(_combatDirector, collider, point, normal, incoming,
+                    projectile.Ballistics.DamageAtDistance(projectile.Damage, projectile.Travelled) * projectile.Retention);
                 if (collider.TryGetComponent<CombatShield>(out var shield))
                 {
                     shielded = true;
@@ -682,10 +885,28 @@ namespace Overtime
                 else if (collider.GetComponentInParent<ICombatDamageable>() is { } target)
                 {
                     var baseline = projectile.Ballistics.DamageAtDistance(projectile.Damage, projectile.Travelled) * projectile.Retention;
-                    var amount = projectile.PayloadArmed ? baseline * WeaponModCatalog.DirectMultiplier(projectile.Ballistics.Payload) : baseline;
+                    // On an inherently electric shot Arc owns the next native link, not an independent splash or tax.
+                    var extendedRelay = arc == ArcKind.Command && projectile.PayloadArmed && projectile.Ballistics.Payload == WeaponPayload.Arc;
+                    var rankedChrono = arc == ArcKind.Chrono && projectile.PayloadArmed &&
+                        projectile.Ballistics.Payload == WeaponPayload.Stasis && projectile.Ballistics.PayloadTier != WeaponModTier.I;
+                    var amount = projectile.PayloadArmed && !extendedRelay
+                        ? baseline * WeaponModCatalog.DirectMultiplier(projectile.Ballistics.Payload) : baseline;
                     directTarget = target;
-                    damage = _combatDirector.DamageTarget(target, collider, amount, out weakPoint, projectile.Ballistics.Melee, point);
-                    if (damage.Amount > 0 && projectile.Ballistics.ChillSeconds > 0f && projectile.ChillArmed)
+                    float stockAmount;
+                    // Physical outgoing projectiles only. The knife wave, timed
+                    // echo and contact fuse branches keep their original doses.
+                    if (!projectile.Ballistics.Melee && !projectile.PiercingKnifeWave && !projectile.IsEcho && !projectile.FuseSide)
+                    {
+                        damage = _combatDirector.DamageBallisticTarget(target, collider, amount, point, incoming,
+                            out weakPoint, out stockAmount);
+                    }
+                    else
+                    {
+                        damage = _combatDirector.DamageTarget(target, collider, amount, out weakPoint,
+                            projectile.Ballistics.Melee, point);
+                        stockAmount = damage.PreciseAmount;
+                    }
+                    if (damage.PreciseAmount > 0f && !damage.Absorbed && projectile.Ballistics.ChillSeconds > 0f && projectile.ChillArmed)
                     {
                         if (target is SecurityEnemy enemy)
                         {
@@ -696,21 +917,41 @@ namespace Overtime
                             boss.ApplyChill(projectile.Ballistics.ChillSeconds);
                         }
                     }
-                    if (damage.Amount > 0 && projectile.PayloadArmed)
+                    if (damage.PreciseAmount > 0f && !damage.Absorbed && projectile.PayloadArmed)
                     {
                         projectile.PayloadArmed = false;
-                        _combatDirector.WeaponModEffects?.Contact(projectile.Ballistics.Payload, projectile.Ballistics.PayloadStrength,
-                            target, collider, point, normal, incoming, amount);
+                        if (!extendedRelay && !(arc == ArcKind.Chrono && projectile.Ballistics.Payload == WeaponPayload.Stasis))
+                        {
+                            var payloadDose = projectile.Ballistics.Payload == WeaponPayload.Arc ? stockAmount : amount;
+                            _combatDirector.WeaponModEffects?.Contact(projectile.Ballistics.Payload, projectile.Ballistics.PayloadStrength,
+                                target, collider, point, normal, incoming, payloadDose, projectile.Ballistics.PayloadTier);
+                        }
                     }
 
-                    if (arc == ArcKind.Chrono && damage.Amount > 0f && !damage.Absorbed)
-                        _combatDirector.WeaponModEffects?.Contact(WeaponPayload.Stasis, ArcProfile.ChronoContact,
-                            target, collider, point, normal, incoming, damage.Amount);
+                    if (arc == ArcKind.Chrono && damage.PreciseAmount > 0f && !damage.Absorbed &&
+                        _combatDirector.WeaponModEffects is { } ledger)
+                    {
+                        var warrant = projectile.Ballistics.Signature == WeaponSignature.Warrant && projectile.LegendaryWeaponInstanceId != 0 &&
+                            target is SecurityEnemy && !ledger.HasStasisOn(target);
+                        ledger.Contact(WeaponPayload.Stasis, rankedChrono ? projectile.Ballistics.PayloadStrength : ArcProfile.ChronoContact,
+                            target, collider, point, normal, incoming, damage.PreciseAmount,
+                            rankedChrono ? projectile.Ballistics.PayloadTier : WeaponModTier.I);
+                        if (warrant && ledger.HasStasisOn(target) && target is SecurityEnemy stopped)
+                            ApplyLegendaryWarrant(stopped);
+                    }
 
-                    if (arc == ArcKind.Command && !projectile.CommandSpent && damage.Amount > 0 && target is SecurityEnemy commandSource)
+                    if (arc == ArcKind.Command && !projectile.CommandSpent && damage.PreciseAmount > 0f &&
+                        !damage.Absorbed && target is SecurityEnemy commandSource)
                     {
                         projectile.CommandSpent = true;
-                        Relay(commandSource, point, incoming, projectile, baseline);
+                        Relay(commandSource, point, incoming, projectile, baseline, extendedRelay);
+                    }
+
+                    if (projectile.IsEcho && !projectile.CarryoverSpent && projectile.Ballistics.Signature == WeaponSignature.Carryover &&
+                        damage.Killed && !damage.Absorbed && target is SecurityEnemy victim)
+                    {
+                        projectile.CarryoverSpent = true;
+                        TryLegendaryCarryover(projectile, victim, point, incoming);
                     }
 
                     if (damage.Amount > 0 && !damage.Absorbed && target is not MeridianFracture)
@@ -755,6 +996,8 @@ namespace Overtime
                         if (directTarget != null) projectile.Targets.Add(directTarget.RewardId);
                         _arcSignals.Show(ArcWorldSignals.Effect.Bank, point + normal * .045f, point, normal);
                         _combatDirector.PublishArcCue(ArcCue.SeveranceBounce, point);
+                        if(projectile.Ballistics.Signature == WeaponSignature.CutTheCorner)
+                            LegendarySkinRig.Witness(projectile.LegendaryWeaponInstanceId, WeaponSignature.CutTheCorner);
                         reflected = true;
                     }
                 }
@@ -772,12 +1015,12 @@ namespace Overtime
             if (!shielded && !projectile.BlastSpent && projectile.Ballistics.ExplosionRadius > 0f)
             {
                 projectile.BlastSpent = true;
-                Explode(point + normal * 0.045f, projectile.Ballistics.ExplosionRadius, projectile.Damage * projectile.Retention * 0.65f, projectile.Owner, false, directTarget, projectile.Targets);
+                Explode(point + normal * 0.045f, projectile.Ballistics.ExplosionRadius, projectile.Damage * projectile.Retention * 0.65f, projectile.Owner, false, directTarget, projectile.Targets, collider);
             }
 
             if (_playerPool && !projectile.Ballistics.Melee)
                 RegisterResidue(projectile, collider, point, normal, incoming, segment, join, form, payloadInk, directTarget, shielded || damage.Absorbed,
-                    damage.Amount > 0f && directTarget is SecurityEnemy or MeridianRegistrar or CombatTarget);
+                    damage.Amount > 0f && directTarget is SecurityEnemy or MeridianRegistrar or CombatTarget, bowAxis, magnetic, arrivalCenter);
             _combatDirector.PublishImpact(new ProjectileImpact(point, normal, damage, weakPoint, shielded || damage.Absorbed, _playerPool, reflected, (pierced || projectile.Ballistics.TargetLimit > 1) && damage.Amount > 0, melee: projectile.Ballistics.Melee, incoming: incoming, chilled: damage.Amount > 0 && projectile.Ballistics.ChillSeconds > 0f && projectile.ChillArmed, executorContact: damage.Amount > 0 && directTarget is ExecutorBossController, look: FlightForm(projectile),
                 payloadInk: damage.Amount > 0 && directTarget is not MeridianFracture ? payloadInk : WeaponPayload.None,
                 surface: directTarget == null || directTarget is MeridianFracture ? CombatImpactSurface.At(collider) : ImpactSurface.Unknown,
@@ -786,7 +1029,8 @@ namespace Overtime
         }
 
         private void RegisterResidue(in Projectile projectile, Collider receiver, Vector3 contact, Vector3 normal, Vector3 incoming,
-            float segment, float join, ProjectileFlightVisual.Form form, WeaponPayload payload, ICombatDamageable actor, bool shield, bool actorHit = false)
+            float segment, float join, ProjectileFlightVisual.Form form, WeaponPayload payload, ICombatDamageable actor, bool shield, bool actorHit = false,
+            Vector3 bowAxis = default, BodyLockCurve magnetic=default, Vector3 arrivalCenter=default)
         {
             var surface = !shield && (actor == null || actor is MeridianFracture);
             var authored = actor is MeridianFracture || receiver.TryGetComponent<ExecutorGravityEnvelope>(out _);
@@ -794,7 +1038,10 @@ namespace Overtime
             // Their authored fracture/panel systems own all structural behaviour.
             _surfaceEffects?.Record(receiver, contact, normal, incoming, form, payload,
                 surface ? CombatImpactSurface.At(receiver) : ImpactSurface.Unknown, surface, authored,
-                segment, projectile.VisualMuzzleOffset, join, actorHit);
+                // The native falling fuse already renders a different contact form;
+                // do not present its parabolic path as a long, flat archived wake.
+                segment, projectile.VisualMuzzleOffset, join, actorHit,
+                form == ProjectileFlightVisual.Form.ReformCharge ? default : bowAxis, magnetic, arrivalCenter);
         }
 
         private static bool CanBank(in Projectile projectile, Collider collider, Vector3 normal) =>
@@ -805,9 +1052,12 @@ namespace Overtime
         private static void Bank(ref Projectile projectile, Vector3 point, Vector3 normal, bool surface = true)
         {
             var reflected = Vector3.Reflect(projectile.Direction, normal).normalized;
+            if (surface) reflected = ApplyLegendaryBank(ref projectile, normal, reflected);
             if (projectile.Ballistics.Arc != ArcKind.None)
                 projectile.ArcUp = ArcProfile.ReframeUp(projectile.ArcUp, projectile.Direction, reflected);
             projectile.Direction = reflected;
+            projectile.ArcRoundAxis = default; // Do not start a second bow on a redirect.
+            projectile.Lock = default;
             projectile.Position = point + normal * (projectile.Radius + SurfaceSkin);
             // Spend authored banks first. After that, rank banks are real
             // additional surface contacts and decay independently by 20%.
@@ -818,7 +1068,7 @@ namespace Overtime
             }
             else if (projectile.Ballistics.Arc == ArcKind.Disk)
             {
-                var oldBanks = projectile.Ballistics.RicochetLimit - projectile.Ricochets;
+                var oldBanks = Mathf.Max(0,projectile.Ballistics.RicochetLimit - projectile.Ballistics.PerkRicochets - (projectile.Ricochets - projectile.PerkRicochets));
                 projectile.Retention *= ArcProfile.DiskPower(oldBanks + 1) / ArcProfile.DiskPower(oldBanks);
             }
             else
@@ -829,7 +1079,7 @@ namespace Overtime
             // The synergy is sampled at launch and pays once on the first
             // real surface bank. A body rebound, dud, or another bank never
             // earns a pass. Both debt and budget travel with rewind history.
-            if (surface && projectile.Ballistics.CornerOffice && projectile.Ballistics.Arc != ArcKind.Fuse
+            if (surface && projectile.Ballistics.CornerOffice
                 && !projectile.CornerOfficeSpent)
             {
                 projectile.CornerOfficeSpent = true;
@@ -859,7 +1109,7 @@ namespace Overtime
                 return false;
             }
 
-            if (actor == null && CanBank(projectile, collider, normal))
+            if (!projectile.FusePassed && actor == null && CanBank(projectile, collider, normal))
             {
                 Bank(ref projectile, point, normal);
                 projectile.Speed *= ArcProfile.FuseBounceDamping;
@@ -873,12 +1123,13 @@ namespace Overtime
             var clearance = normal.sqrMagnitude > .5f ? normal : -projectile.Direction;
             projectile.Position = point + clearance * (projectile.Radius + SurfaceSkin);
             projectile.ArcUp = clearance;
-            if (Vector3.Dot(clearance, Vector3.up) < .6f)
+            if (projectile.FusePassed || Vector3.Dot(clearance, Vector3.up) < .6f)
             {
                 Detonate(ref projectile);
                 return false;
             }
             projectile.Settled = true;
+            projectile.Lock = default;
             projectile.SegmentDistance = 0f;
             projectile.VisualJoinDistance = 0f;
             return true;
@@ -921,8 +1172,17 @@ namespace Overtime
                 return;
 
             var color = ArcProfile.Read(WeaponId.Restructuring).Color;
-            _arcSignals.Show(ArcWorldSignals.Effect.Fuse, center, center, projectile.ArcUp);
-            _combatDirector.PublishArcCue(ArcCue.RestructuringBurst, center);
+            ShowRestructuringBurst(center, projectile.ArcUp);
+            if(projectile.Ballistics.Signature == WeaponSignature.RemoteApproval)
+                LegendarySkinRig.Witness(projectile.LegendaryWeaponInstanceId, WeaponSignature.RemoteApproval);
+            // Merge Explosive Core with the real fuse, never emit a second blast.
+            float radius = ArcProfile.FuseRadius + projectile.Ballistics.ExplosionRadius;
+            var payload = projectile.PayloadArmed ? projectile.Ballistics.Payload : WeaponPayload.None;
+            ICombatDamageable best = null;
+            Collider bestBody = null;
+            Vector3 bestPoint = default;
+            float bestDistance = float.PositiveInfinity, bestDamage = 0f;
+            bool cryo = projectile.ChillArmed && projectile.Ballistics.ChillSeconds > 0f;
             var paid = new RoomTargetMask();
             foreach (var actor in _combatDirector.WorldActors)
             {
@@ -942,11 +1202,11 @@ namespace Overtime
                 var sample = actor is SecurityEnemy ? body.bounds.center : body.ClosestPoint(center);
                 var delta = sample - center;
                 var distance = delta.magnitude;
-                if (distance > ArcProfile.FuseRadius || !ArcVisible(center, sample, projectile.Layers, projectile.Owner, target, null, out var first))
+                if (distance > radius || !ArcVisible(center, sample, projectile.Layers, projectile.Owner, target, null, out var first))
                     continue;
 
                 paid.Add(target.RewardId);
-                var amount = projectile.Damage * Mathf.Lerp(1f, .30f, distance / ArcProfile.FuseRadius);
+                var amount = projectile.Damage * WeaponModCatalog.DirectMultiplier(payload) * Mathf.Lerp(1f, .30f, distance / radius);
                 // The frontal guard still covers glancing blast lines past the collider's
                 // lip. It does not protect the back or protect a target through a wall.
                 if (target is SecurityEnemy guard && guard.BlockFrontalImpact(center, amount, _combatDirector.ReducedMotion))
@@ -956,24 +1216,47 @@ namespace Overtime
                 }
                 var hitbox = first != null ? first : body;
                 var result = _combatDirector.DamageTarget(target, hitbox, amount, out var weak, false, sample, color);
+                if ((payload != WeaponPayload.None || cryo) && !result.Absorbed && result.PreciseAmount>0f &&
+                    (target is SecurityEnemy or ExecutorBossController) &&
+                    (best==null || distance<bestDistance-.0001f || Mathf.Abs(distance-bestDistance)<.0001f && target.RewardId<best.RewardId))
+                {
+                    best=target; bestBody=hitbox; bestDistance=distance; bestPoint=sample;
+                    bestDamage=payload==WeaponPayload.Arc?result.PreciseAmount:amount;
+                }
                 if (result.Amount > 0 || result.Absorbed)
                     _combatDirector.PublishImpact(new ProjectileImpact(sample, -delta.normalized, result, weak, result.Absorbed, true,
                         executorContact: target is ExecutorBossController, look: ProjectileFlightVisual.Form.ReformCharge));
             }
+            TemporalDestructionRoom.Blast(_combatDirector, center, radius, projectile.Damage,
+                projectile.Owner, null);
+            if(best==null) return;
+            if(cryo)
+            {
+                if(best is SecurityEnemy enemy) enemy.ApplyChill(projectile.Ballistics.ChillSeconds);
+                else if(best is ExecutorBossController boss) boss.ApplyChill(projectile.Ballistics.ChillSeconds);
+            }
+            else
+                _combatDirector.WeaponModEffects?.Contact(payload,projectile.Ballistics.PayloadStrength,
+                    best,bestBody,bestPoint,(center-bestPoint).normalized,projectile.Direction,bestDamage,projectile.Ballistics.PayloadTier);
         }
 
-        private void Relay(SecurityEnemy source, Vector3 point, Vector3 incoming, in Projectile projectile, float direct)
+        private void Relay(SecurityEnemy source, Vector3 point, Vector3 incoming, in Projectile projectile, float direct, bool extended)
         {
             var origin = point - incoming * .035f;
             var paid = new RoomTargetMask();
             paid.Add(((ICombatDamageable)source).RewardId);
             var color = ArcProfile.Read(WeaponId.ChainOfCommand).Color;
-            for (var hop = 0; hop < ArcProfile.CommandLinks; hop++)
+            var custody = new CustodyChain(source, projectile.LegendaryWeaponInstanceId);
+            var recordsCustody = projectile.Ballistics.Signature == WeaponSignature.ChainOfCustody &&
+                projectile.LegendaryWeaponInstanceId != 0;
+            var range = extended ? ArcProfile.CommandRange + WeaponModTiers.ByRank(projectile.Ballistics.PayloadTier,0f,1f,2f)
+                : ArcProfile.CommandRange;
+            for (var hop = 0; hop < ArcProfile.CommandLinkBudget(extended); hop++)
             {
                 SecurityEnemy closest = null;
                 Collider contact = null;
                 var destination = Vector3.zero;
-                var nearest = ArcProfile.CommandRange * ArcProfile.CommandRange;
+                var nearest = range * range;
                 var rewardId = int.MaxValue;
                 foreach (var actor in _combatDirector.WorldActors)
                 {
@@ -1006,15 +1289,19 @@ namespace Overtime
                     break;
                 }
 
-                if (result.Amount <= 0) break;
+                if (result.PreciseAmount <= 0f) break;
 
                 _arcSignals.Show(ArcWorldSignals.Effect.Link, origin, destination, projectile.ArcUp);
                 if (hop == 0) _combatDirector.PublishArcCue(ArcCue.CommandLink, origin);
+                if(hop==0 && projectile.Ballistics.Signature==WeaponSignature.ChainOfCustody)
+                    LegendarySkinRig.Witness(projectile.LegendaryWeaponInstanceId, WeaponSignature.ChainOfCustody);
                 _combatDirector.PublishImpact(new ProjectileImpact(destination, (origin - destination).normalized, result, weak, false, true,
                     look: ProjectileFlightVisual.Form.CommandPulse));
+                if (recordsCustody) custody.Append(closest);
                 source = closest;
                 origin = destination;
             }
+            if (recordsCustody && custody.Linked) _legendaryCustody = custody;
         }
 
         // Conservatively reject a saturated query, an origin embedded in foreign geometry, or
@@ -1147,7 +1434,7 @@ namespace Overtime
 
         internal override void Capture(int slot)
         {
-            _emitterHistory[slot] = new EmitterFrame(_untilEmission, _generation, _activeCount);
+            _emitterHistory[slot] = new EmitterFrame(_untilEmission, _generation, _activeCount, _legendaryCustody);
             _arcSignals?.Capture(slot);
             _surfaceEffects?.Capture(slot);
             Array.Copy(_live, 0, _history, slot * _live.Length, _live.Length);
@@ -1159,6 +1446,7 @@ namespace Overtime
             _untilEmission = frame.UntilEmission;
             _generation = frame.Generation;
             _activeCount = frame.ActiveCount;
+            _legendaryCustody = frame.Custody;
             _arcSignals?.Restore(slot);
             _surfaceEffects?.Restore(slot);
             Array.Copy(_history, slot * _live.Length, _live, 0, _live.Length);
@@ -1201,7 +1489,7 @@ namespace Overtime
                 var clock = arc == ArcKind.Fuse ? current.Remaining / ArcProfile.FuseDuration
                     : current.ArcDelay > 0f ? current.ArcDelay / ArcProfile.EchoDelay : 0f;
                 _visuals[slot].Present(position, current.Direction, segment, current.Speed, view, showTraces, rewind, mode == TemporalMode.BulletTime,
-                    current.VisualMuzzleOffset, current.VisualJoinDistance, current.ArcUp, clock);
+                    current.VisualMuzzleOffset, current.VisualJoinDistance, current.ArcUp, clock, current.ArcRoundAxis, current.Lock.Curve);
             }
         }
 
@@ -1226,7 +1514,8 @@ namespace Overtime
                 var radius = form == ProjectileFlightVisual.Form.KnifeWave ? .23f
                     : projectile.Ballistics.Arc != ArcKind.None ? projectile.Radius : _radius;
                 var hot = projectile.Executor || projectile.Charged || projectile.Hypervelocity || projectile.Ballistics.Overload || form == ProjectileFlightVisual.Form.Blast;
-                visual.SetStyle(form, projectile.Radius, radius, hot, FlightInk(projectile));
+                visual.SetStyle(form, projectile.Radius, radius, hot, FlightInk(projectile), projectile.MagneticBend,
+                    paperCut: projectile.PiercingKnifeWave);
             }
 
             if (refreshStyle || redirect || projectile.VisualJoinDistance > 0f)
@@ -1250,6 +1539,7 @@ namespace Overtime
         {
             if (!_playerPool)
             {
+                if (projectile.Overstamp) return ProjectileFlightVisual.Form.Overstamp;
                 if (projectile.Executor) return projectile.ExecutorLance ? ProjectileFlightVisual.Form.ExecutorLance : ProjectileFlightVisual.Form.ExecutorPulse;
                 return projectile.GuardWeapon switch
                 {
@@ -1261,6 +1551,7 @@ namespace Overtime
             }
 
             var ballistics = projectile.Ballistics;
+            if (projectile.FuseSide) return ProjectileFlightVisual.Form.MicroPulse;
             if (ballistics.Melee)
             {
                 return ProjectileFlightVisual.Form.KnifeWave;
@@ -1296,6 +1587,8 @@ namespace Overtime
             distance = projectile.Travelled;
             return projectile.Active;
         }
+
+        internal float ReadMagneticBend(int slot) => _live[slot].Active ? _live[slot].MagneticBend : 0f;
 
         internal bool TryReadFlight(int slot, out Ray ray, out float speed, out bool split)
         {
@@ -1345,11 +1638,14 @@ namespace Overtime
             internal bool Drone;
             internal bool Executor;
             internal bool ExecutorLance;
+            internal bool Overstamp;
             internal WeaponId? GuardWeapon;
             internal bool Charged;
             internal bool Hypervelocity;
             internal bool Hit;
             internal bool Split;
+            internal bool FuseSide;
+            internal bool FusePassed;
             internal bool BlastSpent;
             internal bool PayloadArmed;
             internal bool ChillArmed;
@@ -1359,7 +1655,16 @@ namespace Overtime
             internal bool CornerOfficeSpent;
             internal bool PiercingKnifeWave;
             internal Vector3 ArcUp;
+            internal Vector3 ArcRoundAxis;
             internal float ArcDelay;
+            internal float MagneticBend;
+            internal BodyLock Lock;
+            internal int LegendaryWeaponInstanceId;
+            internal Vector3 LegendaryBankAim;
+            internal bool LegendaryBankPending, LegendaryBankSpent;
+            internal float WarrantFreezeRemaining;
+            internal bool WarrantSpent;
+            internal bool CarryoverSpent;
             internal bool Active => !Hit && Remaining > 0f && Range > 0f;
         }
 
@@ -1369,12 +1674,14 @@ namespace Overtime
             internal readonly uint Generation;
 
             internal readonly int ActiveCount;
+            internal readonly CustodyChain Custody;
 
-            internal EmitterFrame(float untilEmission, uint generation, int activeCount)
+            internal EmitterFrame(float untilEmission, uint generation, int activeCount, in CustodyChain custody)
             {
                 UntilEmission = untilEmission;
                 Generation = generation;
                 ActiveCount = activeCount;
+                Custody = custody;
             }
         }
     }

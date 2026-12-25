@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace Overtime
 {
-    internal sealed class SectorRoute : MonoBehaviour
+    internal sealed partial class SectorRoute : MonoBehaviour
     {
         [SerializeField] private EncounterController[] _rooms;
         [SerializeField] private RoomDefinition[] _library;
@@ -26,8 +26,28 @@ namespace Overtime
         // Cue acknowledged once per run, outside the reversible combat timeline.
         private readonly HashSet<(int room, int phase)> _paidPhases = new();
         private bool _draftAtExit;
+        private RouteNode[] _contractOptions;
+        private sealed class ContractEntitlement
+        {
+            internal RoomRuntime Origin;
+            internal RouteNode Node;
+            internal int SourceId;
+            internal bool Approach;
+            internal Vector3 Preferred;
+            internal RoomReward Reward;
+            internal WeaponInstance Gun;
+            internal long Key => EncounterLoot.ContractAwardKey(SourceId, Approach);
+            internal int DraftId => Approach ? unchecked(SourceId + 2000000) : SourceId;
+        }
+        private readonly List<ContractEntitlement> _pendingContractAwards=new();
+        private readonly HashSet<long> _contractEntitlements=new();
+        private double _nextContractPlacement;
+        internal int UndeliveredContractAwards => _pendingContractAwards.Count;
+        private bool _useRoomContracts;
+        private bool UseRoomContracts => _seamless && _campaign != null && _useRoomContracts;
 #if UNITY_EDITOR
         [SerializeField] private RoomRuntime _executorTestRoom;
+        private RoomDefinition _crossfirePilot;
 #endif
         private MeridianCampaign _campaign;
         private RoomDefinition _orientationRoom;
@@ -41,8 +61,14 @@ namespace Overtime
         private RoomRuntime _activeRoom;
         private RouteNode _next;
         private RoomRuntime _stagedRoom;
+        private RoomRuntime _certifiedDestination;
+        private RoomRuntime _certifiedForInstall;
+        private VendingShop _certifiedSupply;
+        private TemporalActor[] _certifiedFractures;
+        private int _certifiedBranch=-1;
         private RoutePassage _passage;
         private EncounterLoot _loot;
+        private VendingShop _vending;
         private WeaponDefinition[] _lootDefinitions;
         private readonly WeaponLootRoll _lootRoll = new();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -72,10 +98,12 @@ namespace Overtime
         internal bool Seamless => _seamless;
         internal bool InPassage => _seamless && _passage != null;
         internal RoutePassage Passage => _passage;
-        internal WeaponInstance HoveredWeapon => _loot?.Hovered;
+        internal bool VendingOpen => _vending != null && _vending.Opened;
+        internal string VendingHint => _vending == null ? string.Empty : _vending.Hint;
+        internal WeaponInstance HoveredWeapon => VendingOpen || VendingHint.Length > 0 ? null : _loot?.Hovered;
         internal string LootHint => _loot == null ? string.Empty : _loot.Hint;
         internal bool Transferring { get; private set; }
-        internal IReadOnlyList<RouteNode> RouteOptions => Plan.At(RoomIndex + 1);
+        internal IReadOnlyList<RouteNode> RouteOptions => _contractOptions ?? Plan.At(RoomIndex + 1);
         internal int EnemiesDefeated { get; private set; }
         internal int PowersUsed { get; private set; }
         internal double Elapsed { get; private set; }
@@ -108,7 +136,10 @@ namespace Overtime
                 else if (_seamless && _executorChamber != null && gameObject.scene.name == MeridianShell.RunScene)
                 {
                     _campaign = new MeridianCampaign();
-                    Plan = _campaign.Compose(Plan, _library, _progression.Seed);
+                    var riskDoors = System.Environment.GetEnvironmentVariable("OVERTIME_RISK_DOORS") == "1";
+                    _useRoomContracts = !riskDoors && System.Environment.GetEnvironmentVariable("OVERTIME_ROOM_CONTRACTS") == "1";
+                    Plan = _campaign.Compose(Plan, _library, _progression.Seed, contracts:_useRoomContracts);
+                    if (riskDoors) Plan = Plan.WithRiskDoorPilot();
                     if ((_useDepartmentRooms || System.Environment.GetEnvironmentVariable("OVERTIME_ROOM_GRAMMAR") == "1") && DepartmentKit.Ready) DepartmentRecipe.Assign(Plan, _progression.Seed);
                 }
 #if UNITY_EDITOR
@@ -148,10 +179,28 @@ namespace Overtime
                 return;
             }
             Elapsed += elapsed;
+            if (_vending != null && _vending.Advance(InPassage, interact))
+                return; // the E edge belongs to the kiosk, not another pickup
+            // Own already-cleared custody independent of transient HUD, life and time state.
+            // Re-evaluate the exact successful final-room predicate before a stock exit tick.
+            if (_clockOutRoom == null && UseRoomContracts && _pendingContractAwards.Count != 0)
+                TryBeginClockOut(Current);
+            var heldTerminal = _clockOutRoom != null && _clockOutRoom == _activeRoom;
+            var terminalAuthority = heldTerminal && HasClockOutAuthority();
+            var terminalExit = heldTerminal && InsideClockOutExit();
+            var terminalPickup = terminalAuthority && !terminalExit;
             if (_loot != null)
             {
-                _loot.Advance(_player, _director.CanAffectWorld && _director.HasLivingPlayer, InPassage, interact);
+                _loot.Advance(_player, _director.CanAffectWorld && _director.HasLivingPlayer, InPassage && !heldTerminal,
+                    interact && (!heldTerminal || terminalPickup), terminalPickup ? _clockOutActive?.Key : null);
             }
+
+            if (heldTerminal && AdvanceClockOut(interact, terminalAuthority, terminalExit)) return;
+
+            if (UseRoomContracts && _pendingContractAwards.Count>0 && !_director.RewardSelection)
+                AdvanceContractAwards();
+            // Draft UI can still intentionally suspend traversal. A pending physical placement never does.
+            if (UseRoomContracts && _director.RewardSelection && InPassage)return;
 
             if (InPassage)
             {
@@ -239,9 +288,17 @@ namespace Overtime
             }
 
             _director.SealHistory();
+            if (_clockOutDraft != null)
+            {
+                _pendingContractAwards.Remove(_clockOutDraft);
+                _clockOutDraft = null;
+                _clockOutExit.Reset();
+                _nextClockOutPlacement = Elapsed;
+            }
             if (Current.State == EncounterState.RewardSelection)
             {
-                ResolveReward();
+                if (UseRoomContracts && InPassage) _director.SetRewardSelection(false);
+                else ResolveReward();
             }
             else
             {
@@ -274,6 +331,7 @@ namespace Overtime
                 if (firstClear) EnemiesDefeated++;
                 _director.SealHistory();
                 room.UnlockExit(_player);
+                TryBeginClockOut(room);
                 return;
             }
             if (room.Registrar is { } registrar)
@@ -320,7 +378,10 @@ namespace Overtime
                     _player.Combat.Weapon.ReplenishRoom(room.ReserveReward);
                 }
 
-                GrantSupplies(reward);
+                if (Generated && CurrentNode.RiskReward == RiskDoorReward.Medical)
+                    _loot?.DropRiskMedkit();
+                else if (!UseRoomContracts)
+                    GrantSupplies(reward);
                 _director.CommitPlayerBaseline();
             }
 
@@ -328,6 +389,22 @@ namespace Overtime
             {
                 room.Complete();
                 CompleteSector();
+                return;
+            }
+
+            if (UseRoomContracts)
+            {
+                // Contracts add the chosen room perk, supplies or kiosk; they do not erase
+                // the released ordinary field-weapon acquisition. PremiumWeapon owns that
+                // room's one enhanced weapon reward, and quiet transit still pays no field loot.
+                if (firstClear && !CurrentNode.Room.IsQuiet && reward != RoomReward.PremiumWeapon)
+                    DropOrdinaryFieldWeapons(id);
+                if (firstClear && RoomRewardChoices.IsContract(reward) && reward!=RoomReward.DeluxeVending)
+                {
+                    QueueContractAward(CurrentNode,reward,false,default);
+                    AdvanceContractAwards(force:true);
+                }
+                if (!_director.RewardSelection) OpenPassage();
                 return;
             }
 
@@ -339,16 +416,23 @@ namespace Overtime
 
             if (_seamless)
             {
-                var drops = _lootRoll.Roll(_progression.Seed, CurrentNode, _lootDefinitions);
-                _loot.DropWeapons(id, drops, _player.ReducedMotion);
-                foreach (var gun in drops)
+                if (CurrentNode.RiskReward == RiskDoorReward.RareWeapon)
                 {
-                    if (gun.Rarity >= WeaponRarity.Rare)
+                    if (firstClear)
                     {
-                        _director.Sound(FieldCue.RareLoot, Current.ExitZone.transform.position);
-                        break;
+                        var rare = _lootRoll.RiskDoorWeapon(_progression.Seed, CurrentNode, _lootDefinitions);
+                        if (rare != null)
+                        {
+                            _loot.DropWeapons(id, new[] { rare }, _player.ReducedMotion);
+                            _director.Sound(FieldCue.RareLoot, Current.ExitZone.transform.position);
+                        }
                     }
+                    _draftAtExit = firstClear;
+                    OpenPassage();
+                    return;
                 }
+                if (CurrentNode.RiskReward != RiskDoorReward.Medical)
+                    DropOrdinaryFieldWeapons(id);
                 // Keep the room playable for field pickups. Only the player's capsule
                 // crossing the corridor throat may open this draft, never the final shot.
                 _draftAtExit = firstClear;
@@ -359,6 +443,18 @@ namespace Overtime
             if (RoomIndex + 1 == RoomCount || !OpenReward(id, reward == RoomReward.PriorityProtocol))
             {
                 ResolveReward();
+            }
+        }
+
+        private void DropOrdinaryFieldWeapons(int id)
+        {
+            var drops = _lootRoll.RollAcquisition(_progression.Seed, CurrentNode, _lootDefinitions, LegendaryAcquisition.FieldWeaponReward);
+            _loot.DropWeapons(id, drops, _player.ReducedMotion);
+            foreach (var gun in drops)
+            {
+                if (gun.Rarity < WeaponRarity.Rare) continue;
+                _director.Sound(FieldCue.RareLoot, Current.ExitZone.transform.position);
+                break;
             }
         }
 
@@ -403,26 +499,176 @@ namespace Overtime
             _director.SetRewardSelection(false);
         }
 
+        private bool RewardEligible(RouteNode node, RoomReward reward)
+        {
+            return reward switch
+            {
+                RoomReward.PremiumProtocol => _progression.Selection.HasPremium(),
+                RoomReward.PremiumWeapon => _lootRoll.CanRollPremium(node,_lootDefinitions),
+                RoomReward.DeluxeVending => !RoomRewardChoices.IsMandatory(node) &&
+                    !VendingShop.IsBossAntecedent(Plan,RoomIndex+1) && _certifiedBranch>=0 &&
+                    ReferenceEquals(node,Plan.At(RoomIndex+1)[_certifiedBranch]),
+                _ => RoomRewardChoices.IsContract(reward)
+            };
+        }
+
+        private void QueueContractAward(RouteNode node,RoomReward reward,bool approach,Vector3 preferred)
+        {
+            var sourceId=CurrentNode.Id;
+            var key=EncounterLoot.ContractAwardKey(sourceId,approach);
+            if(!_contractEntitlements.Add(key))return;
+            var award=new ContractEntitlement{Origin=_activeRoom,Node=node,SourceId=sourceId,Approach=approach,
+                Preferred=preferred,Reward=reward};
+            if(reward==RoomReward.PremiumWeapon)
+                award.Gun=_lootRoll.RollPremium(_progression.Seed,node,_lootDefinitions,approach);
+            _pendingContractAwards.Add(award);
+        }
+
+        private void AdvanceContractAwards(bool force=false,bool arrival=false)
+        {
+            if (_loot==null || !_director.HasLivingPlayer || _director.RewardSelection || !_director.CanAffectWorld ||
+                _pendingContractAwards.Count==0 || (!force && Elapsed<_nextContractPlacement))return;
+            if(!arrival && Current.State is not (EncounterState.Cleared or EncounterState.RewardSelection))return;
+            _nextContractPlacement=Elapsed+.45d;
+            // No contract prize or draft in either boss arena or across its threshold.
+            if (RoomRewardChoices.IsBossGate(CurrentNode) ||
+                (arrival && CurrentNode.Room==_orientationRoom) ||
+                (InPassage && RoomRewardChoices.FindBossGate(RouteOptions)!=null))return;
+            for(var i=0;i<_pendingContractAwards.Count;i++)
+            {
+                var award=_pendingContractAwards[i];
+                if(!TryDeliverContractAward(award))continue;
+                _pendingContractAwards.RemoveAt(i);
+                break; // At most one real placement/draft per attempt, no indefinite burst.
+            }
+            _passage?.SetDeferredPickupNotice(_pendingContractAwards.Count>0);
+        }
+
+        private bool TryDeliverContractAward(ContractEntitlement award)
+        {
+            if(award.Reward==RoomReward.PremiumProtocol)
+            {
+                // Do not call Open with an empty premium pool; it would claim the award ID.
+                return _progression.Selection.HasPremium() && OpenReward(award.DraftId,priority:true,premiumOnly:true);
+            }
+            // Eligibility already certifies a concrete premium weapon. If a custom catalog corrupts
+            // that promise, retain it as undelivered rather than silently paying smaller credits.
+            if(award.Reward==RoomReward.PremiumWeapon && award.Gun==null)
+            {
+                award.Gun=_lootRoll.RollPremium(_progression.Seed,award.Node,_lootDefinitions,award.Approach);
+                if(award.Gun==null)return false;
+            }
+            var carried=award.Origin!=_activeRoom;
+            if(!_loot.SpawnContractReward(_player,roomId:award.SourceId,approach:award.Approach,
+                preferred:award.Preferred,reward:award.Reward,gun:award.Gun,promotedToArrival:carried))return false;
+            if(award.Gun!=null)_director.Sound(FieldCue.RareLoot,_player.transform.position);
+            return true;
+        }
+
         private void OpenPassage()
         {
+            if (_passage!=null) return;
             var entrance = _activeRoom.Exit;
             var root = new GameObject("MERIDIAN Route Passage");
             root.transform.SetParent(_activeRoom.transform, false);
             root.transform.SetPositionAndRotation(entrance.position - entrance.up * _activeRoom.EntryHeight, entrance.rotation);
             _passage = root.AddComponent<RoutePassage>();
             var options = RouteOptions;
-            _passage.Build(_activeRoom, options, _rewardIcons, Weapon);
+            var boss=UseRoomContracts ? RoomRewardChoices.FindBossGate(options) : null;
+            if(boss!=null)
+            {
+                DiscardUnchosenCertification();
+                _contractOptions=new[]{RoomRewardChoices.UnrewardedBossGate(boss)};
+                options=_contractOptions;
+            }
+            // A boss is one real path with the stock informational plaque and corridor finish.
+            _passage.Build(_activeRoom, options, _rewardIcons, Weapon,deferSigns:UseRoomContracts && boss==null);
             for (var index = 0; index < options.Count; index++)
             {
                 _candidatePlacements[index] = PlanPlacement(options[index], _passage.DestinationSocket(index));
             }
 
+            if (UseRoomContracts && boss==null)
+            {
+                CertifyRolledSupply(options);
+                _contractOptions=RoomRewardChoices.RerollUnavailable(options,_progression.Seed,
+                    RoomIndex+1,CurrentNode.Id,RewardEligible);
+                _passage.PublishSigns(_activeRoom,_contractOptions,_rewardIcons,Weapon);
+            }
             _director.ReplaceEncounter(new TemporalActor[] { _enemyProjectiles });
             Current.UnlockExit(_player);
             _passage.Open(_player.ReducedMotion);
+            if(UseRoomContracts&&boss==null)_passage.SetDeferredPickupNotice(_pendingContractAwards.Count>0);
             if (_activeRoom.TryGetComponent<AnnexNightLighting>(out var night))
                 night.OpenPassage(_passage);
             _director.SetRewardSelection(false);
+        }
+
+        private RoomRuntime BuildSeamlessDestination(RouteNode node,Pose placement)
+        {
+            var room=Instantiate(node.Room.Prefab,placement.position,placement.rotation,transform);
+            room.name=node.Title;
+            MeridianHall.Fit(room,node,_progression.Seed,_director,
+                AnnexNightLighting.Progress(Plan,RoomIndex+1,node));
+            return room;
+        }
+
+        private void CertifyRolledSupply(IReadOnlyList<RouteNode> options)
+        {
+            if(VendingShop.IsBossAntecedent(Plan,RoomIndex+1)) return;
+            // Distinct rewards imply at most one rolled Deluxe branch. Use its
+            // actual final pose, deck, template, variant, shader-backed office
+            // geometry and final closed entry seal. Do not prepare enemies,
+            // run world ticks, make a shop, grant an item or open any passage.
+            for (var branch=0;branch<options.Count;branch++)
+            {
+                var node=options[branch];
+                if (node.Reward!=RoomReward.DeluxeVending || RoomRewardChoices.IsMandatory(node)) continue;
+                RoomRuntime room=null;
+                try
+                {
+                    room=BuildSeamlessDestination(node,_candidatePlacements[branch]);
+                    room.SetArrivalSeal(true);
+                    // Prepare only local static breakable geometry here. Encounter actors/UI/currency
+                    // are not started; this exact geometry and real cabinet survive selection.
+                    var fractures=MeridianFracture.AddTo(System.Array.Empty<TemporalActor>(),room,node,_director);
+                    var cabinet=VendingShop.ReserveDeluxe(room,node,this,_director,_lootDefinitions);
+                    if (cabinet!=null)
+                    {
+                        _certifiedDestination=room;
+                        _certifiedSupply=cabinet;
+                        _certifiedFractures=fractures;
+                        _certifiedBranch=branch;
+                    }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    else Debug.LogWarning($"Deluxe offer withheld before sign: seed {_progression.Seed}, {node.Title}, variant {node.Variant}, branch {branch}.",this);
+#endif
+                }
+                finally
+                {
+                    if (room!=null)
+                    {
+                        room.gameObject.SetActive(false);
+                        if (_certifiedDestination!=room) Destroy(room.gameObject);
+                        Physics.SyncTransforms();
+                    }
+                }
+                return;
+            }
+        }
+
+        private void DiscardUnchosenCertification()
+        {
+            if (_certifiedDestination!=null)
+            {
+                _certifiedDestination.gameObject.SetActive(false);
+                Destroy(_certifiedDestination.gameObject);
+            }
+            _certifiedDestination=null;
+            _certifiedForInstall=null;
+            _certifiedSupply=null;
+            _certifiedFractures=null;
+            _certifiedBranch=-1;
         }
 
         private Pose PlanPlacement(RouteNode node, Pose socket)
@@ -471,26 +717,42 @@ namespace Overtime
 
                 _next = RouteOptions[branch];
                 var placement = _candidatePlacements[branch];
-                _stagedRoom = Instantiate(_next.Room.Prefab, placement.position, placement.rotation, transform);
-                _stagedRoom.name = _next.Title;
-                MeridianHall.Fit(_stagedRoom, _next, _progression.Seed, _director,
-                    AnnexNightLighting.Progress(Plan, RoomIndex + 1, _next));
+                if (branch==_certifiedBranch && _next.Reward==RoomReward.DeluxeVending && _certifiedDestination!=null)
+                {
+                    _stagedRoom=_certifiedDestination;
+                    _certifiedForInstall=_stagedRoom;
+                    _certifiedDestination=null;
+                    _certifiedBranch=-1;
+                    _stagedRoom.gameObject.SetActive(true);
+                }
+                else
+                {
+                    DiscardUnchosenCertification();
+                    _stagedRoom=BuildSeamlessDestination(_next,placement);
+                }
                 _stagedRoom.SetArrivalSeal(false);
                 Physics.SyncTransforms();
+                if (_next.ApproachReward != RoomReward.None)
+                {
+                    QueueContractAward(_next,_next.ApproachReward,true,_passage.TurnPoint(branch));
+                    AdvanceContractAwards(force:true);
+                }
                 return;
             }
 
-            if (!_stagedRoom.HasEntered(position))
+            if (_director.RewardSelection || !_stagedRoom.HasEntered(position))
             {
                 return;
             }
 
             var previous = _activeRoom;
+            _clockOutForcedArrival = false;
             previous.Encounter.Complete();
             _stagedRoom.SetArrivalSeal(true);
             _activeRoom = _stagedRoom;
             _stagedRoom = null;
             _passage = null;
+            _contractOptions=null;
             RoomIndex++;
             _visited[RoomIndex] = _next;
             RecordRoomBounds();
@@ -499,12 +761,13 @@ namespace Overtime
             previous.gameObject.SetActive(false);
             Destroy(previous.gameObject);
             _director.ReplaceEncounter(actors);
-            Current.Advance(_director, _player, this);
+            if(UseRoomContracts)AdvanceContractAwards(force:true,arrival:true);
+            if(!_director.RewardSelection)Current.Advance(_director,_player,this);
         }
 
-        private bool OpenReward(int reward, bool priority = false)
+        private bool OpenReward(int reward, bool priority = false, bool premiumOnly = false)
         {
-            if (_progression == null || !_progression.Selection.Open(reward, priority))
+            if (_progression == null || !_progression.Selection.Open(reward, priority, premiumOnly))
             {
                 return false;
             }
@@ -524,6 +787,22 @@ namespace Overtime
             if (_seamless)
                 MeridianHall.Fit(_activeRoom, node, _progression.Seed, _director,
                     AnnexNightLighting.Progress(Plan, RoomIndex, node));
+            if(UseRoomContracts && node.Reward==RoomReward.DeluxeVending)
+            {
+                // Direct debug travel has no public offer yet; use the same physical commitment
+                // against the final clone, or explicitly report the special offer unavailable.
+                _activeRoom.SetArrivalSeal(true);
+                var fractures=MeridianFracture.AddTo(System.Array.Empty<TemporalActor>(),_activeRoom,node,_director);
+                var cabinet=VendingShop.ReserveDeluxe(_activeRoom,node,this,_director,_lootDefinitions);
+                _certifiedForInstall=_activeRoom;
+                _certifiedFractures=fractures;
+                _certifiedSupply=cabinet;
+                if(cabinet==null)
+                {
+                    Debug.LogWarning($"Direct route debug travel: {node.Title} has no supported Deluxe cabinet; no offer was published.",this);
+                    node=node.WithReward(RoomReward.None);
+                }
+            }
             _visited[RoomIndex] = node;
             RecordRoomBounds();
             var actors = PrepareEncounter(node);
@@ -559,13 +838,32 @@ namespace Overtime
         {
             if (_campaign != null && _wallCrawlerPoolPrefab == null)
                 _wallCrawlerPoolPrefab = WallCrawlerRoster.FindCampaignPrefab(_library);
-            var actors = MeridianFracture.AddTo(
-                _activeRoom.Prepare(node, _director, _enemyProjectiles, _progression.Seed, _wallCrawlerPoolPrefab),
-                _activeRoom, node, _director);
+            var cabinet=_certifiedForInstall==_activeRoom?_certifiedSupply:null;
+            var actors=_activeRoom.Prepare(node,_director,_enemyProjectiles,_progression.Seed,_wallCrawlerPoolPrefab);
+            if(_certifiedForInstall==_activeRoom && _certifiedFractures!=null)
+            {
+                // Keep the already certified shell and real cabinet. Initial enemy deployment
+                // and subsequent destruction now see those solids on the final room clone.
+                var before=actors.Length;
+                System.Array.Resize(ref actors,before+_certifiedFractures.Length);
+                System.Array.Copy(_certifiedFractures,0,actors,before,_certifiedFractures.Length);
+            }
+            else actors=MeridianFracture.AddTo(actors,_activeRoom,node,_director);
+            actors=TemporalDestructionRoom.AddTo(actors,_activeRoom,node,_director);
             if (_seamless && node.Room != _orientationRoom)
             {
                 _loot = _activeRoom.gameObject.AddComponent<EncounterLoot>();
                 _loot.Prepare(_activeRoom, node, _progression.Seed, this, _director, _pickupModels);
+                var mandatorySupply = VendingShop.IsBossAntecedent(Plan, RoomIndex);
+                _vending=cabinet!=null ? cabinet.AttachRoom(_activeRoom,node,this,_director,_loot)
+                    : VendingShop.Place(_activeRoom,node,this,_director,_loot,_lootDefinitions,mandatorySupply);
+                _certifiedForInstall=null;
+                _certifiedSupply=null;
+                _certifiedFractures=null;
+            }
+            else
+            {
+                _vending = null;
             }
 
             return actors;
@@ -573,6 +871,10 @@ namespace Overtime
 
         private void BeginTransfer(RouteNode destination, int roomIndex)
         {
+            // Generated seamless campaigns normally enter via AdvancePassage. Direct or debug
+            // travel keeps stock finishing behavior until a real next threshold is traversed.
+            EndClockOut();
+            _clockOutForcedArrival = true;
             Transferring = true;
             _director.SetTransfer(true);
             StartCoroutine(Transfer(destination, roomIndex));
@@ -588,6 +890,9 @@ namespace Overtime
             _activeRoom.gameObject.SetActive(false);
             Destroy(_activeRoom.gameObject);
             RoomIndex = roomIndex;
+            _contractOptions=null;
+            DiscardUnchosenCertification();
+            // Debug/forced transitions do not discard an already earned contract entitlement.
             _next = null;
             _director.AttachEncounter(PrepareRoom(destination));
 
@@ -607,6 +912,7 @@ namespace Overtime
 
         private void CompleteSector()
         {
+            EndClockOut();
             Finished = true;
             _player.SetGameOver(true);
         }
@@ -640,7 +946,8 @@ namespace Overtime
             }
 
             var definition = System.Array.Find(_lootDefinitions, candidate => candidate.Id == type);
-            if (definition == null) return false;
+            if (definition == null || rarity==WeaponRarity.Legendary &&
+                LegendaryArmory.SignatureOf(definition.Id)==WeaponSignature.None) return false;
             var random = new System.Random(seed);
             var id = ++_debugLootId;
             var instance = modifiers == 0 ? _lootRoll.Create(random, id, definition, rarity) : _lootRoll.CreateSpecified(random, id, definition, rarity, modifiers);
@@ -674,6 +981,22 @@ namespace Overtime
             _director.SealHistory();
             return OpenReward(--_debugReward);
         }
+
+#if UNITY_EDITOR
+        internal bool DebugTravelCrossfire()
+        {
+            if (!CanDebugTravel() || _campaign == null || Orientation != null || _director.Mode != TemporalMode.Normal)
+                return false;
+            var atrium = System.Array.Find(_library, room => room != null && room.Id == "atrium");
+            if (_crossfirePilot == null && atrium != null) _crossfirePilot = atrium.MakeCrossfirePilot();
+            if (_crossfirePilot == null) return false;
+
+            // Reserved debug ID avoids colliding with campaign rooms and reward IDs. Stock route remains untouched.
+            var node = new RouteNode(41001, RoomIndex + 1, _crossfirePilot, 0, RoomReward.None);
+            BeginTransfer(node, RoomIndex);
+            return true;
+        }
+#endif
 
         internal bool DebugTravelCampaign(int index, int branch)
         {
@@ -783,14 +1106,18 @@ namespace Overtime
 
         private bool CanDebugTravel()
         {
-            return Generated && !Transferring && !InPassage && !Finished && !_director.RewardSelection && _director.HasLivingPlayer;
+            return Generated && !Transferring && !InPassage && !Finished && !_director.RewardSelection && !VendingOpen && _director.HasLivingPlayer;
         }
 #endif
 
         private void OnDestroy()
         {
+            EndClockOut();
             _campaign?.Dispose();
             if (_orientationRoom != null) Destroy(_orientationRoom);
+#if UNITY_EDITOR
+            if (_crossfirePilot != null) Destroy(_crossfirePilot);
+#endif
         }
 
         internal void CountMode(TemporalMode mode)

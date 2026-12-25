@@ -228,8 +228,11 @@ namespace Overtime.Tests
             Assert.That(_route.DebugTravelToExecutor(), Is.True);
             while (_route.Transferring) yield return null;
             var boss = _route.Current.Boss;
-            Assert.That(boss.Health.Maximum, Is.EqualTo(2444));
-            ExerciseDrops(boss.Health);
+            Assert.That(boss.Health.Maximum, Is.EqualTo(4888));
+            var budget = boss.Tuning.NominalPhaseHealth(ExecutorPhase.Lockdown, boss.Health.Maximum) +
+                boss.Tuning.NominalPhaseHealth(ExecutorPhase.Pursuit, boss.Health.Maximum) +
+                boss.Tuning.NominalPhaseHealth(ExecutorPhase.Overdrive, boss.Health.Maximum);
+            ExerciseDrops(boss.Health, budget, 2);
             _director.Energy.Spend(45);
             var phaseCharge = _director.Energy.Current;
             boss.DebugPhase(ExecutorPhase.Pursuit);
@@ -252,21 +255,50 @@ namespace Overtime.Tests
             Assert.That(_director.Energy.Current, Is.EqualTo(afterSpend));
         }
 
-        private void ExerciseDrops(CombatHealth health)
+        [UnityTest]
+        public IEnumerator ExecutorPlateSpawnsOnePickupAndRepeatedColliderHitDoesNotDuplicate()
+        {
+            Assert.That(_route.DebugTravelToExecutor(), Is.True);
+            while (_route.Transferring) yield return null;
+            var boss = _route.Current.Boss;
+            boss.DebugPhase(ExecutorPhase.Lockdown);
+            boss.DebugForce(ExecutorAttack.LaserSweep);
+            var plate = boss.BreakableArmor.Panels[0];
+            var prior = RecoveryObjects();
+            _director.DamageTarget(boss, plate.Hitbox, boss.Tuning.ArmorPlateHealth - 1f, out _);
+            Assert.That(RecoveryObjects(), Is.EquivalentTo(prior));
+            _director.Advance(.05d, default);
+            _director.DamageTarget(boss, plate.Hitbox, 1f, out _);
+            var drop = RecoveryObjects().Except(prior).Single();
+            Assert.That(drop.gameObject.activeSelf, Is.True);
+            _director.DamageTarget(boss, plate.Hitbox, 10f, out _);
+            Assert.That(RecoveryObjects().Except(prior).Single(), Is.SameAs(drop));
+            Assert.That(boss.IsPlateBroken(0), Is.True);
+        }
+
+        private Transform[] RecoveryObjects() => _route.ActiveRoom.transform.Cast<Transform>()
+            .Where(t => t.name is "Chrono Orb" or "Medkit").ToArray();
+
+        private void ExerciseDrops(CombatHealth health, float executorBudget = 0f, int executorOrbsAt45 = 0)
         {
             var initial = health.PreciseCurrent;
             Assert.That(initial, Is.EqualTo(health.Maximum));
-            health.ApplyFractionalDamage(initial * .20f);
+            var amount = executorBudget > 0f ? executorBudget : initial;
+            var initialDamage = executorBudget > 0f ? .1f : .20f;
+            var firstGate = executorBudget > 0f ? .19f : .30f;
+            var compare = executorBudget > 0f ? .39f : .45f;
+            health.ApplyFractionalDamage(amount * initialDamage);
             Assert.That(ActiveOrbs(), Is.Zero, "A fresh boss must take meaningful damage before the first orb.");
-            health.ApplyFractionalDamage(initial * .10f);
-            Assert.That(ActiveOrbs(), Is.EqualTo(1), "Recovery starts by 30% damage.");
-            health.ApplyFractionalDamage(initial * .15f);
+            health.ApplyFractionalDamage(amount * (firstGate - initialDamage));
+            Assert.That(ActiveOrbs(), Is.EqualTo(1));
+            health.ApplyFractionalDamage(amount * (compare - firstGate));
             var count = ActiveOrbs();
-            Assert.That(count, Is.InRange(1, 2));
+            if (executorOrbsAt45 > 0) Assert.That(count, Is.EqualTo(executorOrbsAt45));
+            else Assert.That(count, Is.InRange(1, 2));
             health.RestorePrecise(initial);
             _director.Advance(0d, default);
             Assert.That(ActiveOrbs(), Is.Zero);
-            health.ApplyFractionalDamage(initial * .45f);
+            health.ApplyFractionalDamage(amount * compare);
             _director.Advance(0d, default);
             Assert.That(ActiveOrbs(), Is.EqualTo(count));
         }

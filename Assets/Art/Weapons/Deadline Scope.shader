@@ -90,9 +90,22 @@ Shader "Overtime/Deadline Scope"
                 optics = Over(optics, half3(0.29, 0.14, 0.08), chargeTrack * Span(p.x, -0.23, 0.23, aa) * 0.60);
                 optics = Over(optics, orange, chargeTrack * Span(p.x, -0.23, lerp(-0.23, 0.23, _Charge), aa) * step(0.01, _Charge));
 
-                float corner = max(Line(axis.x - 0.59, 0.003, aa) * Span(axis.y, 0.43, 0.52, aa),
-                                   Line(axis.y - 0.52, 0.003, aa) * Span(axis.x, 0.50, 0.59, aa));
-                optics = Over(optics, orange, corner * 0.75);
+                // The fullscreen scope always uses the original range grid.
+                // The bezel remains independent of the reticle and its centre marker.
+                float centerDistance = length(p);
+                float thin = 0.0014;
+                float horizontal = Span(axis.x, 0.021, 0.72, aa);
+                float vertical = Span(axis.y, 0.021, 0.72, aa);
+                float horizontalTick = Line(axis.x - round(axis.x / 0.08) * 0.08, thin, aa) * Span(axis.x, 0.07, 0.41, aa);
+                float verticalTick = Line(axis.y - round(axis.y / 0.08) * 0.08, thin, aa) * Span(-p.y, 0.07, 0.49, aa);
+                float marks = max(horizontal * Line(p.y, thin, aa), vertical * Line(p.x, thin, aa));
+                marks = max(marks, max(horizontalTick * Line(p.y, 0.011, aa), verticalTick * Line(p.x, 0.015, aa)));
+                float posts = max(Span(axis.x, 0.50, 0.73, aa) * Line(p.y, 0.0038, aa), Span(axis.y, 0.49, 0.73, aa) * Line(p.x, 0.0038, aa));
+                float shadow = max(horizontal * Line(p.y, 0.0047, aa), vertical * Line(p.x, 0.0047, aa));
+                optics = Over(optics, half3(0.005, 0.012, 0.015), max(shadow * 0.9, posts));
+                optics = Over(optics, half3(0.64, 0.79, 0.79), marks * 0.84);
+                optics = Over(optics, half3(0.005, 0.018, 0.022), 1 - smoothstep(0.0055, 0.0065 + aa, centerDistance));
+                optics = Over(optics, lerp(half3(0.40, 0.91, 0.85), half3(0.82, 1.0, 0.96), _Charge), 1 - smoothstep(0.0027, 0.0037 + aa, centerDistance));
                 return optics * input.color.a;
             }
             ENDHLSL

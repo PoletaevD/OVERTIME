@@ -31,6 +31,7 @@ namespace Overtime
         {
             internal float Health, PhaseEntryHealth, Age, Duration, Clock, Fold, Leap, Rotor, Speed, ExposureLeft, Chill, InstabilityTime, InstabilityBonus;
             internal float ArmorDamage, ExposedDamage, BareDamage, HitAge, BreachAge;
+            internal WeaponPayload ChillInk;
             internal float NextPurge;
             internal bool Started, WeakHit, ArmoredHit;
             internal bool PurgeWarned, PurgeFired, PurgeHit;
@@ -58,6 +59,9 @@ namespace Overtime
         public int RewardId { get; private set; }
         internal float KillEnergy => Tuning.KillEnergy;
         internal Frame State => _frame;
+        internal event System.Action<int, Vector3> PlateBroken;
+        internal bool IsPlateBroken(int index) => BreakableArmor.IsBroken(_frame.Plates, index);
+        internal float FightDamageFraction => Tuning.FightDamageFraction(_frame.Phase, Health.PreciseCurrent, Health.Maximum);
         internal bool IsWorldReversing => _director.WorldTimeline.Direction == TemporalDirection.Reverse;
         internal bool BlocksPlayerAttachment => _frame.Stage == ExecutorStage.Recovery && _frame.Motion.MagneticShock && _director.ControlledPlayer.Motor.AttachmentLockedUntilLanding;
         internal bool VictoryReady => _frame.Stage == ExecutorStage.Defeated;
@@ -134,10 +138,12 @@ namespace Overtime
 
             var hitPosition = collider != null ? collider.bounds.center : Rig.Center;
             var bare = BreakableArmor.IsBacking(collider);
-            if (!weakPoint && BreakableArmor.Damage(ref _frame.Plates, collider, amount, Tuning.ArmorPlateHealth, _frame.Motion.Direction * _frame.Speed))
+            if (!weakPoint && BreakableArmor.Damage(ref _frame.Plates, collider, amount,
+                    Tuning.ArmorPlateHealth, _frame.Motion.Direction * _frame.Speed, out var plate))
             {
                 _frame.BreachAge = 0f;
                 Sound(ExecutorCue.Collapse, hitPosition, .58f);
+                PlateBroken?.Invoke(plate, hitPosition);
             }
 
             // A volley may resolve several contacts on one simulation tick. Keep damage per pellet,
@@ -189,7 +195,15 @@ namespace Overtime
             _frame.InstabilityTime = seconds;
         }
 
-        internal void ApplyChill(float duration) => _frame.Chill = Mathf.Max(_frame.Chill, duration * .7f);
+        internal float ChillRemaining => _frame.Chill;
+        internal WeaponPayload ChillInk => _frame.ChillInk;
+        internal void ApplyChill(float duration, WeaponPayload ink = WeaponPayload.Cryo)
+        {
+            var seconds = duration * .7f;
+            if (seconds <= _frame.Chill) return;
+            _frame.Chill = seconds;
+            _frame.ChillInk = ink;
+        }
 
         internal override void Simulate(float step)
         {
@@ -227,6 +241,12 @@ namespace Overtime
             }
             BreakableArmor.Advance(ref frame.Plates, step);
 
+            // Recheck before any attack movement or contact, including a queued windup
+            // restored at the floor ignition boundary. Never skip the rest of the boss tick.
+            if (FloorBlocksRam(frame) && ExecutorAttackScheduler.IsRoll(frame.Attack) &&
+                frame.Stage is ExecutorStage.Telegraph or ExecutorStage.Windup or ExecutorStage.Execution or ExecutorStage.Recovery)
+                AbortRam(ref frame);
+
             switch (frame.Stage)
             {
                 case ExecutorStage.Activation:
@@ -243,6 +263,11 @@ namespace Overtime
                     Transition(dt);
                     break;
                 case ExecutorStage.Idle:
+                    if (FloorBlocksRam(frame) && ExecutorAttackScheduler.IsRoll(frame.Queued))
+                    {
+                        frame.Queued = ExecutorAttack.None;
+                        frame.Schedule.Combo = ExecutorCombo.None;
+                    }
                     if (frame.Queued != ExecutorAttack.RollingCharge && frame.Fold > 0f)
                     {
                         frame.Fold = Mathf.MoveTowards(frame.Fold, 0f, dt * 1.9f);
@@ -420,11 +445,33 @@ namespace Overtime
             var wall = _frame.Phase == ExecutorPhase.Overdrive
                 ? _arena.DistanceToSurface(Target, ExecutorSurface.Wall) < 3f
                 : Vector3.Distance(center, _arena.RollBoundary(center, bearing, Tuning.Radius, out _)) < 3f;
-            return _scheduler.Select(ref _frame.Schedule, Tuning, _frame.Phase, _frame.Clock, distance, high, wall, PlayerVelocity.magnitude, ActiveProjectiles);
+            return _scheduler.Select(ref _frame.Schedule, Tuning, _frame.Phase, _frame.Clock,
+                distance, high, wall, PlayerVelocity.magnitude, ActiveProjectiles, FloorBlocksRam(_frame));
+        }
+
+        private bool FloorBlocksRam(in Frame frame) =>
+            frame.PurgeSurface == ExecutorSurface.Floor && (PurgePhase(frame) is SurfaceHeatPhase.Burst or SurfaceHeatPhase.Hot);
+
+        private void AbortRam(ref Frame frame)
+        {
+            frame.Attack = frame.Queued = ExecutorAttack.None;
+            frame.Schedule.Combo = ExecutorCombo.None;
+            frame.Schedule.ComboStep = 0;
+            frame.Motion = default;
+            frame.Speed = 0f;
+            frame.Leap = 0f;
+            frame.ExposureLeft = 0f;
+            frame.DesiredNodes = ExecutorNodes.None;
+            Enter(ExecutorStage.Idle, 0f);
         }
 
         private void StartAttack(ExecutorAttack next)
         {
+            if (FloorBlocksRam(_frame) && ExecutorAttackScheduler.IsRoll(next))
+            {
+                _frame.Schedule.Combo = ExecutorCombo.None;
+                next = Choose();
+            }
             _frame.Attack = next;
             _frame.Queued = ExecutorAttack.None;
             _frame.Motion.Pattern = (int)(_scheduler.Next(ref _frame.Schedule) * 32);
@@ -578,9 +625,9 @@ namespace Overtime
         private void StartTransition(ExecutorPhase phase)
         {
             Cancel();
-            if (phase == ExecutorPhase.Overdrive && _frame.Phase != ExecutorPhase.Overdrive)
+            if (_frame.Phase != phase)
             {
-                _frame.Health *= Tuning.OverdriveHealthFactor;
+                _frame.Health = Tuning.TransitionHealth(phase, _frame.Health, Health.Maximum);
                 Health.RestorePrecise(_frame.Health);
             }
             _frame.PhaseEntryHealth = _frame.Health;
@@ -798,8 +845,9 @@ namespace Overtime
         {
             Begin();
             var fraction = phase == ExecutorPhase.Lockdown ? 1f : phase == ExecutorPhase.Pursuit ? Tuning.PursuitThreshold - .005f : Tuning.OverdriveThreshold - .005f;
-            if (phase == ExecutorPhase.Overdrive && _frame.Phase == phase) fraction *= Tuning.OverdriveHealthFactor;
-            _frame.Health = Health.Maximum * fraction;
+            var health = Health.Maximum * fraction;
+            if (_frame.Phase == phase) health = Tuning.TransitionHealth(phase, health, Health.Maximum);
+            _frame.Health = health;
             Health.RestorePrecise(_frame.Health);
             _committed = false;
             StartTransition(phase);

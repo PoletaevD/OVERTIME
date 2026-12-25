@@ -15,6 +15,8 @@ MonoBehaviour:
   PursuitThreshold: 0.7
   OverdriveThreshold: 0.35
   OverdriveHealthFactor: 0.6666667
+  PursuitBalanceFactor: 0.6666667
+  OverdriveBalanceFactor: 0.6666667
   ArmorMultiplier: 0.02
   ExposedMultiplier: 1.5
   ActivationTime: 2.15
@@ -39,7 +41,7 @@ MonoBehaviour:
   WalkSpeed: 6.35
   KillEnergy: 35
   MaximumHealth: 4888
-  ArmorPlateHealth: 135
+  ArmorPlateHealth: 90
   BareMultiplier: 1
   WallImpactShake: 2.4
   LeapLandingShake: 2.6

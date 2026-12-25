@@ -11,7 +11,7 @@ namespace Overtime
     internal sealed partial class WeaponAffixVfx : MonoBehaviour
     {
         internal const string ObjectName = "MERIDIAN / Affix Flux";
-        internal const int IdCount = 21;
+        internal const int IdCount = 24;
         private const float Tau = Mathf.PI * 2f;
         private static Material s_light;
         private static Camera s_worldCamera;

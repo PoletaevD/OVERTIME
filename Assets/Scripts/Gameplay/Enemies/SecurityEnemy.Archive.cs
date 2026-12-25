@@ -2,6 +2,8 @@ using UnityEngine;
 
 namespace Overtime
 {
+    internal enum AnnexMachineMotion { Idle, Pursuit, Replan, HoldOfficeBounds, Windup, Committed, Recovery }
+
     internal sealed partial class SecurityEnemy
     {
         internal const float CarbonDelay = 1.18f;
@@ -10,6 +12,12 @@ namespace Overtime
         internal const float BondLife = 2.65f;
         private const float BondReach = 12f;
         private const float JamTime = 2.10f;
+        internal const float ArchiveCruiseScale = 1.34f;
+        internal const float ArchiveDetourHold = .23f;
+        internal const float ArchiveRetry = .13f;
+        internal const float ArchiveLaneProbe = .16f;
+
+        internal AnnexMachineMotion AnnexResponseMotion => _plant == null ? _state.Archive.Motion : _state.Mill.Motion;
 
         // A record is a world-space sample, never a tracked transform. +1 keeps
         // the zero-initialized timeline and a valid target at index 0 distinct.
@@ -20,6 +28,10 @@ namespace Overtime
             internal int BondSlot;
             internal float BondWeave;
             internal float Hit;
+            internal Vector3 AirDetour;
+            internal float AirDecisionLeft;
+            internal bool Alternate;
+            internal AnnexMachineMotion Motion;
         }
 
         private AnnexMachine _machine;
@@ -83,14 +95,117 @@ namespace Overtime
 
         private void Drift(Vector3 target, float step)
         {
-            if (!_state.SeesPlayer)
+            if (!_state.SeesPlayer && !KnowsActivePlayer)
             {
-                OrientDrone(PatrolDrone(step), step);
+                _state.Archive.Motion = AnnexMachineMotion.Idle;
+                ClearAirDecision();
+                OrientDrone(PatrolDrone(step, ArchiveCruiseScale), step);
                 return;
             }
 
-            MoveDrone(target, step);
-            OrientDrone(target - transform.position, step, target);
+            var to = target - transform.position;
+            Vector3 desired;
+            if (!_state.SeesPlayer)
+            {
+                desired = Vector3.ClampMagnitude(to * 1.85f, _moveSpeed * ArchiveCruiseScale);
+            }
+            else
+            {
+                var horizontal = Vector3.ProjectOnPlane(to, Vector3.up);
+                var radial = horizontal.sqrMagnitude > .04f ? horizontal.normalized : transform.forward;
+                var error = to.magnitude - _preferredRange;
+                var lateral = Mathf.Sign(error) * Mathf.Clamp01((Mathf.Abs(error) - .45f) * .5f);
+                var vertical = Mathf.Clamp((to.y + .45f) * .45f, -.55f, .55f);
+                desired = Vector3.ClampMagnitude(radial * lateral + Vector3.up * vertical, 1f) *
+                    (_moveSpeed * ArchiveCruiseScale);
+            }
+
+            FlyArchive(desired, step, ArchiveCruiseScale);
+            OrientDrone(_state.SeesPlayer ? to : _state.DroneVelocity, step, target);
+        }
+
+        private void ClearAirDecision()
+        {
+            _state.Archive.AirDetour = Vector3.zero;
+            _state.Archive.AirDecisionLeft = 0f;
+        }
+
+        private static bool ArchiveCourse(Vector3 budgeted) => budgeted.sqrMagnitude > .0001f;
+
+        private void FlyArchive(Vector3 desired, float step, float speedScale)
+        {
+            ref var archive = ref _state.Archive;
+            _state.DroneDetourRemaining = 0f; // this motor owns the current course
+            var bounded = LimitFlight(desired * ArchiveLaneProbe);
+            if (!ArchiveCourse(bounded))
+            {
+                ClearAirDecision();
+                _state.DroneVelocity = Vector3.zero;
+                archive.Motion = ArchiveCourse(desired) ? AnnexMachineMotion.HoldOfficeBounds : AnnexMachineMotion.Idle;
+                return;
+            }
+
+            archive.AirDecisionLeft = Mathf.Max(0f, archive.AirDecisionLeft - step);
+            var directClear = CanMove(bounded);
+            if (directClear)
+            {
+                ClearAirDecision();
+                archive.Motion = AnnexMachineMotion.Pursuit;
+            }
+            else
+            {
+                archive.Motion = AnnexMachineMotion.Replan;
+                // Validate a held lane immediately, not only after its old 0.48s window.
+                // A zero decision instead holds briefly, limiting repeated expensive casts.
+                if (archive.AirDecisionLeft > 0f && ArchiveCourse(archive.AirDetour))
+                {
+                    var lane = LimitFlight(archive.AirDetour * ArchiveLaneProbe);
+                    if (!ArchiveCourse(lane) || !CanMove(lane)) archive.AirDecisionLeft = 0f;
+                }
+                if (archive.AirDecisionLeft <= 0f)
+                {
+                    archive.Alternate = !archive.Alternate;
+                    archive.AirDetour = FindArchiveLane(bounded, speedScale, archive.Alternate);
+                    archive.AirDecisionLeft = ArchiveCourse(archive.AirDetour) ? ArchiveDetourHold : ArchiveRetry;
+                }
+                desired = archive.AirDetour;
+            }
+
+            desired = LimitFlight(desired * ArchiveLaneProbe) / ArchiveLaneProbe;
+            _state.DroneVelocity = Vector3.MoveTowards(_state.DroneVelocity, desired, DroneAcceleration * speedScale * step);
+            if (ArchiveCourse(_state.DroneVelocity) &&
+                !TryMove(LimitFlight(_state.DroneVelocity * step), step * speedScale))
+            {
+                _state.DroneVelocity = Vector3.zero; // don't accumulate force against the closing barrier
+                if (directClear) archive.Motion = AnnexMachineMotion.Replan;
+            }
+        }
+
+        private Vector3 FindArchiveLane(Vector3 blocked, float speedScale, bool alternate)
+        {
+            var forward = blocked.normalized;
+            var side = Vector3.Cross(Vector3.up, forward).normalized;
+            if (!ArchiveCourse(side)) side = transform.right;
+            side *= alternate ^ (_rewardId % 2 == 0) ? -1f : 1f;
+            var speed = _moveSpeed * .78f * speedScale;
+            for (int i = 0; i < 8; ++i)
+            {
+                var direction = i switch
+                {
+                    0 => side + .38f * forward,
+                    1 => -side + .38f * forward,
+                    2 => Vector3.up + .3f * forward,
+                    3 => Vector3.down + .3f * forward,
+                    4 => side,
+                    5 => -side,
+                    6 => Vector3.up,
+                    _ => Vector3.down
+                };
+                var desired = direction.normalized * speed;
+                var lane = LimitFlight(desired * ArchiveLaneProbe);
+                if (ArchiveCourse(lane) && CanMove(lane)) return desired;
+            }
+            return Vector3.zero;
         }
 
         private bool TrapBusy()
@@ -125,7 +240,9 @@ namespace Overtime
             if (_state.State == SecurityEnemyState.Aiming)
             {
                 var center = CarbonCenter;
-                FlyDrone(Vector3.zero, step);
+                _state.Archive.Motion = AnnexMachineMotion.Windup;
+                ClearAirDecision();
+                _state.DroneVelocity = Vector3.zero;
                 OrientDrone(center - transform.position, step, center);
                 if (TrapBusy() || !_director.HasLivingPlayer || Occluded(AttackOrigin, center))
                 {
@@ -138,6 +255,7 @@ namespace Overtime
                 _state.State = SecurityEnemyState.Attacking;
                 _state.PhaseRemaining = .18f;
                 _state.Cooldown = 2.27f;
+                _state.Archive.Motion = AnnexMachineMotion.Committed;
                 _state.DirectionLocked = false;
                 _machine.Cue(1, center, _director.Mode);
                 if (_director.CanDamagePlayer && (target - center).sqrMagnitude <= CarbonRadius * CarbonRadius &&
@@ -161,6 +279,7 @@ namespace Overtime
             _state.DirectionLocked = true;
             _state.State = SecurityEnemyState.Aiming;
             _state.PhaseRemaining = CarbonDelay;
+            _state.Archive.Motion = AnnexMachineMotion.Windup;
             _machine.Cue(0, AttackOrigin, _director.Mode);
         }
 
@@ -207,12 +326,16 @@ namespace Overtime
                 }
                 var point = ally.Body.bounds.center;
                 FlyBondApproach(point, step);
+                if (_state.Archive.Motion != AnnexMachineMotion.Replan)
+                    _state.Archive.Motion = _state.State == SecurityEnemyState.Alert
+                        ? AnnexMachineMotion.Windup : AnnexMachineMotion.Committed;
                 OrientDrone(point - transform.position, step, point);
                 if (_state.PhaseRemaining > 0f) return true;
                 if (_state.State == SecurityEnemyState.Alert)
                 {
                     _state.State = SecurityEnemyState.Attacking;
                     _state.PhaseRemaining = BondLife;
+                    _state.Archive.Motion = AnnexMachineMotion.Committed;
                     _machine.Cue(1, point, _director.Mode);
                 }
                 else ReleaseMachine(2.40f);
@@ -221,23 +344,39 @@ namespace Overtime
 
             // No viable ally? Stay dangerous with the standard aerial attack,
             // including the normal reaction window. Never cut into a burst.
+            if (!_state.SeesPlayer && KnowsActivePlayer && _state.ShotsRemaining == 0)
+            {
+                // Seek a legal fresh angle immediately; do not throw away a released burst.
+                _state.State = SecurityEnemyState.Moving;
+                Drift(target, step);
+                return true;
+            }
             if (!_state.SeesPlayer || _state.ShotsRemaining > 0 || _state.Cooldown > 0f ||
-                _neighbors == null || !_director.CanDamagePlayer) return false;
+                _neighbors == null || !_director.CanDamagePlayer) return OrdinarySuretyFallback();
             var slot = FindBond();
-            if (slot < 0) return false;
+            if (slot < 0) return OrdinarySuretyFallback();
             _state.Archive.BondSlot = slot + 1;
             _state.Archive.BondWeave = 0f;
             _state.State = SecurityEnemyState.Alert;
             _state.PhaseRemaining = BondLead;
+            _state.Archive.Motion = AnnexMachineMotion.Windup;
             _machine.Cue(0, AttackOrigin, _director.Mode);
             return true;
+        }
+
+        private bool OrdinarySuretyFallback()
+        {
+            ClearAirDecision();
+            _state.Archive.Motion = _state.ShotsRemaining > 0 ? AnnexMachineMotion.Committed :
+                _state.Cooldown > 0f ? AnnexMachineMotion.Recovery : AnnexMachineMotion.Pursuit;
+            return false;
         }
 
         private void FlyBondApproach(Vector3 point, float step)
         {
             var to = point + Vector3.up * .75f - transform.position;
             var distance = to.magnitude;
-            const float burst = 11f;
+            const float burst = 12.35f;
             var direction = to / Mathf.Max(.001f, distance);
             var side = Vector3.Cross(Vector3.up, direction).normalized;
             var approach = Mathf.Clamp((distance - 2.45f) * 4f, -2f, burst);
@@ -251,7 +390,7 @@ namespace Overtime
                 velocity = direction * approach;
             }
 
-            FlyDrone(Vector3.ClampMagnitude(velocity, burst), step, 2.65f);
+            FlyArchive(Vector3.ClampMagnitude(velocity, burst), step, 2.65f);
         }
 
         private void InterruptMachine()
@@ -267,6 +406,8 @@ namespace Overtime
             _state.PhaseRemaining = 0f;
             _state.Archive.BondSlot = 0;
             _state.State = SecurityEnemyState.Recovering;
+            _state.Archive.Motion = AnnexMachineMotion.Recovery;
+            ClearAirDecision();
             _state.Cooldown = cooldown;
             _machine.Cue(2, AttackOrigin, _director.Mode);
         }

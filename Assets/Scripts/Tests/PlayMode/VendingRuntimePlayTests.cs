@@ -1,0 +1,285 @@
+#if UNITY_EDITOR
+using System.Collections;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Overtime.Tests
+{
+    public sealed class VendingRuntimePlayTests
+    {
+        private SectorRoute _route;
+        private TemporalDirector _director;
+        private PlaygroundPlayer _player;
+
+        [UnitySetUp]
+        public IEnumerator OpenAuthoredCampaign()
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);
+            yield return null;
+            _route = Object.FindAnyObjectByType<SectorRoute>();
+            _player = Object.FindAnyObjectByType<PlaygroundPlayer>();
+            _director = Object.FindAnyObjectByType<TemporalDirector>();
+            Assert.That(_route.Plan.Count, Is.EqualTo(MeridianCampaign.SecurityLength + MeridianCampaign.AnnexLength));
+            _player.enabled = false;
+        }
+
+        [Test]
+        public void MandatoryTopologyUsesBothImmediatelyPrecedingRoomsAndOrdinaryBossArenasAreNotEligible()
+        {
+            var indices = new System.Collections.Generic.List<int>();
+            for (var index = 0; index < _route.Plan.Count; index++)
+                if (VendingShop.IsBossAntecedent(_route.Plan, index))
+                    indices.Add(index);
+            Assert.That(indices, Is.EqualTo(new[] { MeridianCampaign.SecurityLength - 2, _route.Plan.Count - 2 }));
+            Assert.That(_route.Plan.At(indices[0])[0].Room.Id, Is.EqualTo("containment"));
+            Assert.That(_route.Plan.At(indices[1])[0].Room.Id, Is.EqualTo("annex-seal"));
+        }
+
+        [Test]
+        public void PricingAndEachShelfPurchaseAreIndependentAndAnUnspentFirstReviveAllowsTwo()
+        {
+            var prices = Resources.Load<VendingPriceTable>(VendingPriceTable.ResourcePath);
+            Assert.That(prices, Is.Not.Null);
+            Assert.That(prices.HealthPrice, Is.EqualTo(40));
+            Assert.That(prices.ChronoPrice, Is.EqualTo(40));
+            Assert.That(prices.WeaponPrice(WeaponRarity.Common), Is.EqualTo(80));
+            Assert.That(prices.WeaponPrice(WeaponRarity.Epic), Is.EqualTo(190));
+            Assert.That(prices.RevivePrice, Is.EqualTo(280));
+            for (var rank = 1; rank <= (int)UpgradeRarity.Legendary; rank++)
+                Assert.That(prices.PerkPrice((UpgradeRarity)rank), Is.GreaterThan(prices.PerkPrice((UpgradeRarity)(rank - 1))));
+            Assert.That(prices.CanStockRevive(20, .09d), Is.True);
+            Assert.That(prices.CanStockRevive(20, .16d), Is.False);
+            Assert.That(prices.CanStockRevive(1, .0d), Is.False);
+
+            var build = _route.Progression.Build;
+            Assert.That(build.CreditCoinOnce(99L << 32, 900), Is.True);
+            Assert.That(build.TryAddPurchasedRevive(), Is.True);
+            var paid = VendingShop.TransactionId(420, 5);
+            Assert.That(build.TryPurchase(paid, prices.RevivePrice, build.TryAddPurchasedRevive), Is.True);
+            Assert.That(build.ReviveCharges, Is.EqualTo(2));
+            Assert.That(build.Coins, Is.EqualTo(620));
+            Assert.That(build.TryPurchase(paid, prices.RevivePrice, build.TryAddPurchasedRevive), Is.False);
+            Assert.That(build.TryPurchase(VendingShop.TransactionId(421, 5), prices.RevivePrice, build.TryAddPurchasedRevive), Is.False);
+            Assert.That(build.Coins, Is.EqualTo(620), "Neither duplicate receipts nor a refused third charge take credits.");
+            Assert.That(build.TryPurchase(VendingShop.TransactionId(420, 0), 80, () => true), Is.True);
+            Assert.That(build.TryPurchase(VendingShop.TransactionId(420, 1), 80, () => true), Is.True);
+            Assert.That(build.Coins, Is.EqualTo(460), "Other vending slots remain available in the same machine.");
+        }
+
+        [UnityTest]
+        public IEnumerator FirstMandatoryVendorIsOneReachablePhysicalFixtureAtEntranceAndLockedBeforeClear() =>
+            MandatoryAt(MeridianCampaign.SecurityLength - 2);
+
+        [UnityTest]
+        public IEnumerator QuietBossAntecedentStillHasOnePhysicalEntryFixture() => MandatoryAt(16);
+
+        private IEnumerator MandatoryAt(int depth)
+        {
+            Assert.That(_route.DebugTravelCampaign(depth, 0), Is.True);
+            var until = Time.realtimeSinceStartup + 12f;
+            while (_route.Transferring && Time.realtimeSinceStartup < until)
+            {
+                _director.Advance(.05d, default);
+                yield return null;
+            }
+            Assert.That(_route.Transferring, Is.False);
+            var room = _route.ActiveRoom;
+            var fixtures = room.GetComponentsInChildren<VendingShop>(true);
+            Assert.That(fixtures.Length, Is.EqualTo(1));
+            var shop = fixtures[0];
+            var socket = shop.transform.Find("MERIDIAN-Shift-Supply(Clone)");
+            Assert.That(socket, Is.Not.Null, "The fixture uses the imported FBX, not a stand-in.");
+            var artChildren = socket.GetComponentsInChildren<Transform>(true);
+            var interaction = System.Array.Find(artChildren, x => x.name == "InteractionPoint");
+            var dispenser = System.Array.Find(artChildren, x => x.name == "DispenseOrigin");
+            Assert.That(interaction, Is.Not.Null);
+            Assert.That(dispenser, Is.Not.Null);
+            var look = shop.transform.InverseTransformPoint(interaction.position);
+            var tray = shop.transform.InverseTransformPoint(dispenser.position);
+            Assert.That(look.y, Is.InRange(.9f, 1.5f), "Real imported world interaction socket must be above the deck.");
+            Assert.That(look.z, Is.GreaterThan(VendingPlacement.Depth * .5f), "Socket must sit in front of collision.");
+            Assert.That(tray.y, Is.InRange(.25f, .57f), "Real tray socket must stay above the deck.");
+            Assert.That(tray.z, Is.GreaterThan(VendingPlacement.Depth * .5f));
+            var delta = room.transform.InverseTransformVector(shop.transform.position - room.Entry.position);
+            Assert.That(delta.z, Is.InRange(.9f, 7.3f));
+            Assert.That(Mathf.Abs(delta.x), Is.GreaterThan(room.SocketOpening.x * .5f));
+            Assert.That(shop.Count, Is.InRange(5, 6));
+            Assert.That(shop.GetRow(0).Kind, Is.EqualTo(VendingSku.Weapon));
+            Assert.That(shop.GetRow(1).Kind, Is.EqualTo(VendingSku.Weapon));
+            Assert.That(shop.GetRow(0).Weapon.Definition.Id, Is.Not.EqualTo(shop.GetRow(1).Weapon.Definition.Id));
+            Assert.That(shop.GetRow(2).Kind, Is.EqualTo(VendingSku.Perk));
+            Assert.That(shop.GetRow(3).Kind, Is.EqualTo(VendingSku.Health));
+            Assert.That(shop.GetRow(4).Kind, Is.EqualTo(VendingSku.Chrono));
+            if (shop.Count == 6) Assert.That(shop.GetRow(5).Kind, Is.EqualTo(VendingSku.Revive));
+            var balance = shop.Coins;
+            Assert.That(shop.TryBuy(0, out _), Is.False);
+            Assert.That(shop.Coins, Is.EqualTo(balance));
+            Assert.That(shop.GetRow(0).Sold, Is.False);
+            Assert.That(shop.Opened, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator FullHealthAndEnergyStillPurchaseDistinctRealSpheresWithoutConsumingThem()
+        {
+            yield return MandatoryAt(16);
+            var room = _route.ActiveRoom;
+            var shop = room.GetComponentInChildren<VendingShop>();
+            var centre = room.Encounter.CombatZone.bounds.center;
+            centre.y = room.Entry.position.y;
+            _player.PlaceAt(centre, room.transform.rotation);
+            for (var tick = 0; tick < 4; tick++)
+                _director.Advance(1d / 90d, new TemporalInput(default, default, false, false, false, default));
+            Assert.That(room.Encounter.State, Is.EqualTo(EncounterState.Cleared));
+            Assert.That(room.Encounter.LivingEnemies, Is.Zero);
+
+            Transform look = null;
+            foreach (var child in shop.GetComponentsInChildren<Transform>(true))
+                if (child.name == "InteractionPoint") { look = child; break; }
+            Assert.That(look, Is.Not.Null);
+            // The placement solver certifies the standing capsule exactly
+            // 1.24m along this aisle. Point the camera within that grounded
+            // frame; resetting the entire motor to a pitched orientation
+            // relocates the eye and capsule, unlike ordinary mouse input.
+            var approachFloor = shop.ApproachFloor;
+            Assert.That(Vector3.ProjectOnPlane(approachFloor - shop.transform.position, room.transform.up).magnitude,
+                Is.EqualTo(1.24f).Within(.02f));
+            var capsule = _player.Capsule;
+            var standOffset = capsule.height * Mathf.Abs(capsule.transform.lossyScale.y) * .5f + .02f;
+            var pose = approachFloor + room.transform.up * standOffset;
+            var basis = Quaternion.LookRotation(-shop.transform.forward, room.transform.up);
+            _player.PlaceAt(pose, basis);
+            var aim = Quaternion.Inverse(basis) * (look.position - _player.AimRay.origin).normalized;
+            var yaw = Mathf.Atan2(aim.x, aim.z) * Mathf.Rad2Deg;
+            var pitch = -Mathf.Asin(aim.y) * Mathf.Rad2Deg;
+            _player.CameraRig.Restore(new GravityCamera.Snapshot(basis, basis, basis, 1f, yaw, pitch));
+            Physics.SyncTransforms();
+
+            var build = _route.Progression.Build;
+            Assert.That(build.CreditCoinOnce(90L << 32, 80), Is.True);
+            _player.Combat.Health.Restore(_player.Combat.Health.Maximum);
+            _director.Energy.Recharge();
+            var hp = _player.Combat.Health.PreciseCurrent;
+            var energy = _director.Energy.Current;
+            Assert.That(_route.InPassage, Is.True, "Quiet room clear must open its exit choices and authorize its vendor.");
+            var ray = _player.AimRay;
+            var fine = look.position - ray.origin;
+            var depth = Vector3.Dot(ray.direction, fine);
+            var lateral = (fine - ray.direction * depth).magnitude;
+            var occluded = Physics.Raycast(ray.origin, fine.normalized, out var obstruction, fine.magnitude,
+                1, QueryTriggerInteraction.Ignore);
+            Assert.That(lateral, Is.LessThan(.05f), $"grounded socket ray; depth {depth}, origin {ray.origin}, socket {look.position}");
+            Assert.That(occluded, Is.False, $"socket occluded by {obstruction.collider?.name} at {obstruction.point}; " +
+                $"grounded eye {ray.origin}, interaction socket {look.position}, approach floor {approachFloor}");
+            _director.Advance(.04d, new TemporalInput(default, default, false, false, false,
+                default, interactPressed: true));
+            Assert.That(shop.Opened, Is.True,
+                $"normal E interaction: player suspended {_player.Suspended}, alive {_director.HasLivingPlayer}, " +
+                $"draft {_director.RewardSelection}, beatgun {_player.Combat.Weapon.HasBeatGun}, " +
+                $"in passage {_route.InPassage}, hint {shop.Hint}, depth {depth}, lateral {lateral}, " +
+                $"hud {Object.FindAnyObjectByType<PlaygroundHud>(FindObjectsInactive.Include)}");
+            Assert.That(_director.VendingOpen, Is.True);
+            Assert.That(_director.CanDamageWorld, Is.False);
+            try
+            {
+                Assert.That(shop.TryBuy(3, out var first), Is.True, first);
+                Assert.That(_player.Combat.Health.PreciseCurrent, Is.EqualTo(hp),
+                    "Checkout dispenses a physical sphere; no health is granted directly.");
+                Assert.That(build.Coins, Is.EqualTo(40));
+                Assert.That(shop.TryBuy(3, out _), Is.False);
+                var hpFlight = FindFlight(room, "HP Sphere");
+                Assert.That(hpFlight, Is.Not.Null);
+                var limit = Time.realtimeSinceStartup + 3f;
+                while (!hpFlight.Settled && Time.realtimeSinceStartup < limit) yield return new WaitForFixedUpdate();
+                Assert.That(hpFlight.Settled, Is.True);
+                Assert.That(shop.TryBuy(4, out var second), Is.True, second);
+                Assert.That(_director.Energy.Current, Is.EqualTo(energy));
+                Assert.That(build.Coins, Is.Zero);
+                var orbFlight = FindFlight(room, "Chrono Orb");
+                Assert.That(orbFlight, Is.Not.Null);
+                limit = Time.realtimeSinceStartup + 3f;
+                while (!orbFlight.Settled && Time.realtimeSinceStartup < limit) yield return new WaitForFixedUpdate();
+                Assert.That(orbFlight.Settled, Is.True);
+                Assert.That(Vector3.Distance(hpFlight.transform.position, orbFlight.transform.position), Is.GreaterThan(.85f));
+            }
+            finally { shop.Close(); }
+            Assert.That(_player.Suspended, Is.False);
+            Assert.That(room.GetComponentsInChildren<VendingEjection>(true).Length, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ImportedCreditFacesItsViewerAndRetainsLimeEnamel()
+        {
+            var holder = new GameObject("Coin import QA");
+            try
+            {
+                var spin = MeridianCreditModel.Attach(holder.transform);
+                Assert.That(spin, Is.Not.Null, "The approved token FBX must import, not the procedural fallback.");
+                var renders = spin.GetComponentsInChildren<MeshRenderer>(true);
+                Assert.That(renders.Length, Is.EqualTo(4));
+                var bounds = renders[0].bounds;
+                for (var index = 1; index < renders.Length; index++) bounds.Encapsulate(renders[index].bounds);
+                Assert.That(bounds.size.x, Is.GreaterThan(bounds.size.z * 4f));
+                Assert.That(bounds.size.y, Is.GreaterThan(bounds.size.z * 4f), "Token must face its upright billboarding parent.");
+                var materials = new System.Collections.Generic.List<Material>();
+                foreach (var renderer in renders) materials.AddRange(renderer.sharedMaterials);
+                var enamel = materials.Find(x => x != null && x.name.Contains("acid-yellow denomination enamel"));
+                Assert.That(enamel, Is.Not.Null);
+                Assert.That(enamel.IsKeywordEnabled("_EMISSION"), Is.True);
+                var emission = enamel.GetColor("_EmissionColor");
+                Assert.That(emission.r, Is.GreaterThan(emission.b * 4f));
+                Assert.That(emission.g, Is.GreaterThan(emission.b * 4f));
+            }
+            finally { Object.DestroyImmediate(holder); }
+        }
+
+        private static VendingEjection FindFlight(RoomRuntime room, string label)
+        {
+            foreach (var flight in room.GetComponentsInChildren<VendingEjection>(true))
+                if (flight.name == label) return flight;
+            return null;
+        }
+
+        [UnityTest]
+        public IEnumerator RealEjectionLeavesNamedSocketWithOutboundVelocityAndSettlesAtReservedSpot()
+        {
+            var prefab = Resources.Load<GameObject>(VendingShop.ModelPath);
+            Assert.That(prefab, Is.Not.Null);
+            var art = Object.Instantiate(prefab, new Vector3(99f, 20f, 99f), Quaternion.identity);
+            try
+            {
+                Transform socket = null, approach = null;
+                foreach (var node in art.GetComponentsInChildren<Transform>(true))
+                {
+                    if (node.name == "DispenseOrigin") socket = node;
+                    if (node.name == "InteractionPoint") approach = node;
+                }
+                Assert.That(socket, Is.Not.Null);
+                Assert.That(approach, Is.Not.Null);
+                var outward = Vector3.ProjectOnPlane(approach.position - art.transform.position, Vector3.up).normalized;
+                Assert.That(outward.sqrMagnitude, Is.GreaterThan(.9f));
+                var landing = art.transform.position + outward * 1.52f + Vector3.up * .52f;
+                var pickup = new GameObject("Real purchased sphere QA");
+                try
+                {
+                    Assert.That(VendingEjection.CanLaunch(socket.position, landing, null), Is.True);
+                    var flight = VendingEjection.Launch(pickup, socket.position, landing, null, _player.Capsule, false);
+                    Assert.That(flight.Settled, Is.False);
+                    Assert.That(pickup.transform.position, Is.EqualTo(socket.position));
+                    Assert.That(Vector3.Dot(flight.FirstVelocity, outward), Is.GreaterThan(1.0f));
+                    Assert.That(pickup.GetComponent<SphereCollider>().enabled, Is.True);
+                    Assert.That(pickup.GetComponent<Rigidbody>().isKinematic, Is.False);
+                    yield return new WaitForFixedUpdate();
+                    var until = Time.realtimeSinceStartup + 3f;
+                    while (!flight.Settled && Time.realtimeSinceStartup < until) yield return new WaitForFixedUpdate();
+                    Assert.That(flight.Settled, Is.True);
+                    Assert.That(Vector3.Distance(landing, pickup.transform.position), Is.LessThan(.03f));
+                }
+                finally { Object.Destroy(pickup); }
+            }
+            finally { Object.Destroy(art); }
+        }
+    }
+}
+#endif

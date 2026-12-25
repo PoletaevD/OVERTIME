@@ -45,7 +45,7 @@ namespace Overtime
             new(Circuit.LiveCircuit,"LIVE CIRCUIT","Collect a chrono orb during a reload to finish that reload on the equipped weapon.", UpgradeId.EnergyOrbChance, UpgradeId.OrbMagazine, true),
             new(Circuit.ClosingArgument,"CLOSING ARGUMENT","A knife-primed final round adds 15% of base shot damage. One accepted volley; no additional charge per target.", UpgradeId.KnifePrimer, UpgradeId.LastRound, true),
             new(Circuit.ProtectedReturn,"PROTECTED RETURN","After using your revive, shield recharge starts 1s sooner until its first complete refill.", UpgradeId.RechargeShield, UpgradeId.LastResort, true),
-            new(Circuit.OffsiteAudit,"OFFSITE AUDIT","Landing blasts gain 20% radius after detaching from a wall or ceiling. Rewind blasts and damage are unchanged.", UpgradeId.GravityDamage, UpgradeId.LandingBlast, true),
+            new(Circuit.OffsiteAudit,"OFFSITE AUDIT","Switching surfaces creates a blast with 20% more radius. Rewind blasts and damage are unchanged.", UpgradeId.GravityDamage, UpgradeId.LandingBlast, true),
             new(Circuit.FlexibleHours,"FLEXIBLE HOURS","At 25 chrono or less, Bullet Time costs a further 10% less. No effect on other powers.", UpgradeId.EnergyCapacity, UpgradeId.EnergyEfficiency, true),
             new(Circuit.SupplyChain,"SUPPLY CHAIN","At full health a real medkit restores up to 5 missing chrono instead. When both are full it stays on the floor.", UpgradeId.PickupMagnet, UpgradeId.MedkitChance, true),
             new(Circuit.Cashflow,"CASH FLOW","The first coin collected in each room also heals up to 3 missing HP. Rewinding never reissues the payment.", UpgradeId.CoinChance, UpgradeId.CoinValue, true),

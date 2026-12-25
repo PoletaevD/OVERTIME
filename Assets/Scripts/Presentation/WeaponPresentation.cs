@@ -1,5 +1,6 @@
 using DG.Tweening;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Overtime
 {
@@ -68,20 +69,29 @@ namespace Overtime
         private uint _confirmedShots;
         private PlaygroundPlayer _player;
         private CombatWeapon _weapon;
+        private LegendarySkinRig _signatureFoil;
         private Camera _viewCamera;
         private Camera _worldCamera;
         private float _steadyOverlayFov;
         private bool _overlayShotLens;
         private bool _hasShotPose;
         private Ray _shotSight;
+        private Pose _visualHandlingMovement, _visualHandlingRecoil;
+        private Pose _rawHandlingMovement, _rawHandlingRecoil;
+        private Matrix4x4 _visualHandlingDelta;
+        private int _visualHandlingFrame = -1;
+        private bool _visualHandlingApplied;
         private Vector3 _shotMuzzle;
         private WeaponReadout _readout;
         private WeaponModules _modules;
         private ArcFieldArt.Display _field;
         private MuzzleFlashVfx _flashVfx;
         private GlyphTracer _glyphTracer;
-        private Ray _glyphLocal;
+        private GlyphShotFrame _glyphLocal;
         private WeaponInstance _glyphInstance;
+        private WeaponInstance _glyphRenderItem;
+        private Matrix4x4 _glyphViewMatrix, _glyphWorldMatrix, _glyphViewProjection, _glyphWorldProjection;
+        private int _glyphRenderFrame = -1;
         private DeadAirEncounter _beatTracerTarget;
         private float _resetKick;
         private bool _wasRewinding;
@@ -156,16 +166,27 @@ namespace Overtime
             _motor.Jumped += OnJumped;
             _motor.Landed += OnLanded;
             _motor.GravityChanged += OnGravityChanged;
+            RenderPipelineManager.beginCameraRendering += RefreshGlyphForRender;
+            RenderPipelineManager.beginCameraRendering += BeginVisualHandling;
+            RenderPipelineManager.endCameraRendering += EndVisualHandling;
         }
 
         private void OnDisable()
         {
+            LegendarySkinRig.Release(ref _signatureFoil);
             RestorePhaseRailLens();
             RestoreReloadGeometry();
             _hasShotPose = false;
             _actionCyclePosePending = false;
             ScopeAimOffset = Vector2.zero;
             _flashVfx?.Clear();
+            RenderPipelineManager.beginCameraRendering -= RefreshGlyphForRender;
+            RenderPipelineManager.beginCameraRendering -= BeginVisualHandling;
+            RenderPipelineManager.endCameraRendering -= EndVisualHandling;
+            RestoreVisualHandling();
+            _visualHandlingFrame = -1;
+            _glyphRenderFrame = -1;
+            _glyphInstance = _glyphRenderItem = null;
             _glyphTracer?.Hide();
             _viewmodel?.SetScopeView(false);
             _modules?.Equip(null);
@@ -201,6 +222,8 @@ namespace Overtime
 
         private void LateUpdate()
         {
+            RestoreVisualHandling();
+            _visualHandlingFrame = -1;
             _reloadViewport.Restore();
             if (_cameraRig.IsRewinding != _wasRewinding)
             {
@@ -258,14 +281,35 @@ namespace Overtime
                 locomotion * strideAngles.y,
                 locomotion * (-_cameraRig.Lateral * _strafeLean + _gravityImpulse));
 
-            if (calibrated && aimedPose > 0f)
+            // The authored pose still runs at the simulation sample. The alternate
+            // pose below is only a displayed transform in the weapon overlay camera.
+            var visualHandling = default(WeaponHandlingRenderClock.Sample);
+            var useVisualHandling = _displayedWeapon == WeaponId.Directive && !_showingBeatGun &&
+                item?.HasGlyph == true && _worldCamera != null && _viewCamera != null && _worldCamera != _viewCamera &&
+                _player.TryReadWeaponHandlingRender(out visualHandling) &&
+                (Mathf.Abs(visualHandling.Aim - aim) > 0.00001f ||
+                 Mathf.Abs(visualHandling.Reload - (_weapon?.ReloadProgress ?? 0f)) > 0.00001f);
+            var visualMovement = default(Pose);
+            if (calibrated && (aimedPose > 0f || useVisualHandling && visualHandling.Aim > 0f))
             {
-                AlignSights(aimTuning, aimedPose, motionPosition, motionRotation);
+                var alignment = ResolveAlignment(aimTuning);
+                if (aimedPose > 0f)
+                    SetPose(_movementPivot, CalibratedPose(alignment, aimedPose, motionPosition, motionRotation));
+                else
+                    _movementPivot.SetLocalPositionAndRotation(motionPosition,
+                        Quaternion.Slerp(Quaternion.identity, aimTuning?.Rotation ?? Quaternion.identity, aim) * motionRotation);
+                if (useVisualHandling)
+                    visualMovement = CalibratedPose(alignment,
+                        DOVirtual.EasedValue(0f, 1f, visualHandling.Aim, Ease.InOutSine), motionPosition, motionRotation);
             }
             else
             {
                 _movementPivot.SetLocalPositionAndRotation(motionPosition + (aimTuning?.Position ?? Vector3.zero) * aimedPose,
                     Quaternion.Slerp(Quaternion.identity, aimTuning?.Rotation ?? Quaternion.identity, aim) * motionRotation);
+                if (useVisualHandling)
+                    visualMovement = new Pose(motionPosition + (aimTuning?.Position ?? Vector3.zero) *
+                        DOVirtual.EasedValue(0f, 1f, visualHandling.Aim, Ease.InOutSine),
+                        Quaternion.Slerp(Quaternion.identity, aimTuning?.Rotation ?? Quaternion.identity, visualHandling.Aim) * motionRotation);
             }
 
             _sway = Vector2.Lerp(_sway, Vector2.ClampMagnitude(_cameraRig.LookDelta * (1.22f * _mouseSway) / Mathf.Max(deltaTime * 60f, 0.3f), 7f), blend);
@@ -332,15 +376,7 @@ namespace Overtime
             var serviceAngles = new Vector3(9f, -13f, -24f) * servicePose;
             if (directiveBrace > 0f)
             {
-                var exchangePose = ActionDip(Mathf.InverseLerp(0.27f, 0.79f, reload), 0.40f, 0.60f);
-                var seat = ActionDip(Mathf.InverseLerp(0.77f, 0.95f, reload), 0.44f, 0.56f);
-                var handling = _cameraRig.ReducedMotion ? 0.6f : 1f;
-                servicePosition = new Vector3(-0.14f, 0.17f, 0.10f) * directiveBrace
-                    + (new Vector3(-0.018f, 0.016f, 0f) * exchangePose
-                        + new Vector3(0.012f, -0.021f, 0.022f) * seat) * handling;
-                serviceAngles = (new Vector3(-10f, -19f, -27f) * directiveBrace
-                    + new Vector3(3f, -5f, -7f) * exchangePose
-                    + new Vector3(6f, 3f, 4f) * seat) * handling;
+                DirectiveService(reload, directiveBrace, out servicePosition, out serviceAngles);
             }
             else if (_displayedWeapon == WeaponId.SeveranceMkII)
             {
@@ -392,8 +428,9 @@ namespace Overtime
 
             _recoilPivot.localPosition = _recoilPosition * recoilWeight + Vector3.back * (temporal * 0.035f) + Vector3.down * (action * 0.27f) + vibration
                 + servicePosition;
-            _recoilPivot.localRotation = Quaternion.Euler(_recoilAngles * recoilWeight + new Vector3(temporal * 4f + action * 28f, -action * 9f, action * 7f)
-                + serviceAngles);
+            var rawRecoilAngles = _recoilAngles * recoilWeight + new Vector3(temporal * 4f + action * 28f, -action * 9f, action * 7f)
+                + serviceAngles;
+            _recoilPivot.localRotation = Quaternion.Euler(rawRecoilAngles);
             if (actionCycle)
             {
                 var lift = ActionDip(cycleProgress, 0.29f, 0.72f) * (_cameraRig.ReducedMotion ? 0.5f : 1f);
@@ -444,9 +481,18 @@ namespace Overtime
                         _beatCassette.Reloading || _player.Suspended || Time.timeScale <= 0f, _beatCassette.Reloading);
             }
 
+            if (useVisualHandling)
+            {
+                // Approximate only the measured dominant receiver service pose.
+                // The authored module/viewport/cycle and sound state remains raw.
+                var visualBrace = ActionDip(visualHandling.Reload, 0.24f, 0.88f);
+                DirectiveService(visualHandling.Reload, visualBrace, out var visualService, out var visualAngles);
+                var visualRecoil = new Pose(_recoilPivot.localPosition + visualService - servicePosition,
+                    Quaternion.Euler(rawRecoilAngles + visualAngles - serviceAngles));
+                PrepareVisualHandling(visualMovement, visualRecoil);
+            }
             CacheShotPose(aimTuning, calibrated ? aimedPose : 0f);
-            CacheGlyphPose(item);
-            PresentGlyphTracer();
+            SealGlyphFrame(item);
             // Simulation can run several ticks before the finished pose is applied here.
             _actionCyclePosePending = cycling;
             if (_player?.Suspended == true || Time.timeScale <= 0f) _flashVfx.Clear();
@@ -456,6 +502,8 @@ namespace Overtime
                 flashing ? .55f : charge * .65f, restrainedFx, showModules, _confirmedShots);
             _readout?.Present(_weapon, _viewCamera, _cameraRig.ReducedMotion || _cameraRig.IsRewinding);
             _viewmodel?.SetScopeView(!showModules);
+            LegendarySkinRig.Held(ref _signatureFoil, _viewmodel != null ? _viewmodel.transform : _primaryReceiver?.transform,
+                _showingBeatGun ? null : item, _weapon, _viewCamera, _player.CosmeticWorldTime, _confirmedShots, restrainedFx, showModules);
         }
 
         internal void SetBeatTracerTarget(DeadAirEncounter encounter) => _beatTracerTarget = encounter;
@@ -490,6 +538,49 @@ namespace Overtime
             _overlayShotLens = false;
         }
 
+        private void SealGlyphFrame(WeaponInstance item)
+        {
+            _glyphRenderFrame = -1;
+            if (item?.HasGlyph != true || !_hasShotPose || _player.Suspended || Time.timeScale <= 0f ||
+                _worldCamera == null || _viewCamera == null)
+            {
+                _glyphRenderItem = _glyphInstance = null;
+                _glyphTracer?.Hide();
+                return;
+            }
+
+            // After camera and all weapon pivots/lens/reload: save the pose
+            // that a shot triggered in the next simulation update can use.
+            _glyphRenderItem = item;
+            _glyphRenderFrame = Time.frameCount;
+            SampleGlyphProjection();
+        }
+
+        private void SampleGlyphProjection()
+        {
+            _glyphViewMatrix = _viewCamera.worldToCameraMatrix;
+            _glyphWorldMatrix = _worldCamera.worldToCameraMatrix;
+            _glyphViewProjection = _viewCamera.projectionMatrix;
+            _glyphWorldProjection = _worldCamera.projectionMatrix;
+            CacheGlyphPose(_glyphRenderItem);
+            PresentGlyphTracer();
+        }
+
+        private void RefreshGlyphForRender(ScriptableRenderContext context, Camera camera)
+        {
+            // Normally LateUpdate has the final matrices. If a render-side
+            // camera override ran later, refresh only this live player view,
+            // once per actual matrix change, before the world beam is culled.
+            if (camera != _worldCamera || _glyphRenderFrame != Time.frameCount || _glyphRenderItem == null ||
+                _viewCamera == null || !_hasShotPose) return;
+            if (_glyphViewMatrix.Equals(_viewCamera.worldToCameraMatrix) &&
+                _glyphWorldMatrix.Equals(camera.worldToCameraMatrix) &&
+                _glyphViewProjection.Equals(_viewCamera.projectionMatrix) &&
+                _glyphWorldProjection.Equals(camera.projectionMatrix)) return;
+
+            SampleGlyphProjection();
+        }
+
         private void CacheGlyphPose(WeaponInstance item)
         {
             _glyphInstance = null;
@@ -505,10 +596,7 @@ namespace Overtime
             var start = ProjectIntoWorld(aperture.position);
             var forward = ProjectIntoWorld(aperture.position + socket.forward * .50f) - start;
             if (forward.sqrMagnitude < .00001f) return;
-            var inverse = Quaternion.Inverse(Quaternion.LookRotation(_player.AimRay.direction, _player.AimUp));
-            var localDirection = inverse * forward.normalized;
-            if (localDirection.z <= .0001f) return;
-            _glyphLocal = new Ray(inverse * (start - _worldCamera.transform.position), localDirection);
+            if (!GlyphShotFrame.Capture(_player.AimRay, _player.AimUp, start, forward, out _glyphLocal)) return;
             _glyphInstance = item;
         }
 
@@ -517,14 +605,7 @@ namespace Overtime
             aim = view;
             start = default;
             if (_glyphInstance == null || _weapon?.Instance(_weapon.ActiveSlot) != _glyphInstance) return false;
-            var frame = Quaternion.LookRotation(view.direction, up);
-            var direction = _glyphLocal.direction;
-            start = view.origin + frame * _glyphLocal.origin;
-            // Keep the animated laser's line, but test it from eye depth so the
-            // first-person model cannot stick through cover and fire past it.
-            var retreat = Mathf.Clamp(_glyphLocal.origin.z / direction.z, 0f, 1.65f);
-            var eyeDepth = _glyphLocal.origin - direction * retreat;
-            aim = new Ray(view.origin + frame * eyeDepth, frame * direction);
+            _glyphLocal.Along(view, up, out aim, out start);
             return true;
         }
 
@@ -541,11 +622,82 @@ namespace Overtime
             var surface = _showingBeatGun && _beatTracerTarget != null && _beatTracerTarget.Active
                 ? _beatTracerTarget.TraceBeatGlyph(aim, out end)
                 : _weapon.TraceHeldGlyph(_player.Projectiles, aim, out end);
+            // Paint the physical simulated contact. Only the rendered beginning
+            // comes from the displayed hardware. Near cover stays fully raw to
+            // preserve the existing no-backwards-shaft and clipped muzzle rules.
+            if (_visualHandlingFrame == Time.frameCount && _modules?.GlyphAperture is { } visualAperture)
+            {
+                var displayStart = ProjectIntoWorld(_visualHandlingDelta.MultiplyPoint3x4(visualAperture.position));
+                if (surface && Vector3.Dot(end-start, aim.direction) < .9f ||
+                    (displayStart-start).sqrMagnitude > .0025f ||
+                    Vector3.Dot(end-displayStart,aim.direction) <= .05f)
+                    _visualHandlingFrame = -1;
+                else
+                    start = displayStart;
+            }
             _glyphTracer ??= new GlyphTracer(_player.transform);
             _glyphTracer.Present(start, end, aim.direction, _worldCamera.transform.right, surface);
         }
 
-        private void AlignSights(WeaponAimTuning tuning, float weight, Vector3 motionPosition, Quaternion motionRotation)
+        private static void SetPose(Transform pivot, in Pose pose) =>
+            pivot.SetLocalPositionAndRotation(pose.position, pose.rotation);
+
+        private static Pose ReadPose(Transform pivot) => new Pose(pivot.localPosition,pivot.localRotation);
+
+        private static Matrix4x4 PreviewDelta(Transform pivot, in Pose pose) =>
+            pivot.parent.localToWorldMatrix * Matrix4x4.TRS(pose.position,pose.rotation,pivot.localScale) * pivot.worldToLocalMatrix;
+
+        private void PrepareVisualHandling(in Pose movement, in Pose recoil)
+        {
+            _visualHandlingMovement = movement;
+            _visualHandlingRecoil = recoil;
+            _visualHandlingDelta = PreviewDelta(_movementPivot, movement) * PreviewDelta(_recoilPivot, recoil);
+            _visualHandlingFrame = Time.frameCount;
+        }
+
+        private void BeginVisualHandling(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera != _viewCamera || camera == _worldCamera || _visualHandlingFrame != Time.frameCount ||
+                _visualHandlingApplied || !_hasShotPose)
+                return;
+            _rawHandlingMovement = ReadPose(_movementPivot);
+            _rawHandlingRecoil = ReadPose(_recoilPivot);
+            SetPose(_movementPivot, _visualHandlingMovement);
+            SetPose(_recoilPivot, _visualHandlingRecoil);
+            _visualHandlingApplied = true;
+        }
+
+        private void EndVisualHandling(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera == _viewCamera) RestoreVisualHandling();
+        }
+
+        private void RestoreVisualHandling()
+        {
+            if (!_visualHandlingApplied) return;
+            if (_movementPivot != null) SetPose(_movementPivot, _rawHandlingMovement);
+            if (_recoilPivot != null) SetPose(_recoilPivot, _rawHandlingRecoil);
+            _visualHandlingApplied = false;
+        }
+
+        private void DirectiveService(float reload,float brace,out Vector3 position,out Vector3 angles)
+        {
+            var exchangePose = ActionDip(Mathf.InverseLerp(0.27f, 0.79f, reload), 0.40f, 0.60f);
+            var seat = ActionDip(Mathf.InverseLerp(0.77f, 0.95f, reload), 0.44f, 0.56f);
+            var handling = _cameraRig.ReducedMotion ? 0.6f : 1f;
+            position = new Vector3(-0.14f, 0.17f, 0.10f) * brace
+                + (new Vector3(-0.018f, 0.016f, 0f) * exchangePose
+                    + new Vector3(0.012f, -0.021f, 0.022f) * seat) * handling;
+            angles = (new Vector3(-10f, -19f, -27f) * brace
+                + new Vector3(3f, -5f, -7f) * exchangePose
+                + new Vector3(6f, 3f, 4f) * seat) * handling;
+        }
+
+        private static Pose CalibratedPose(in Pose alignment, float weight, Vector3 motionPosition, Quaternion motionRotation)
+            => new Pose(alignment.position * weight + motionPosition,
+                motionRotation * Quaternion.Slerp(Quaternion.identity, alignment.rotation, weight));
+
+        private Pose ResolveAlignment(WeaponAimTuning tuning)
         {
             // Calibrate the neutral pose in recoil-pivot space, before adding sway, slide travel and kick.
             var frame = _viewmodel != null ? _viewmodel.transform : _recoilPivot;
@@ -566,8 +718,7 @@ namespace Overtime
             var parent = _movementPivot.parent;
             var rotation = Quaternion.Inverse(parent.rotation) * camera.rotation * Quaternion.Inverse(sightRotation);
             var position = parent.InverseTransformPoint(camera.position + camera.forward * relief) - rotation * localRear;
-            _movementPivot.SetLocalPositionAndRotation(position * weight + motionPosition,
-                motionRotation * Quaternion.Slerp(Quaternion.identity, rotation, weight));
+            return new Pose(position,rotation);
         }
 
         internal void SightPoints(WeaponAimTuning tuning, out Vector3 rear, out Vector3 front)

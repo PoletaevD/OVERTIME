@@ -48,12 +48,16 @@ namespace Overtime.Tests
                     Assert.That(d,Is.Not.Null);
                     if(requireVisualKit)
                     {
-                        var kit=room.GetComponentInChildren<DepartmentKit>();
+                        var kit=room.GetComponentInChildren<MeridianOfficeInterior>();
+                        Assert.That(kit,Is.Not.Null);
+                        Assert.That(kit.Modules("FloorTile"),Is.GreaterThanOrEqualTo(p.CoreCount));
+                        Assert.That(kit.Modules("WindowBay"),Is.GreaterThan(0));
+                        Assert.That(kit.Modules("CeilingTile"),Is.GreaterThanOrEqualTo(p.CoreCount));
                         Assert.That(kit.Placements,Is.GreaterThan(p.CoreCount*2));
                         // SubmitRenderRequest can differ from the actual presented Game View. A
                         // transient graphics command is not acceptable: real, bounded, materialized
                         // Renderers must exist in the scene and follow staging transforms.
-                        var chunks=kit.GetComponentsInChildren<MeshRenderer>().Where(r=>r.name.StartsWith("Department surface ")).ToArray();
+                        var chunks=kit.GetComponentsInChildren<MeshRenderer>().Where(r=>r.name.StartsWith("Office finish ")).ToArray();
                         Assert.That(chunks.Length,Is.InRange(4,90));
                         Assert.That(chunks.All(r=>r.enabled && r.gameObject.activeInHierarchy && r.sharedMaterial!=null
                             && r.sharedMaterial.shader.isSupported && r.GetComponent<MeshFilter>().sharedMesh.vertexCount>0));

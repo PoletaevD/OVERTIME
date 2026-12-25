@@ -17,6 +17,7 @@ namespace Overtime
         private InputAction _melee;
         private InputAction _aim;
         private InputAction _swapWeapon;
+        private InputAction _signature;
         private WeaponSlotInput _weaponSelection;
         private InputAction _combatRestart;
         private InputAction _rechargeChrono;
@@ -43,6 +44,7 @@ namespace Overtime
         private bool _meleeBlocked;
         private bool _interactRequested;
         private bool _meleeRequested;
+        private bool _signatureRequested;
         private Gamepad _activePad;
         private bool _preferPad;
 
@@ -64,6 +66,7 @@ namespace Overtime
         internal bool ReloadPressed => _captured && _reloadRequested;
         internal bool InteractPressed => _captured && !_rewardSelection && !_interactBlocked && _interactRequested;
         internal bool MeleePressed => _captured && !_rewardSelection && !_meleeBlocked && _meleeRequested;
+        internal bool SignaturePressed => _captured && _combatBindings && !_gameOver && !_rewardSelection && _signatureRequested;
         internal bool AimHeld => _captured && !_rewardSelection && !_aimBlocked && _aim.IsPressed();
         internal bool RechargePressed => _captured && _rechargeRequested;
         internal bool DebugPressed => _focused && Keyboard.current?.f3Key.wasPressedThisFrame == true;
@@ -75,7 +78,7 @@ namespace Overtime
             var action = name switch
             {
                 "Move" => _move, "Jump" => _jump, "Attack" => _attack,
-                "Reload" => _reload, "Interact" => _interact, _ => null
+                "Reload" => _reload, "Interact" => _interact, "WeaponSignature" => _signature, _ => null
             };
             if (action == null) return "?";
             var prefix = UsingGamepad ? "<Gamepad>" : "<Keyboard>";
@@ -145,6 +148,9 @@ namespace Overtime
             _melee = map.FindAction("Melee", true);
             _aim = map.FindAction("Aim", true);
             _swapWeapon = map.FindAction("SwapWeapon", true);
+            _signature = map.FindAction("WeaponSignature") ?? map.AddAction("WeaponSignature", InputActionType.Button);
+            if (!HasPath(_signature, "<Keyboard>/g")) _signature.AddBinding("<Keyboard>/g");
+            AddPad(_signature, "rightStickPress");
             _combatRestart = map.FindAction("CombatRestart", true);
             _rechargeChrono = map.FindAction("RechargeChrono", true);
             _playerActions = map;
@@ -260,6 +266,7 @@ namespace Overtime
             _captureRequested = _padCaptureRequested = _interactRequested = _meleeRequested = false;
             _fireRequested = false;
             _reloadRequested = false;
+            _signatureRequested = false;
             _weaponSelection = WeaponSlotInput.None;
             _restartRequested = false;
             _rechargeRequested = false;
@@ -308,6 +315,7 @@ namespace Overtime
                 _fireRequested |= attack;
 
                 _meleeRequested |= action == _melee;
+                _signatureRequested |= action == _signature && !_gameOver;
                 _reloadRequested |= action == _reload;
                 _rechargeRequested |= action == _rechargeChrono;
                 if (action == _swapWeapon && Mathf.Abs(context.ReadValue<float>()) > 0.01f)

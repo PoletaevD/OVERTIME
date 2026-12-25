@@ -341,7 +341,7 @@ namespace Overtime.Tests
             var slow = Selection(TemporalMode.BulletTime);
             StepFrames(1, new TemporalInput(default, default, false, false, true, slow, aimHeld: true));
             Assert.That(_director.Mode, Is.EqualTo(TemporalMode.BulletTime));
-            Assert.That(_director.Energy.Cost(TemporalMode.BulletTime), Is.EqualTo(12.8f).Within(.001f));
+            Assert.That(_director.Energy.Cost(TemporalMode.BulletTime), Is.EqualTo(25.6f).Within(.001f));
             Assert.That(_director.EnergyCost, Is.EqualTo(_director.Energy.Cost(TemporalMode.BulletTime)));
             Assert.That(_director.PlayerProjectiles.TryReadProjectile(0, out var penetration, out _, out _, out _), Is.True);
             Assert.That(penetration, Is.EqualTo(2));

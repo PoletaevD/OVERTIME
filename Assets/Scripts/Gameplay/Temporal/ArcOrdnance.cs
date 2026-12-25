@@ -71,7 +71,16 @@ namespace Overtime
 
         internal static bool IsArc(WeaponId id) => Read(id).Kind != ArcKind.None;
 
-        internal static float CommandRetention(int hop) => hop == 0 ? .62f : .38f;
+        internal static int CommandLinkBudget(bool extended) => CommandLinks + (extended ? 1 : 0);
+
+        // Preserve the two authored values. The third follows the same
+        // approximately 0.62 attenuation per hop (.38 * .62).
+        internal static float CommandRetention(int hop) => hop switch
+        {
+            0 => .62f,
+            1 => .38f,
+            _ => .2356f
+        };
 
         // A grazing disk stays on its current plane. A floor/wall/roof strike carries the old
         // cross-section into the reflected frame; it does not snap back to world gravity.

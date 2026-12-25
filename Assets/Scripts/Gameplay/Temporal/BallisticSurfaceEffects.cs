@@ -42,7 +42,8 @@ namespace Overtime
         }
         private struct Contact
         {
-            internal Vector3 Point, Normal, Incoming, MuzzleOffset;
+            internal Vector3 Point, Normal, Incoming, MuzzleOffset, ArcRoundAxis, Center;
+            internal TemporalProjectileEmitter.BodyLockCurve Magnetic;
             internal ProjectileFlightVisual.Form Form;
             internal WeaponPayload Payload;
             internal ImpactSurface Surface;
@@ -139,7 +140,8 @@ namespace Overtime
 
         internal void Record(Collider receiver, Vector3 contact, Vector3 normal, Vector3 incoming,
             ProjectileFlightVisual.Form form, WeaponPayload payload, ImpactSurface surface, bool surfaceContact,
-            bool noDecal, float segment, Vector3 offset, float join, bool actorHit = false)
+            bool noDecal, float segment, Vector3 offset, float join, bool actorHit = false, Vector3 arcRoundAxis = default,
+            TemporalProjectileEmitter.BodyLockCurve magnetic=default,Vector3 arrivalCenter=default)
         {
             if (receiver == null) return;
             var seed = Pick(18.34f, ++_state.Serial);
@@ -149,7 +151,7 @@ namespace Overtime
                 AddMark(receiver, contact, normal, incoming, form, surface, weight, seed);
 
             // One coherent cone for nearby pellet strikes, not a full effect per pellet.
-            if (form is ProjectileFlightVisual.Form.Pellet or ProjectileFlightVisual.Form.MicroPulse)
+            if (!magnetic.Valid && form is ProjectileFlightVisual.Form.Pellet or ProjectileFlightVisual.Form.MicroPulse)
             {
                 foreach (ref readonly var hit in _contacts.AsSpan())
                     if (hit.Weight > 0f && hit.Form == form && _state.Clock - hit.Born < .023f &&
@@ -159,6 +161,7 @@ namespace Overtime
             {
                 Point = contact, Normal = normal, Incoming = incoming, Form = form, Payload = payload,
                 Segment = segment, MuzzleOffset = offset, Join = join, Surface = surface, SurfaceContact = surfaceContact,
+                ArcRoundAxis = arcRoundAxis, Magnetic=magnetic, Center=arrivalCenter,
                 QuietSurface = noDecal, ActorHit = actorHit, Born = _state.Clock, Weight = weight, Seed = seed
             };
             _state.NextContact = (_state.NextContact + 1) % BurstLimit;
@@ -266,10 +269,12 @@ namespace Overtime
         private bool Wake(LineRenderer line, in Contact hit, float age, Ray view, bool rewind, bool slowed)
         {
             var optics = ProjectileFlightVisual.PlayerTrace(hit.Form);
-            var hold = Mathf.Lerp(.099f, .162f, hit.Weight);
+            var smart = hit.Magnetic.Valid && hit.Segment > hit.Magnetic.Start;
+            var hold = smart ? .175f : Mathf.Lerp(.099f, .162f, hit.Weight);
             if (age >= hold || hit.Segment < .085f) return false;
-            var span = Mathf.Min(hit.Segment, optics.length * .96f);
-            var end = hit.Point - hit.Incoming * .027f;
+            var arcRound = hit.ArcRoundAxis.sqrMagnitude > .5f;
+            var span = Mathf.Min(hit.Segment, arcRound || smart ? 4.4f : optics.length * .96f);
+            var end = smart ? hit.Center : hit.Point - hit.Incoming * .027f;
             var fade = Mathf.Pow(1f - age / hold, 1.15f) * .75f;
             var depth = Vector3.Dot(end - view.origin, view.direction);
             if (depth < Near) return false;
@@ -279,17 +284,23 @@ namespace Overtime
 
             // Hold the historic arriving leg in space, never link different
             // banks or redraw a shot from the player's current muzzle.
-            for (var i = 0; i < line.positionCount; i++)
+            var samples = smart ? 13 : arcRound ? 9 : 5;
+            if (line.positionCount != samples) line.positionCount = samples;
+            var axis = smart ? hit.Magnetic.Axis : arcRound ? Vector3.ProjectOnPlane(hit.Incoming, hit.ArcRoundAxis).normalized : hit.Incoming;
+            for (var i = 0; i < samples; i++)
             {
-                var d = span * i / (line.positionCount - 1);
+                var d = span * i / (samples - 1);
                 var curve = hit.Join > 0 ? Mathf.Clamp01(1f - (hit.Segment - d) / hit.Join) : 0f;
-                var pos = end - hit.Incoming * d + hit.MuzzleOffset * (curve * curve * Mathf.SmoothStep(0f, 1f, d / .25f));
+                var pos = end - axis * d + hit.MuzzleOffset * (curve * curve * Mathf.SmoothStep(0f, 1f, d / .25f));
+                if (arcRound) pos += hit.ArcRoundAxis * (TemporalProjectileEmitter.ArcRoundBow(hit.Segment - d) -
+                    TemporalProjectileEmitter.ArcRoundBow(hit.Segment));
+                if (smart) pos += hit.Magnetic.Offset(hit.Segment-d)-hit.Magnetic.Offset(hit.Segment);
                 var z = Vector3.Dot(pos - view.origin, view.direction);
                 if (z < Near) pos += view.direction * (Near - z);
                 line.SetPosition(i, pos);
             }
             line.widthMultiplier = Mathf.Max(optics.width * .79f, Mathf.Min(.23f, depth * .0049f));
-            var color = ProjectileFlightVisual.PlayerInk(hit.Form);
+            var color = smart ? new Vector4(.84f,1f,.32f,1f) : ProjectileFlightVisual.PlayerInk(hit.Form);
             var accent = hit.Payload == WeaponPayload.None ? color : (Vector4)WeaponModCatalog.Color(hit.Payload);
             _ink.Clear();
             _ink.SetVector(s_tint, new Vector4(color.x, color.y, color.z, fade));

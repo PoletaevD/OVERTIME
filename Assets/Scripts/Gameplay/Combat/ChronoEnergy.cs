@@ -13,6 +13,9 @@ namespace Overtime
         [SerializeField, Min(0.01f)] private float _bulletTimeCost = 16f;
         [SerializeField, Min(0f)] private float _targetReward = 20f;
 
+        // Multiplying the configured base covers existing serialized scenes without migrating assets.
+        private const float PaidBulletTimeCostScale = 2f;
+
         private readonly HashSet<int> _paidTargets = new(8);
         private double _current;
         private RunUpgradeState _upgrades;
@@ -86,7 +89,7 @@ namespace Overtime
                 TemporalMode.Reset => _resetCost,
                 TemporalMode.Override => _overrideCost,
                 TemporalMode.Recall => _recallCost,
-                TemporalMode.BulletTime => _bulletTimeCost,
+                TemporalMode.BulletTime => _bulletTimeCost * PaidBulletTimeCostScale,
                 _ => 0f
             };
             var normal=raw * (1f - (_upgrades?.Bonus(UpgradeId.EnergyEfficiency) ?? 0f));

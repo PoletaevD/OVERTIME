@@ -6,6 +6,64 @@ namespace Overtime.Tests
     public sealed class ExecutorPatternsTests
     {
         [Test]
+        public void RevisedHealthKeepsPhaseOneAndCutsEachLaterBudgetByAThird()
+        {
+            var tuning = ScriptableObject.CreateInstance<ExecutorTuning>();
+            try
+            {
+                const float maximum = 4888f;
+                Assert.That(tuning.NominalPhaseHealth(ExecutorPhase.Lockdown, maximum), Is.EqualTo(1466.4f).Within(.002f));
+                Assert.That(tuning.NominalPhaseHealth(ExecutorPhase.Pursuit, maximum), Is.EqualTo(1140.5333f).Within(.002f));
+                Assert.That(tuning.NominalPhaseHealth(ExecutorPhase.Overdrive, maximum), Is.EqualTo(760.3556f).Within(.002f));
+                var pursuit = maximum * tuning.PursuitThreshold;
+                var overdrive = maximum * tuning.OverdriveThreshold;
+                Assert.That(tuning.FightDamageFraction(ExecutorPhase.Lockdown, pursuit, maximum),
+                    Is.EqualTo(tuning.FightDamageFraction(ExecutorPhase.Pursuit, tuning.TransitionHealth(ExecutorPhase.Pursuit,pursuit,maximum), maximum)).Within(.00001f));
+                Assert.That(tuning.FightDamageFraction(ExecutorPhase.Pursuit, overdrive, maximum),
+                    Is.EqualTo(tuning.FightDamageFraction(ExecutorPhase.Overdrive, tuning.TransitionHealth(ExecutorPhase.Overdrive,overdrive,maximum), maximum)).Within(.00001f));
+            }
+            finally { Object.DestroyImmediate(tuning); }
+        }
+
+        [Test]
+        public void FloorRamFilterRejectsCombosAndPursuitInterceptionAndResumes()
+        {
+            var tuning = ScriptableObject.CreateInstance<ExecutorTuning>();
+            try
+            {
+                var scheduler = new ExecutorAttackScheduler();
+                for (uint seed = 1; seed <= 128; seed++)
+                {
+                    var overdrive = new ExecutorAttackScheduler.State
+                        { Random = seed, Combo = ExecutorCombo.ChargeLaser, ComboStep = 0 };
+                    Assert.That(ExecutorAttackScheduler.IsRoll(
+                        scheduler.Select(ref overdrive, tuning, ExecutorPhase.Overdrive, 5f, 13f, false, false, 1f, 0, true)), Is.False);
+                    var pursuit = new ExecutorAttackScheduler.State { Random = seed, Previous = ExecutorAttack.MechanicalPursuit };
+                    var cooled = pursuit;
+                    Assert.That(ExecutorAttackScheduler.IsRoll(
+                        scheduler.Select(ref pursuit, tuning, ExecutorPhase.Pursuit, 5f, 13f, false, false, 1f, 0, true)), Is.False);
+                    Assert.That(scheduler.Select(ref cooled, tuning, ExecutorPhase.Pursuit, 5f, 13f, false, false, 1f, 0),
+                        Is.EqualTo(ExecutorAttack.MultiCharge));
+                }
+            }
+            finally { Object.DestroyImmediate(tuning); }
+        }
+
+        [Test]
+        public void PlateRollIsStableAndProducesBothChoices()
+        {
+            var chrono = 0;
+            for (var seed = 0; seed < 256; seed++)
+                for (var plate = 0; plate < 6; plate++)
+                {
+                    var wasChrono = EncounterLoot.ExecutorPlateChrono(seed, plate);
+                    Assert.That(EncounterLoot.ExecutorPlateChrono(seed, plate), Is.EqualTo(wasChrono));
+                    if (wasChrono) chrono++;
+                }
+            Assert.That(chrono, Is.InRange(600, 940));
+        }
+
+        [Test]
         public void ABeamCannotDoubleHitAcrossAnOldTimeBucketOrAtTheTurn()
         {
             var motion = new ExecutorAttackController.Motion();

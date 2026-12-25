@@ -34,6 +34,8 @@ namespace Overtime
         }
         private DischargeParticles _debris;
         private DischargeParticles _hostileDebris;
+        private ReloadPulseInk _reloadInk;
+        private TemporalProjectileEmitter _reloadPool;
 
         private void Awake()
         {
@@ -86,6 +88,8 @@ namespace Overtime
         {
             _director.ProjectileHit -= OnImpact;
             _director.ModeChanged -= OnModeChanged;
+            if(_reloadPool!=null)_reloadPool.ReloadPulsePlayed-=OnReloadPulse;
+            _reloadPool=null;
             Clear();
         }
 
@@ -152,6 +156,7 @@ namespace Overtime
             var surface = kind is Signature.Surface or Signature.Bank or Signature.Hostile ? shot.Surface : ImpactSurface.Unknown;
             var (color, count, diameter, seconds) = Stamp(kind);
             var reduced = _player.ReducedMotion;
+            var surfaceBlast = kind == Signature.Burst && shot.FromPlayer && shot.BlastRadius > 0f;
             var normal = shot.Normal.sqrMagnitude > .001f ? shot.Normal.normalized : Vector3.up;
             var incoming = shot.Incoming.sqrMagnitude > .001f ? shot.Incoming.normalized : -normal;
             var reflected = Vector3.Reflect(incoming, normal);
@@ -210,6 +215,20 @@ namespace Overtime
                 }
             }
 
+            if (!shot.FromPlayer && shot.Look == ProjectileFlightVisual.Form.Overstamp)
+            {
+                var distant = (shot.Point - _director.PlayerAim.origin).sqrMagnitude > 1f;
+                color = new Color(1f, .16f, .11f);
+                ring = distant;
+                if (distant)
+                {
+                    diameter *= 1.32f;
+                    count = 10;
+                    speed = 5.1f;
+                    spread = .96f;
+                }
+            }
+
             var lens = ProjectileFlightVisual.Lens(shot.Look, shot.FromPlayer);
             var payload = shot.Chilled && shot.PayloadInk == WeaponPayload.None ? WeaponPayload.Cryo : shot.PayloadInk;
             if (kind is Signature.Burst or Signature.Block or Signature.Hostile or Signature.Surface or Signature.Bank)
@@ -231,6 +250,29 @@ namespace Overtime
 
             var particles = shot.FromPlayer ? _debris : _hostileDebris;
             var angle = Vector3.Dot(normal, axis);
+            if (kind == Signature.Burst && shot.FromPlayer && !shot.Melee)
+            {
+                // Compact ignition, a small neutral gas ring and heavy coarse sparks instead
+                // of a white plate. Existing critical pool and debris budget still own life.
+                color = new Color(1.42f,.37f,.09f);
+                accent = new Color(.83f,.38f,.26f);
+                diameter *= reduced?.87f:1.26f;
+                seconds *= 1.10f;
+                count = reduced?2:13;
+                spread = 1.24f;
+                grain *= 1.12f;
+            }
+            if (surfaceBlast)
+            {
+                // A grounded grenade-like contact cloud, at the same extent as the
+                // gameplay blast. Keep the flash restrained next to the first-person camera.
+                diameter = shot.BlastRadius * (reduced ? 1.35f : 1.66f);
+                color *= reduced ? .53f : .76f;
+                seconds *= 1.34f;
+                count = reduced ? 2 : 18;
+                spread = 1.58f;
+                speed *= 1.22f;
+            }
             var sparkPoint = shot.Point + normal * (angle < 0f ? -.013f : .025f);
             var sparkTint = Color.Lerp(color, new Color(1f,.96f,.86f), critical ? .27f : .12f);
             sparkTint.a = reduced ? .46f : kind == Signature.Surface ? .71f : .86f;
@@ -243,7 +285,7 @@ namespace Overtime
             }
             // Extremely close hits keep their actual spark but do not put a transparent plate in the reticle.
             var aim = _director.PlayerAim;
-            if (Vector3.Dot(shot.Point - aim.origin, aim.direction) < .24f)
+            if (!surfaceBlast && Vector3.Dot(shot.Point - aim.origin, aim.direction) < .24f)
             {
                 return;
             }
@@ -262,8 +304,22 @@ namespace Overtime
 
         private double Now => _director.WorldTimeline?.Position ?? Time.unscaledTimeAsDouble;
 
+        private void OnReloadPulse(ReloadPulseCue cue)
+        {
+            if(!_director.CanDamageWorld || _player.Suspended) return;
+            _reloadInk ??= ReloadPulseInk.Create(transform);
+            _reloadInk.Trigger(cue,Now);
+        }
+
         private void LateUpdate()
         {
+            if(_reloadPool==null && _director.PlayerProjectiles is { } pool)
+            {
+                _reloadPool=pool;
+                _reloadPool.ReloadPulsePlayed+=OnReloadPulse;
+            }
+            if (_director.WorldTimeline?.Direction==TemporalDirection.Reverse) _reloadInk?.Clear();
+            else _reloadInk?.Show(Now,_director.PlayerAim.origin,_player.ReducedMotion);
             TickParticleRate();
             var time = Now;
             foreach (var impact in _pool)
@@ -298,6 +354,7 @@ namespace Overtime
         private void Clear()
         {
             System.Array.Clear(_recent, 0, _recent.Length);
+            _reloadInk?.Clear();
             _debris?.Clear();
             _hostileDebris?.Clear();
             if (_pool == null)

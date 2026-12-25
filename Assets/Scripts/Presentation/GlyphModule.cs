@@ -142,6 +142,38 @@ namespace Overtime
         }
     }
 
+    // Store both points in one simulation eye frame. Subtracting the
+    // rendered camera and later adding the simulation eye shifts the beam
+    // by their difference; the offset changes on a bob/roll/preview frame.
+    internal readonly struct GlyphShotFrame
+    {
+        private readonly Vector3 _aperture, _direction;
+
+        private GlyphShotFrame(Vector3 aperture, Vector3 direction)
+        { _aperture = aperture; _direction = direction; }
+
+        internal static bool Capture(in Ray eye, Vector3 up, Vector3 aperture, Vector3 direction, out GlyphShotFrame pose)
+        {
+            pose = default;
+            if (direction.sqrMagnitude < .00001f) return false;
+            var inverse = Quaternion.Inverse(Quaternion.LookRotation(eye.direction, up));
+            var localDirection = inverse * direction.normalized;
+            if (localDirection.z <= .0001f) return false;
+            pose = new GlyphShotFrame(inverse * (aperture - eye.origin), localDirection);
+            return true;
+        }
+
+        internal void Along(in Ray eye, Vector3 up, out Ray aim, out Vector3 start)
+        {
+            var frame = Quaternion.LookRotation(eye.direction, up);
+            start = eye.origin + frame * _aperture;
+            // Trace that exact line from eye depth. Close cover can stop the
+            // shot before the display socket, and no contact is interpolated.
+            var retreat = Mathf.Clamp(_aperture.z / _direction.z, 0f, 1.65f);
+            aim = new Ray(eye.origin + frame * (_aperture - _direction * retreat), frame * _direction);
+        }
+    }
+
     internal sealed class GlyphTracer
     {
         private readonly GameObject _root;

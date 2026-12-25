@@ -41,10 +41,67 @@ namespace Overtime.Tests
             Assert.That(shield.gameObject.activeSelf,Is.True);
             Assert.That(arc.Charge,Is.EqualTo(_director.Energy.Current/_director.Energy.Maximum).Within(.0001f));
             Assert.That(keys.anchoredPosition,Is.EqualTo(rest));
-            var text=arc.transform.Find("Current chrono").GetComponent<TMP_Text>();
-            Assert.That(text.text,Does.Contain(Mathf.RoundToInt(_director.Energy.Maximum).ToString()));
+            Assert.That(arc.transform.Find("Current chrono"),Is.Null);
         }
 
+        [UnityTest]
+        public IEnumerator ReserveUsesOneAnalyticStrokeAtFullHalfAndLowWithoutMovingThePowerRail()
+        {
+            var display = MeridianReadouts.Active;
+            Assert.That(display, Is.Not.Null);
+            bool original = display.Edge;
+            display.SelectDisplay(true);
+            try
+            {
+                var arc = _hud.GetComponentInChildren<ChronoReserveArc>(true);
+                var canvas = arc.canvas.rootCanvas;
+                var power = (RectTransform)arc.transform.parent.Find("Recordable time/Powers");
+                Assert.That(arc.material.shader.name, Is.EqualTo("Overtime/UI/Chrono Reserve"));
+                Assert.That(arc.material.shader.isSupported, Is.True);
+                Assert.That(arc.raycastTarget, Is.False);
+                Assert.That(arc.transform.childCount, Is.Zero);
+
+                var powerRest = power.anchoredPosition;
+                var hull = new Vector3[4];
+                var iconHull = new Vector3[4];
+                arc.rectTransform.GetWorldCorners(hull);
+                float arcBottom = canvas.transform.InverseTransformPoint(hull[0]).y;
+                foreach (var sigil in power.GetComponentsInChildren<RawImage>(true))
+                {
+                    sigil.rectTransform.GetWorldCorners(iconHull);
+                    float nativeHeight = canvas.transform.InverseTransformVector(iconHull[1] - iconHull[0]).y;
+                    float iconTop = canvas.transform.InverseTransformPoint(iconHull[1]).y;
+                    // Test the largest power glyph including its existing outline, even
+                    // while the player is currently in Normal and all glyphs are at rest.
+                    Assert.That(arcBottom - (iconTop + nativeHeight * .155f + 1.5f), Is.GreaterThan(.5f));
+                }
+
+                _director.Energy.Recharge();
+                foreach (float fraction in new[] { 1f, .5f, .12f, 0f })
+                {
+                    _director.Energy.Spend(Mathf.Max(0f, _director.Energy.Current - _director.Energy.Maximum * fraction));
+                    yield return null;
+                    Canvas.ForceUpdateCanvases();
+                    var uv = new System.Collections.Generic.List<Vector4>(4);
+                    var mesh = arc.canvasRenderer.GetMesh();
+                    Assert.That(mesh, Is.Not.Null);
+                    Assert.That(mesh.vertexCount, Is.EqualTo(4));
+                    mesh.GetUVs(0, uv);
+                    Assert.That(uv.Count, Is.EqualTo(4));
+                    for (int i = 0; i < uv.Count; i++)
+                    {
+                        Assert.That(uv[i].z, Is.EqualTo(fraction).Within(.0001f));
+                        Assert.That(uv[i].w, Is.GreaterThan(100f));
+                    }
+                    Assert.That(arc.Charge, Is.EqualTo(fraction).Within(.0001f));
+                    Assert.That(power.anchoredPosition, Is.EqualTo(powerRest));
+                }
+            }
+            finally
+            {
+                display.SelectDisplay(original);
+            }
+        }
         [Test] public void BonusStampOnlyAppearsOnChoiceThatActuallyAwardsNewPerk()
         {
             _hud.Find("Protocol Selection").gameObject.SetActive(true);

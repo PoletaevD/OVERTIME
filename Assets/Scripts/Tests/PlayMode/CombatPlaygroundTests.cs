@@ -438,15 +438,22 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void ExistingBoltCanKillDuringLethalRecovery()
+        public void DeathWaitPinsAnExistingBoltUntilActualRecallResumesTheWorld()
         {
             Tick(85);
             Assert.That(_director.DamageTarget(_dummy, Body(_dummy), 48, out _).Amount, Is.EqualTo(48));
             Tick(1, Input(fire: true));
+            var pool = _director.PlayerProjectiles;
+            Assert.That(pool.TryReadFlight(0, out var before, out _, out _), Is.True);
             Assert.That(_director.DamagePlayer(100), Is.True);
-            Tick(30);
+            Tick(360);
             Assert.That(_combat.GameOver, Is.False);
-            Assert.That(_dummy.Health.Alive, Is.False);
+            Assert.That(_dummy.Health.Current, Is.EqualTo(12));
+            Assert.That(pool.TryReadFlight(0, out var during, out _, out _), Is.True);
+            Assert.That(Vector3.Distance(before.origin, during.origin), Is.LessThan(.0001f));
+            Tick(30, Input(TemporalMode.Recall));
+            Assert.That(_combat.Alive, Is.True);
+            Assert.That(_dummy.Health.Alive, Is.False, "Existing projectiles still tick during actual Recall.");
         }
 
         [Test]
@@ -621,7 +628,7 @@ namespace Overtime.Tests
         [TestCase((int)TemporalMode.Reset, 12f)]
         [TestCase((int)TemporalMode.Override, 20f)]
         [TestCase((int)TemporalMode.Recall, 26f)]
-        [TestCase((int)TemporalMode.BulletTime, 8f)]
+        [TestCase((int)TemporalMode.BulletTime, 16f)]
         public void PowersChargeOnlyTheirOwnTimeAndEnergyIsOutsideSnapshots(int modeValue, float cost)
         {
             Tick(180);
@@ -635,7 +642,7 @@ namespace Overtime.Tests
         public void BulletTimeChargesForRealTimeAcrossALongFrame()
         {
             _director.Advance(0.5d, Input(TemporalMode.BulletTime));
-            Assert.That(_director.Energy.Current, Is.EqualTo(92f));
+            Assert.That(_director.Energy.Current, Is.EqualTo(84f));
             Assert.That(_director.PlayerSteps, Is.EqualTo(12));
             Assert.That(_director.WorldSteps, Is.EqualTo(3));
         }
@@ -724,7 +731,7 @@ namespace Overtime.Tests
 
             Tick((TemporalMode)modeValue == TemporalMode.Reset ? 14 : 9, Input((TemporalMode)modeValue));
             Assert.That(_combat.Health.Current, Is.EqualTo(100));
-            Assert.That(_combat.RecoveryRemaining, Is.Zero);
+            Assert.That(_director.RecoveryAvailable, Is.False);
             Assert.That(_combat.GameOver, Is.False);
         }
 
@@ -739,9 +746,9 @@ namespace Overtime.Tests
             var frame = (RectTransform)_player.GetComponentInChildren<CombatHud>().transform.Find("Recovery Screen");
             var group = frame.GetComponent<CanvasGroup>();
             var message = frame.Find("Recovery Instructions").GetComponent<TMP_Text>();
-            var clock = frame.Find("Recovery Deadline").GetComponent<TMP_Text>();
             var rule = frame.Find("Recovery Window");
-            Assert.That(group.alpha, Is.EqualTo(1f), "The deadline starts immediately, not after a fade.");
+            Assert.That(frame.Find("Recovery Deadline"), Is.Null);
+            Assert.That(group.alpha, Is.EqualTo(1f), "The recovery prompt is immediate.");
             Assert.That(group.blocksRaycasts, Is.False);
             AssertRecoveryInk(frame);
             Assert.That(frame.anchoredPosition.y, Is.GreaterThan(40f));
@@ -749,19 +756,16 @@ namespace Overtime.Tests
             Assert.That(message.text, Does.Contain("RESET"));
             Assert.That(message.text, Does.Contain("RECALL"));
             Assert.That(message.text, Does.Contain("[" + _player.Input.TemporalLabel(TemporalMode.Reset) + "]"));
-            Assert.That(clock.text, Is.Not.Empty);
-            var initial = clock.text;
-
-            // 24 historical ticks cost 3.60 for RESET but 5.20 for RECALL.
+            // The pinned fatal boundary costs one historical tick: 0.15 for RESET
+            // but about 0.217 for RECALL at the defaults.
             Tick(12);
-            _director.Energy.Spend(_director.Energy.Current - 4.25d);
+            _director.Energy.Spend(_director.Energy.Current - .18d);
             Assert.That(_director.CanRecover(TemporalMode.Reset), Is.True);
             Assert.That(_director.CanRecover(TemporalMode.Recall), Is.False);
             yield return null;
             Assert.That(message.text, Does.Contain("RESET"));
             Assert.That(message.text, Does.Not.Contain("RECALL"));
-            Assert.That(clock.text, Is.Not.EqualTo(initial));
-            Assert.That(rule.localScale.x, Is.InRange(0.9f, 0.99f));
+            Assert.That(rule.localScale.x, Is.EqualTo(1f));
 
             Tick(20, Input(TemporalMode.Reset));
             yield return null;
@@ -769,7 +773,6 @@ namespace Overtime.Tests
             Assert.That(group.alpha, Is.Zero);
             Assert.That(group.blocksRaycasts, Is.False);
             Assert.That(message.text, Is.Empty);
-            Assert.That(clock.text, Is.Empty);
         }
 
         [Test]
@@ -815,6 +818,7 @@ namespace Overtime.Tests
             Assert.That(group.alpha, Is.Zero);
             Assert.That(message.text, Is.Empty);
             hud.enabled = true;
+            _director.Energy.Spend(_director.Energy.Current);
             _director.Advance(2.1d, Input());
             hud.SendMessage("LateUpdate");
             Assert.That(message.text, Does.Not.Contain("HOLD"));
@@ -858,23 +862,34 @@ namespace Overtime.Tests
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void GameOverIsFinalUntilTheSceneRetryAction(bool hasEnergy)
+        [TestCase((int)TemporalMode.Reset)]
+        [TestCase((int)TemporalMode.Recall)]
+        public void AffordableDeathWaitDoesNotEatTheWorldOrPlayerHistory(int requestedMode)
         {
             Tick(30);
-            if (!hasEnergy)
-            {
-                _director.Energy.Spend(100d);
-            }
-
             Assert.That(_director.DamagePlayer(100), Is.True);
             Tick(1);
-            if (hasEnergy)
-            {
-                // The deadline uses actual time even though fixed stepping clamps long frames.
-                _director.Advance(2.1d, Input());
-            }
+            var playerTick = _director.PlayerTimeline.Cursor;
+            var worldTick = _director.WorldTimeline.Cursor;
+            var energy = _director.Energy.Current;
+            Tick(Mathf.Max(_director.PlayerTimeline.Capacity, _director.WorldTimeline.Capacity) + 360);
+            Assert.That(_combat.GameOver, Is.False);
+            Assert.That(_director.RecoveryAvailable, Is.True);
+            Assert.That(_director.PlayerTimeline.Cursor, Is.EqualTo(playerTick));
+            Assert.That(_director.WorldTimeline.Cursor, Is.EqualTo(worldTick));
+            Assert.That(_director.Energy.Current, Is.EqualTo(energy));
+            Tick(3, Input((TemporalMode)requestedMode));
+            Assert.That(_combat.Alive, Is.True);
+        }
+
+        [TestCase(0d)]
+        [TestCase(.01d)]
+        public void UnaffordableGameOverIsFinalUntilTheSceneRetryAction(double remaining)
+        {
+            Tick(30);
+            _director.Energy.Spend(100d - remaining);
+            Assert.That(_director.DamagePlayer(100), Is.True);
+            Tick(1);
 
             Assert.That(_combat.GameOver, Is.True);
             Assert.That(_director.RecoveryAvailable, Is.False);

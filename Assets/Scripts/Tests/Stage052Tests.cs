@@ -59,7 +59,7 @@ namespace Overtime.Tests
         public void SavedCatalogTombstonesOldIdsAndImportsAllNewRankedPerks()
         {
             var catalog = AssetDatabase.LoadAssetAtPath<RunUpgradeCatalog>("Assets/Settings/Run Upgrades.asset");
-            Assert.That(catalog.Definitions, Has.Length.EqualTo(26));
+            Assert.That(catalog.Definitions, Has.Length.EqualTo(28));
             Assert.That((int)UpgradeId.LastWord, Is.EqualTo(25), "Do not reinterpret an old serialized ID.");
             Assert.That((int)UpgradeId.Ricochet, Is.EqualTo(40));
             Assert.That((int)UpgradeId.SwapShot, Is.EqualTo(65));
@@ -91,7 +91,8 @@ namespace Overtime.Tests
                 (UpgradeId.LandingBlast, UpgradeRarity.Common, new[] {1f, 2f, 3f}),
                 (UpgradeId.CoinValue, UpgradeRarity.Rare, new[] {.30f, .50f, .70f}),
                 (UpgradeId.LastResort, UpgradeRarity.Legendary, new[] {1f}),
-                (UpgradeId.SwapShot, UpgradeRarity.Rare, new[] {.20f, .30f, .40f})
+                (UpgradeId.SwapShot, UpgradeRarity.Rare, new[] {.20f, .30f, .40f}),
+                (UpgradeId.KnifeShield, UpgradeRarity.Rare, new[] {30f, 40f, 50f})
             };
             for (var i = 0; i < (int)UpgradeId.Ricochet; i++)
             {
@@ -131,7 +132,7 @@ namespace Overtime.Tests
             {
                 var baseChance = heavy ? .30f : .17f;
                 var expectedKits = baseChance * .44f * (1f + pair.Kit);
-                var expectedOrbs = baseChance * .56f * (1f + pair.Orb);
+                var expectedOrbs = baseChance * .56f * (1f + pair.Orb) * .5f;
                 var kits = 0;
                 var orbs = 0;
                 for (var i = 0; i < samples; i++)

@@ -148,6 +148,11 @@ namespace Overtime
                 if (firstPerson && !item.AimProfile.Fullscreen && section.Kind == FieldMesh.Role.Glass)
                     _iris = FieldOpticIris.Mount(_glass, item.Optic, section.Shape.bounds);
             }
+            if (_iris == null && firstPerson && !item.AimProfile.Fullscreen &&
+                item.Optic == WeaponOptic.Standard && ArcFieldArt.Supports(id))
+            {
+                _iris = FieldOpticIris.MountOpenStandard(_glass);
+            }
         }
 
         internal void SetAim(float aim)

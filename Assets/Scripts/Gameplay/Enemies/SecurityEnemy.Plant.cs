@@ -11,8 +11,12 @@ namespace Overtime
         internal const float AxleSeat = .92f;
         private const float Stroke = 27.5f;
         private const float RollSpeed = 17.2f;
-        private const float RamApproachSpeed = 5.7f;
-        private const float RepairTravel = 6.7f;
+        private const float RamApproachSpeed = 6.65f;
+        private const float RepairTravel = 7.35f;
+        private const float ServiceBudgetReferenceSpeed = 6.7f;
+        internal const float ServiceReplanDistance = 1.75f;
+        internal const float ServiceShortRetry = .23f;
+        internal const float PressSetupRetry = .24f;
         private const float ServiceReach = 3.8f;
         private const float MountedWeldReach = 4.45f;
         private AnnexPlant _plant;
@@ -35,11 +39,18 @@ namespace Overtime
             internal AnnexRail ReturnRail;
             internal float ReturnRun;
             internal float SearchTime;
+            internal float SearchBudget;
             internal int DeferredSlot;
             internal float RetryDelay;
             internal uint Weave;
             internal bool Spent;
             internal bool Rebuild;
+            internal AnnexMachineMotion Motion;
+            internal Vector3 ServicePlanPoint;
+            internal bool PressSetup;
+            internal float PressTurnBlocked;
+            internal float PressSetupTime;
+            internal int ServiceMisses;
         }
 
         internal static AnnexDuty PlantFor(RouteNode node, int seed)
@@ -152,6 +163,7 @@ namespace Overtime
                 if (_state.PhaseRemaining > 0f) return;
                 _state.Attacks++;
                 _state.State = SecurityEnemyState.Attacking;
+                mill.Motion = AnnexMachineMotion.Committed;
                 _state.PhaseRemaining = mill.Track.Length / RollSpeed;
                 _plant.Cue(1, _director.Mode);
                 return;
@@ -177,28 +189,71 @@ namespace Overtime
             const float engage = 16f;
             var canStart = _state.SeesPlayer && _director.CanDamagePlayer && _state.Cooldown <= 0f &&
                 to.sqrMagnitude <= engage * engage && !BusyFloor();
-            if (canStart && _state.GuardReplan <= 0f && FacePlant(heading, step))
+            if (mill.PressSetup)
             {
-                if (_railProbe.Scan(new Pose(transform.position, transform.rotation), Stroke) > 1.05f)
+                // A blocked projected charge needs a new stance, not another stationary scan
+                // of the same pixels. The setup route never starts damage or draws a warning.
+                mill.PressSetupTime += step;
+                Approach(target, step, pressSetup: true);
+                if (mill.Track == null && (mill.Run > 0f || mill.PressSetupTime >= .92f))
                 {
-                    mill.Track = _railProbe.Keep();
+                    // A temporarily closed route can reopen even when all side lanes are sealed.
+                    // Retry the main charge from a stable supported pose after a short bounded search.
+                    mill.PressSetup = false;
                     mill.Run = 0f;
-                    _state.State = SecurityEnemyState.Aiming;
-                    _state.DirectionLocked = true;
-                    _state.PhaseRemaining = PressLead;
-                    _plant.Cue(0, _director.Mode);
+                    _state.GuardReplan = 0f;
+                }
+                return;
+            }
+            if (canStart && _state.GuardReplan <= 0f)
+            {
+                var start = transform.rotation;
+                if (FacePlant(heading, step))
+                {
+                    mill.PressTurnBlocked = 0f;
+                    if (_railProbe.Scan(new Pose(transform.position, transform.rotation), Stroke) > 1.05f)
+                    {
+                        mill.Track = _railProbe.Keep();
+                        mill.Run = 0f;
+                        _state.State = SecurityEnemyState.Aiming;
+                        mill.Motion = AnnexMachineMotion.Windup;
+                        _state.DirectionLocked = true;
+                        _state.PhaseRemaining = PressLead;
+                        _plant.Cue(0, _director.Mode);
+                        return;
+                    }
+                    BeginPressSetup();
                     return;
                 }
-                _state.GuardReplan = .14f;
+                mill.PressTurnBlocked = Quaternion.Angle(start, transform.rotation) > .05f ? 0f : mill.PressTurnBlocked + step;
+                if (mill.PressTurnBlocked >= PressSetupRetry)
+                {
+                    BeginPressSetup();
+                    return;
+                }
             }
+            else mill.PressTurnBlocked = 0f;
             if (!_state.SeesPlayer || to.sqrMagnitude > engage * engage || _state.Cooldown > .38f && to.sqrMagnitude > 4f * 4f ||
                 mill.Track != null && mill.Run > 0f && !_railProbe.Valid(new Pose(transform.position, transform.rotation), false))
                 Approach(target, step);
             else
             {
                 _state.State = SecurityEnemyState.Idle;
+                mill.Motion = _state.Cooldown > 0f ? AnnexMachineMotion.Recovery : AnnexMachineMotion.Idle;
                 if (!canStart || _state.GuardReplan > 0f) FacePlant(heading, step);
             }
+        }
+
+        private void BeginPressSetup()
+        {
+            ref var mill = ref _state.Mill;
+            mill.PressSetup = true;
+            mill.PressTurnBlocked = 0f;
+            mill.PressSetupTime = 0f;
+            mill.Track = null;
+            mill.Run = 0f;
+            mill.Motion = AnnexMachineMotion.Replan;
+            _state.GuardReplan = 0f;
         }
 
         private bool FacePlant(Vector3 heading, float step)
@@ -212,19 +267,20 @@ namespace Overtime
             return Quaternion.Angle(rotation, desired) < 1f;
         }
 
-        private void Approach(Vector3 target, float step)
+        private void Approach(Vector3 target, float step, bool pressSetup = false)
         {
             ref var mill = ref _state.Mill;
+            mill.Motion = pressSetup ? AnnexMachineMotion.Replan : AnnexMachineMotion.Pursuit;
             _state.State = SecurityEnemyState.Moving;
             if (mill.Track == null)
             {
                 if (_state.GuardReplan > 0f) return;
-                _state.GuardReplan = .5f;
+                _state.GuardReplan = pressSetup ? PressSetupRetry : .42f;
                 var at = transform.position;
                 var up = transform.up;
                 var direct = Vector3.ProjectOnPlane(target - at, up).normalized;
                 if (direct.sqrMagnitude < .01f) direct = transform.forward;
-                var best = Vector3.Distance(target, at) + .75f;
+                var best = Vector3.Distance(target, at) + (pressSetup ? 2.45f : .75f);
                 // Try a direct run first; use a bank or a short detour only if
                 // the direct approach ends behind cover or beneath a high mount.
                 for (var n = 0; n < 8; ++n)
@@ -233,8 +289,26 @@ namespace Overtime
                     var heading = Quaternion.AngleAxis(offset, up) * direct;
                     var pose = new Pose(at, Quaternion.LookRotation(heading, up));
                     // RECLAIM leaves floor patrol only to reach a certified weld stance.
-                    if ((Press ? _railProbe.Scan(pose, 21f) : _railProbe.ScanFlat(pose, 21f)) < .3f) continue;
+                    var reach = pressSetup ? 5.4f : 21f;
+                    if (pressSetup && !_railProbe.CanTurn(new Pose(at, transform.rotation), pose.rotation)) continue;
+                    if ((Press ? _railProbe.Scan(pose, reach) : _railProbe.ScanFlat(pose, reach)) <
+                        (pressSetup ? 1.1f : .3f)) continue;
                     var score = _railProbe.Nearest(target, out var count);
+                    if (pressSetup)
+                    {
+                        // Bounded detour may begin sideways (the direct lane is precisely
+                        // what failed). Seek a standable end, with extra value for a shot line.
+                        var route = _railProbe.Keep();
+                        var end = route.At(route.Length);
+                        if (!_railProbe.Valid(end, false)) continue;
+                        score = Vector3.Distance(end.position, target) - (Physics.Linecast(end.position +
+                            end.rotation * _attackOrigin, target, _geometry, QueryTriggerInteraction.Ignore) ? 0f : 1.25f)
+                            - route.Length * .32f;
+                        if (score >= best) continue;
+                        best = score;
+                        mill.Track = route;
+                        continue;
+                    }
                     if (score >= best) continue;
                     best = score;
                     mill.Track = _railProbe.Keep(count);
@@ -252,7 +326,11 @@ namespace Overtime
                 if (_state.GuardReplan <= -.74f) mill.Track = null;
                 return;
             }
-            if (!AdvanceRail(step * (Press ? RamApproachSpeed : RepairTravel))) mill.Track = null;
+            if (!AdvanceRail(step * (Press ? RamApproachSpeed : RepairTravel)))
+            {
+                mill.Track = null;
+                if (pressSetup && mill.Run <= 0f) _state.GuardReplan = PressSetupRetry;
+            }
         }
 
         private bool AdvanceRail(float amount)
@@ -292,7 +370,7 @@ namespace Overtime
         private bool EligibleService(SecurityEnemy other)
         {
             if (other == null || other == this || !other._encounterReady || other._deathCommitted ||
-                other._plant != null || other.Order != FieldOrder.Standard ||
+                other._plant != null || other.IsReturnToSender || other.Order != FieldOrder.Standard ||
                 other.Duty is not (AnnexDuty.None or AnnexDuty.Reader) ||
                 other.Kind is not (SecurityEnemyKind.Guard or SecurityEnemyKind.Drone or SecurityEnemyKind.Auditor))
                 return false;
@@ -302,19 +380,30 @@ namespace Overtime
 
         private int FindServiceTarget()
         {
-            var slot = -1;
-            var best = float.PositiveInfinity;
+            var wreck = -1;
+            var repair = -1;
+            var nearestWreck = float.PositiveInfinity;
+            var nearestRepair = float.PositiveInfinity;
             for (var j = 0; j < _neighbors.Length; ++j)
             {
                 var ally = _neighbors[j];
                 if (!EligibleService(ally) || _state.Mill.RetryDelay > 0f && _state.Mill.DeferredSlot == j + 1) continue;
+                // Encounter-scoped knowledge, not an optical or distance sensor.
+                // Keep all physical support/weld checks in the approach and channel.
                 var gap = Vector3.Distance(ally.ServicePoint, transform.position);
-                var cost = gap + (ally.Health.Alive ? 9f : 0f) + (ally.Kind == SecurityEnemyKind.Guard ? 4f : 0f);
-                if (cost >= best) continue;
-                best = cost;
-                slot = j;
+                var cost = gap + (ally.Kind == SecurityEnemyKind.Guard ? 4f : 0f);
+                if (!ally.Health.Alive && cost < nearestWreck)
+                {
+                    nearestWreck = cost;
+                    wreck = j;
+                }
+                else if (ally.Health.Alive && cost < nearestRepair)
+                {
+                    nearestRepair = cost;
+                    repair = j;
+                }
             }
-            return slot;
+            return wreck >= 0 ? wreck : repair;
         }
 
         private bool ClearRepair(SecurityEnemy ally) => ClearRepair(ally, AttackOrigin);
@@ -350,6 +439,7 @@ namespace Overtime
                 else if (_state.PhaseRemaining <= 2.1f && !_state.DirectionLocked)
                 {
                     _state.DirectionLocked = true;
+                    mill.Motion = AnnexMachineMotion.Committed;
                     _plant.Cue(1, _director.Mode);
                 }
                 return;
@@ -364,6 +454,7 @@ namespace Overtime
                     mill.Slot = 0;
                     mill.Track = null;
                     mill.Run = 0f;
+                    mill.ServiceMisses = 0;
                 }
                 // A bank committed for service remains reversible even if its
                 // target is lost or the weld is interrupted.
@@ -380,17 +471,21 @@ namespace Overtime
                     Standby(player, step);
                     return;
                 }
-                mill.ScanDelay = .21f;
+                mill.ScanDelay = .15f;
                 mill.Slot = FindServiceTarget() + 1;
                 ally = ServiceTarget;
                 if (ally == null) { Standby(player, step); return; }
                 mill.Track = null;
                 mill.SearchTime = 0f;
+                // This is a pathing watchdog, not a detection radius. A distant
+                // casualty gets travel time for several proven route segments.
+                mill.ServiceMisses = 0;
+                mill.SearchBudget = 11f + 2.4f * Vector3.Distance(transform.position, ally.ServicePoint) / ServiceBudgetReferenceSpeed;
                 _state.GuardReplan = 0f;
             }
 
             mill.SearchTime += step;
-            if (mill.SearchTime > 11f)
+            if (mill.SearchTime > mill.SearchBudget)
             {
                 DeferService();
                 return;
@@ -408,6 +503,7 @@ namespace Overtime
             _state.State = SecurityEnemyState.Aiming;
             _state.DirectionLocked = false;
             _state.PhaseRemaining = RepairSeconds;
+            mill.Motion = AnnexMachineMotion.Windup;
             mill.Rebuild = !ally.Health.Alive;
             _plant.Cue(0, _director.Mode);
             _plant.Mark(point, _director.Mode);
@@ -503,18 +599,33 @@ namespace Overtime
         {
             ref var mill = ref _state.Mill;
             _state.State = SecurityEnemyState.Moving;
+            mill.Motion = AnnexMachineMotion.Pursuit;
+            if (mill.Track != null && !mill.Track.Banked && mill.ReturnRail == null &&
+                (ally.ServicePoint - mill.ServicePlanPoint).sqrMagnitude > ServiceReplanDistance * ServiceReplanDistance)
+            {
+                mill.Track = null;
+                mill.Run = 0f;
+                _state.GuardReplan = 0f;
+            }
             if (mill.Track == null)
             {
+                mill.Motion = AnnexMachineMotion.Replan;
                 if (mill.ReturnRail != null)
                 {
                     DeferService();
                     return;
                 }
                 if (_state.GuardReplan > 0f) return;
-                _state.GuardReplan = .36f;
+                _state.GuardReplan = ServiceShortRetry;
                 mill.Run = 0f;
+                mill.ServicePlanPoint = ally.ServicePoint;
                 mill.Track = PlanServiceFeint(ally) ?? PlanService(ally);
-                if (mill.Track == null) DeferService();
+                if (mill.Track == null)
+                {
+                    if (++mill.ServiceMisses >= 2) DeferUnstartedService();
+                    return;
+                }
+                mill.ServiceMisses = 0;
                 return;
             }
             if (mill.Run <= 0f && !FacePlant(mill.Track[0].Pose.rotation * Vector3.forward, step)) return;
@@ -537,6 +648,19 @@ namespace Overtime
                 return;
             }
             _state.GuardReplan = 0f;
+        }
+
+        private void DeferUnstartedService()
+        {
+            // No weld started: do not advertise a fake weld jam or idle through its full cooldown.
+            ref var mill = ref _state.Mill;
+            mill.DeferredSlot = mill.Slot;
+            mill.RetryDelay = 1.15f;
+            mill.Slot = 0;
+            mill.ServiceMisses = 0;
+            mill.SearchTime = 0f;
+            mill.ScanDelay = .12f;
+            mill.Motion = AnnexMachineMotion.Replan;
         }
 
         private void DeferService()
@@ -575,6 +699,7 @@ namespace Overtime
 
         private void Standby(Vector3 player, float step)
         {
+            _state.Mill.Motion = AnnexMachineMotion.Idle;
             if (_director.HasLivingPlayer && (_state.SeesPlayer || (player - transform.position).sqrMagnitude < 9f * 9f))
             {
                 FleePlayer(player, step);
@@ -601,6 +726,7 @@ namespace Overtime
         private void FleePlayer(Vector3 player, float step)
         {
             ref var mill = ref _state.Mill;
+            mill.Motion = AnnexMachineMotion.Pursuit;
             if (mill.Track == null && _state.GuardReplan <= 0f)
             {
                 _state.GuardReplan = .16f;
@@ -742,6 +868,8 @@ namespace Overtime
             _state.DirectionLocked = false;
             _state.Mill.Slot = 0;
             _state.Mill.Track = null;
+            _state.Mill.Motion = AnnexMachineMotion.Recovery;
+            _state.Mill.PressSetup = false;
             _state.State = SecurityEnemyState.Recovering;
             _state.PhaseRemaining = Press ? 1.04f : 1.14f;
             _state.Cooldown = Press ? 1.62f : 2.45f;

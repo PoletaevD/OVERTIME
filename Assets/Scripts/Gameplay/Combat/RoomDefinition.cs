@@ -33,7 +33,13 @@ namespace Overtime
         MedicalSupplies,
         ChronoCache,
         AmmunitionCache,
-        PriorityProtocol
+        PriorityProtocol,
+        LargeMedkit,
+        LargeCredit,
+        LargeChrono,
+        PremiumProtocol,
+        DeluxeVending,
+        PremiumWeapon
     }
 
     [Serializable]
@@ -99,6 +105,19 @@ namespace Overtime
             };
         }
 
+#if UNITY_EDITOR
+        internal static EncounterVariant CrossfirePilot(int[] markers) => new()
+        {
+            _title = "Crossfire Pilot",
+            _difficulty = 2,
+            _markers = markers,
+            _initialActive = markers.Length,
+            _reinforcementThreshold = 0,
+            _reinforcementBatch = 1,
+            _hazardMask = 0
+        };
+#endif
+
         internal static EncounterVariant Quiet() => new()
         {
             _title = "Transfer",
@@ -153,6 +172,27 @@ namespace Overtime
             }
             return room;
         }
+
+#if UNITY_EDITOR
+        // Clone the exact authored Atrium. Never insert into the campaign library or mutate an asset.
+        internal RoomDefinition MakeCrossfirePilot()
+        {
+            if (_id != "atrium" || _prefab == null || _prefab.Markers is not { Length: >= 3 })
+                return null;
+            var markers = _prefab.Markers;
+            if (markers[0].Enemy.Kind != SecurityEnemyKind.Guard || markers[1].Enemy.Kind != SecurityEnemyKind.Guard ||
+                markers[2].Enemy.Kind != SecurityEnemyKind.Auditor ||
+                markers[2].Point.localPosition.y - Mathf.Max(markers[0].Point.localPosition.y, markers[1].Point.localPosition.y) < 2f)
+                return null;
+            var pilot = Instantiate(this);
+            pilot.name = pilot._title = "Dispatch / Split Angle";
+            pilot.hideFlags = HideFlags.DontSave;
+            pilot._description = "Three hostiles. Flank on the ceiling, or leave a Recall route from the west gallery.";
+            pilot._variants = new[] { EncounterVariant.CrossfirePilot(new[] { 0, 1, 2 }) };
+            pilot._rewards = new[] { RoomReward.None };
+            return pilot;
+        }
+#endif
 
         internal bool AllowsDepth(int depth)
         {

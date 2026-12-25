@@ -34,6 +34,10 @@ namespace Overtime
         public Panel[] Panels;
         public Material Glow;
         private EnforcerShieldFracture[] _fractures;
+        private Material _exposedMaterial;
+        private MaterialPropertyBlock _exposedReadout;
+        private static readonly int s_emission = Shader.PropertyToID("_EmissionColor");
+        private static readonly Color s_exposed = new(1f, .29f, .065f);
 
         private void Awake()
         {
@@ -42,7 +46,33 @@ namespace Overtime
             {
                 var panel = Panels[index];
                 _fractures[index] = new EnforcerShieldFracture(panel.Anchor, panel.Surface, panel.Fragments, panel.Cracks, Glow);
+                if (panel.Backing == null || panel.Backing.sharedMaterial == null) continue;
+                if (_exposedMaterial == null)
+                {
+                    _exposedMaterial = new Material(panel.Backing.sharedMaterial) { name = "EX-01 exposed plate target" };
+                    _exposedMaterial.color = new Color(.32f, .12f, .035f);
+                    _exposedMaterial.EnableKeyword("_EMISSION");
+                    _exposedMaterial.SetColor(s_emission, s_exposed * 1.65f);
+                    _exposedReadout = new MaterialPropertyBlock();
+                }
+
+                var materials = panel.Backing.sharedMaterials;
+                for (var slot = 0; slot < materials.Length; slot++)
+                    materials[slot] = _exposedMaterial;
+                panel.Backing.sharedMaterials = materials;
             }
+        }
+
+        private void OnDestroy()
+        {
+            if (_exposedMaterial != null) Destroy(_exposedMaterial);
+        }
+
+        internal bool IsBroken(in State state, int index)
+        {
+            if (index < 0 || index >= Panels.Length) return false;
+            var copy = state;
+            return At(ref copy, index).Broken;
         }
 
         internal void CollectColliders(List<Collider> colliders)
@@ -58,8 +88,9 @@ namespace Overtime
             return false;
         }
 
-        internal bool Damage(ref State state, Collider hit, float amount, float durability, Vector3 velocity)
+        internal bool Damage(ref State state, Collider hit, float amount, float durability, Vector3 velocity, out int brokenIndex)
         {
+            brokenIndex = -1;
             for (var index = 0; index < Panels.Length; index++)
             {
                 var panel = Panels[index];
@@ -79,6 +110,7 @@ namespace Overtime
                     Rotation = panel.Anchor.rotation,
                     Velocity = velocity
                 });
+                brokenIndex = index;
                 return true;
             }
 
@@ -119,7 +151,14 @@ namespace Overtime
                 var plate = At(ref copy, index);
                 _fractures[index].Present(plate.Broken, plate.Age * TemporalTimeline.TicksPerSecond, plate.Damage / durability, reducedMotion);
                 foreach (var piece in panel.Hardware) piece.enabled = !plate.Broken;
-                panel.Backing.enabled = plate.Broken;
+                // Read the same contact gate as the actual backing collider. No beam over
+                // intact armor, during rewind to the intact plate, or after the boss dies.
+                panel.Backing.enabled = plate.Broken && panel.BackingHitbox.enabled;
+                if (!panel.Backing.enabled || _exposedReadout == null) continue;
+                // It only flares on the fracture, then retains a broad, legible amber target.
+                var intensity = reducedMotion ? 1.65f : 1.65f + .78f * Mathf.Exp(-8f * plate.Age);
+                _exposedReadout.SetColor(s_emission, s_exposed * intensity);
+                panel.Backing.SetPropertyBlock(_exposedReadout);
             }
         }
 

@@ -60,7 +60,9 @@ namespace Overtime.Tests
                             Assert.That((int)gun.Rarity, Is.GreaterThanOrEqualTo((int)WeaponRarity.Rare));
                         }
 
-                        Assert.That(gun.Affixes.Count, Is.InRange((int)gun.Rarity, Math.Max(1, (int)gun.Rarity)));
+                        Assert.That(gun.Affixes.Count, Is.InRange((int)gun.DraftRarity, Math.Max(1, (int)gun.DraftRarity)));
+                        Assert.That(gun.Rarity,Is.GreaterThanOrEqualTo(gun.DraftRarity));
+                        Assert.That(gun.Signature,Is.EqualTo(WeaponSignature.None));
                         var slots = new HashSet<WeaponModSlot>();
                         for (var mod = 0; mod < gun.Affixes.Count; mod++)
                         {
@@ -93,22 +95,31 @@ namespace Overtime.Tests
                 {
                     var kit = roller.Create(random, seed, definition, WeaponRarity.Epic);
                     Assert.That(kit.Affixes.Count, Is.EqualTo(3), definition.Id.ToString());
+                    Assert.That(kit.Optic, Is.Not.EqualTo(WeaponOptic.Standard));
                     if (definition.Id == WeaponId.Deadline)
-                    {
-                        Assert.That(kit.Optic, Is.EqualTo(WeaponOptic.Standard),
-                            "An ordinary DEADLINE never stacks another optic on its stock or dedicated sniper kit.");
-                    }
-                    else
-                    {
-                        Assert.That(kit.Optic, Is.Not.EqualTo(WeaponOptic.Standard));
-                    }
+                        Assert.That(kit.HasNativeDeadlineScope, Is.EqualTo(kit.Optic == WeaponOptic.Scope));
                     if (definition.Id == WeaponId.Restructuring)
-                    {
-                        Assert.That(kit.Payload, Is.EqualTo(WeaponPayload.None));
-                        Assert.That(kit.Modifier(WeaponModifier.ExplosiveCore), Is.Zero);
-                    }
+                        Assert.That(roller.Compatible(definition,WeaponModifier.PhaseRounds),Is.True);
                 }
             }
+        }
+
+        [Test]
+        public void EveryOrdinaryReceiverCanExplicitlyEquipEachStandaloneModification()
+        {
+            var roller=new WeaponLootRoll();
+            var models=ArcArmory.AppendTo(_models);
+            Assert.That(models.Length,Is.EqualTo(10));
+            foreach(var model in models)
+            foreach(WeaponModifier mod in Enum.GetValues(typeof(WeaponModifier)))
+            {
+                if(WeaponModCatalog.Slot(mod)==WeaponModSlot.None)continue;
+                Assert.That(roller.Compatible(model,mod),Is.True,$"{model.Id} {mod}");
+                var kit=roller.CreateSpecified(new System.Random(81),-12,model,WeaponRarity.Epic,1<<(int)mod);
+                Assert.That(kit.Modifier(mod),Is.GreaterThan(0f),$"{model.Id} {mod}");
+            }
+            Assert.That(CombatWeapon.SlugImpact(4.5f,1),Is.InRange(1.25f,1.35f));
+            Assert.That(CombatWeapon.SlugImpact(4.5f,8),Is.EqualTo(4.5f));
         }
 
         [Test]
@@ -133,10 +144,10 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void DeadlineScopeIsHalfOfOrdinaryDropsAndDoesNotShareTheGlyphOrOpticRoll()
+        public void DeadlineHasHalfNativeTubesOnlyWhenNoOpticIsSelectedAndNeverStacksOptics()
         {
             var roller = new WeaponLootRoll();
-            int total = 0, scoped = 0, glyph = 0, scopedGlyph = 0;
+            int total = 0, standard = 0, scoped = 0, glyph = 0, scopedGlyph = 0, modified = 0;
             for (var depth = 1; depth <= 5; depth++)
             {
                 for (var seed = 0; seed < 2048; seed++)
@@ -154,13 +165,23 @@ namespace Overtime.Tests
                         }
 
                         total++;
-                        if (item.HasNativeDeadlineScope) scoped++;
-                        if (item.HasGlyph) glyph++;
-                        if (item.HasNativeDeadlineScope && item.HasGlyph) scopedGlyph++;
-                        Assert.That(item.Optic, Is.EqualTo(WeaponOptic.Standard));
-                        Assert.That(item.AimProfile.Fullscreen, Is.EqualTo(item.HasNativeDeadlineScope));
-                        foreach (var affix in item.Affixes)
-                            Assert.That(WeaponModCatalog.Slot(affix.Kind), Is.Not.EqualTo(WeaponModSlot.Optic));
+                        int optics=0;
+                        foreach(var affix in item.Affixes)if(WeaponModCatalog.Slot(affix.Kind)==WeaponModSlot.Optic)optics++;
+                        if(item.Optic==WeaponOptic.Standard)
+                        {
+                            standard++;
+                            if(item.HasNativeDeadlineScope)scoped++;
+                            if(item.HasGlyph)glyph++;
+                            if(item.HasNativeDeadlineScope && item.HasGlyph)scopedGlyph++;
+                            Assert.That(optics,Is.Zero);
+                        }
+                        else
+                        {
+                            modified++;
+                            Assert.That(optics,Is.EqualTo(1));
+                            Assert.That(item.HasNativeDeadlineScope,Is.EqualTo(item.Optic==WeaponOptic.Scope));
+                        }
+                        Assert.That(item.AimProfile.Fullscreen,Is.EqualTo(item.HasNativeDeadlineScope));
                         if (replay != null)
                         {
                             Assert.That(item.HasNativeDeadlineScope, Is.EqualTo(replay[i].HasNativeDeadlineScope));
@@ -172,10 +193,12 @@ namespace Overtime.Tests
             }
 
             Assert.That(total, Is.GreaterThan(1900));
-            Assert.That((float)scoped / total, Is.InRange(.47f, .53f));
-            Assert.That((float)glyph / total, Is.InRange(.20f, .28f));
-            Assert.That(Mathf.Abs((float)scopedGlyph / scoped - (float)(glyph - scopedGlyph) / (total - scoped)), Is.LessThan(.06f));
-            TestContext.WriteLine($"DEADLINE {total}, scopes {scoped}, open sights {total - scoped}, GLYPH {glyph}, scoped GLYPH {scopedGlyph}");
+            Assert.That(standard,Is.GreaterThan(800));
+            Assert.That(modified,Is.GreaterThan(160));
+            Assert.That((float)scoped / standard, Is.InRange(.46f, .54f));
+            Assert.That((float)glyph / standard, Is.InRange(.20f, .28f));
+            Assert.That(Mathf.Abs((float)scopedGlyph / scoped - (float)(glyph - scopedGlyph) / (standard - scoped)), Is.LessThan(.08f));
+            TestContext.WriteLine($"DEADLINE {total}, explicit optics {modified}, native scopes {scoped}, open sights {standard - scoped}, stock GLYPH {glyph}, scoped GLYPH {scopedGlyph}");
 
             var customScope = roller.CreateSpecified(new System.Random(19), -27, _models[3], WeaponRarity.Epic, 1 << (int)WeaponModifier.ScopeSight);
             var customReflex = roller.CreateSpecified(new System.Random(19), -28, _models[3], WeaponRarity.Epic, 1 << (int)WeaponModifier.ReflexSight);

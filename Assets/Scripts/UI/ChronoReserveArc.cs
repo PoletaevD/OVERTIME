@@ -34,53 +34,73 @@ namespace Overtime
     [RequireComponent(typeof(CanvasRenderer))]
     internal sealed class ChronoReserveArc : MaskableGraphic
     {
+        internal const float DockOffset = 111f;
+        internal const float DockWidth = 244f;
+        internal const float DockHeight = 16f;
+        internal const float Rise = 8f;
+        private const float Inset = 3.4f, EndPadding = 6f, RasterPadding = 2f;
+        private const string StrokeResource = "MERIDIAN Chrono Reserve";
+
+        private Material _stroke;
         private float _charge = -1;
         internal float Charge => _charge;
-        internal static float Ratio(float current,float maximum) => maximum > 0 ? Mathf.Clamp01(current/maximum) : 0f;
-        internal static Color Ink(float fraction) => fraction < .32f
-            ? Color.Lerp(new Color32(255,111,85,255), new Color32(255,195,104,255), fraction/.32f)
-            : Color.Lerp(new Color32(255,195,104,255), new Color32(113,245,222,255), Mathf.InverseLerp(.32f,.65f,fraction));
 
-        internal void Read(float current,float maximum)
+        internal static float Ratio(float current, float maximum) => maximum > 0f ? Mathf.Clamp01(current / maximum) : 0f;
+        internal static Color Ink(float fraction) => Color.Lerp(new Color32(154, 244, 222, 255),
+            new Color32(255, 202, 137, 255), 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.15f, .52f, fraction)));
+
+        protected override void OnEnable()
         {
-            float next=Ratio(current,maximum);
+            base.OnEnable();
+            if (_stroke != null) return;
+            var shader = Resources.Load<Shader>(StrokeResource);
+            if (shader == null) return;
+            _stroke = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            _stroke.SetFloat("_Rise", Rise);
+            material = _stroke;
+        }
+
+        protected override void OnDestroy()
+        {
+            base.OnDestroy();
+            if (_stroke == null) return;
+            if (Application.isPlaying) Destroy(_stroke);
+            else DestroyImmediate(_stroke);
+        }
+
+        internal void Read(float current, float maximum)
+        {
+            float next = Ratio(current, maximum);
             if (_charge == next) return;
-            _charge=next;
+            _charge = next;
             SetVerticesDirty();
         }
 
         protected override void OnPopulateMesh(VertexHelper mesh)
         {
             mesh.Clear();
-            if (_charge < 0f) return;
-            // Black outer keyline remains visible even against emissive scenery.
-            Band(mesh,0,1,7.5f,new Color32(3,10,14,230));
-            Band(mesh,0,1,4,new Color32(71,90,94,255));
-            Band(mesh,0,_charge,4.3f,Ink(_charge));
-            for (int i=0;i<=4;i++) Band(mesh,Mathf.Max(0,i*.25f-.0025f),Mathf.Min(1,i*.25f+.0025f),8,
-                i*.25f<=_charge ? new Color32(217,243,235,255):new Color32(132,152,152,255));
+            if (_charge < 0f || _stroke == null) return;
+
+            // The one tightly bounded quad carries UI-space position, fill ratio and
+            // radius inputs. Sampling is analytic, so resolution scaling introduces
+            // no extra subdivisions, texture seams or jagged end caps.
+            var rect = rectTransform.rect;
+            float span = Mathf.Max(1f, rect.width * .5f - EndPadding);
+            Add(mesh, rect.xMin, rect.yMin - RasterPadding, rect.center.x, rect.yMin + Inset, span);
+            Add(mesh, rect.xMin, rect.yMax + RasterPadding, rect.center.x, rect.yMin + Inset, span);
+            Add(mesh, rect.xMax, rect.yMax + RasterPadding, rect.center.x, rect.yMin + Inset, span);
+            Add(mesh, rect.xMax, rect.yMin - RasterPadding, rect.center.x, rect.yMin + Inset, span);
+            mesh.AddTriangle(0, 1, 2);
+            mesh.AddTriangle(2, 3, 0);
         }
 
-        private void Band(VertexHelper mesh,float start,float end,float width,Color tint)
+        private void Add(VertexHelper mesh, float x, float y, float center, float baseline, float span)
         {
-            if(end<=start) return;
-            var rect=rectTransform.rect;
-            float rx=rect.width*.5f-6f, ry=rect.height-9f;
-            Vector2 origin= new(rect.center.x,rect.yMin+4.5f);
-            int steps=Mathf.Max(1,Mathf.CeilToInt((end-start)*58f));
-            for (int i=0;i<=steps;i++)
-            {
-                float a=Mathf.PI*(1f-Mathf.Lerp(start,end,i/(float)steps));
-                float sin=Mathf.Sin(a), cos=Mathf.Cos(a);
-                var pt=origin+new Vector2(rx*cos,ry*sin);
-                var normal=new Vector2(ry*cos,rx*sin).normalized*width*.5f;
-                int at=mesh.currentVertCount;
-                mesh.AddVert(pt-normal,tint,Vector2.zero);
-                mesh.AddVert(pt+normal,tint,Vector2.zero);
-                if (i==0) continue;
-                mesh.AddTriangle(at-2,at-1,at+1);
-                mesh.AddTriangle(at-2,at+1,at);
-            }
+            var vertex = UIVertex.simpleVert;
+            vertex.position = new Vector3(x, y, 0f);
+            vertex.color = color;
+            vertex.uv0 = new Vector4(x - center, y - baseline, _charge, span);
+            mesh.AddVert(vertex);
         }
     }
 }

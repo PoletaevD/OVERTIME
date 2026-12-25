@@ -1,10 +1,14 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Overtime
 {
     internal sealed class CombatWeapon : MonoBehaviour
     {
+        private GravityMotor _legendaryMotor;
+        private ulong _nextReloadAction;
+        private HashSet<ulong> _completedReloadEffects;
         private const double Tolerance = 0.0000001d;
         private const float ActionCycleAimExit = 0.12f;
         internal const float ActionCycleLatch = 0.71f;
@@ -29,6 +33,24 @@ namespace Overtime
         private WeaponInstance _beforeBeatSecondary;
 
         internal bool HasBeatGun => _beatGun != null;
+        internal bool HasUnlimitedMagazine => !HasBeatGun && ActiveSignature == WeaponSignature.UnlimitedAccess;
+        internal WeaponSignature ActiveSignature => Instance(ActiveSlot)?.Signature ?? WeaponSignature.None;
+
+        internal void BindLegendaryMotor(GravityMotor motor) => _legendaryMotor = motor;
+
+        internal void CancelLegendaryTrigger()
+        {
+            ref var weapon = ref ActiveState();
+            ResetHeldOrder(ref weapon);
+            if (ActiveSignature == WeaponSignature.CompoundInterest) FinishCompoundHold(ref weapon);
+        }
+
+        internal bool TryUseLegendaryRemote(TemporalProjectileEmitter pool, Ray aim)
+        {
+            if (pool == null || HasBeatGun || IsSwitching || Instance(ActiveSlot) is not { } item) return false;
+            return item.Signature is (WeaponSignature.RemoteApproval or WeaponSignature.CutTheCorner) &&
+                pool.TryLegendaryRemote(item.Signature, aim, item.InstanceId);
+        }
 
         internal event Action ShotFired;
         internal event Action ActionCycleClosed;
@@ -84,6 +106,10 @@ namespace Overtime
 
         internal void AdvanceAimFromDirector(float step, bool held, bool handlingBlocked, bool cyclePosePending)
         {
+            // Menus, transfers, rewind and forced handling states are not a
+            // voluntary ADS exit. They cancel instead of discharging a hold.
+            if (handlingBlocked && ActiveSignature == WeaponSignature.HeldOrder)
+                ResetHeldOrder(ref ActiveState());
             var cycling = IsCycling;
             var cycleLocksEntry = cycling || cyclePosePending;
             var transition = Mathf.Max(.01f, AimProfile.Transition);
@@ -103,6 +129,7 @@ namespace Overtime
         {
             ref var state = ref ActiveState();
             state.ReloadRemaining = 0d;
+            ResetHeldOrder(ref state);
             state.ChargeElapsed = 0d;
             state.BurstLeft = 0;
         }
@@ -185,6 +212,8 @@ namespace Overtime
             {
                 var stored = StateAt(slot);
                 stored.ReloadRemaining = 0d;
+                ResetHeldOrder(ref stored);
+                FinishCompoundHold(ref stored);
                 stored.ChargeElapsed = 0d;
                 stored.BurstLeft = 0;
                 outgoing.Stored = stored;
@@ -222,13 +251,19 @@ namespace Overtime
         {
             if (item == null) return 0f;
             var slug = item.Modifier(WeaponModifier.SlugConversion);
-            var volley = slug > 0f ? slug : item.Definition.Tuning.Pellets;
+            var volley = slug > 0f ? SlugImpact(slug,item.Definition.Tuning.Pellets) : item.Definition.Tuning.Pellets;
             var primaryShare = item.Definition.Id == WeaponId.Overtime ? ArcProfile.EchoPrimary : 1f;
             var coefficient = WeaponModCatalog.DirectMultiplier(item.Payload);
             volley = slug > 0f ? volley * coefficient : volley - 1f + coefficient;
-            return BaseDamage(item.Definition) * volley * primaryShare;
+            var ammo = item.Modifier(WeaponModifier.MagneticRounds) > 0f ? TemporalProjectileEmitter.SmartAmmoDamage : 1f;
+            return BaseDamage(item.Definition) * volley * primaryShare * ammo;
         }
-        internal float PelletsFor(int slot) => Instance(slot)?.Modifier(WeaponModifier.SlugConversion) is > 0f and var slug ? slug : Tuning(slot).Pellets;
+        internal float PelletsFor(int slot) => Instance(slot)?.Modifier(WeaponModifier.SlugConversion) is > 0f and var slug
+            ? SlugImpact(slug,Tuning(slot).Pellets) : Tuning(slot).Pellets;
+        internal static float SlugImpact(float roll,int pellets) =>
+            roll <= 0f ? 1f : pellets>1 ? Mathf.Max(1f,roll) : 1f+.085f*(Mathf.Max(1f,roll)-1f);
+        private static float SlugRadius(WeaponTuning tuning,float roll) =>
+            roll<=0f ? tuning.Radius : tuning.Radius*(tuning.Pellets>1?1.45f:1.26f);
         internal float ReloadFor(int slot) => Mathf.Max(0.05f, Tuning(slot).Reload / (1f + Bonus(UpgradeId.FastReload)));
         internal float CycleSeconds(int slot, TemporalMode mode)
         {
@@ -273,7 +308,7 @@ namespace Overtime
 
         internal bool TryCollectOrbAmmo(int rounds, bool finishActiveReload)
         {
-            if (HasBeatGun || IsSwitching || rounds <= 0) return false;
+            if (HasBeatGun || HasUnlimitedMagazine || IsSwitching || rounds <= 0) return false;
             var finish = finishActiveReload && IsReloading;
             if (!TryAutoFeed(finish ? MagazineCapacity : rounds)) return false;
             if (finish) ActiveState().ReloadRemaining = 0d;
@@ -374,26 +409,52 @@ namespace Overtime
                 weapon.RecoilIndex = 0;
             }
 
+            var unlimited = HasUnlimitedMagazine;
+            if (unlimited)
+            {
+                weapon.Magazine = Capacity(oldSlot);
+                weapon.ReloadRemaining = 0d;
+                weapon.ReloadAction = 0;
+            }
+
+            if (ActiveSignature == WeaponSignature.CompoundInterest)
+            {
+                if (!fireHeld || !canShoot || reload || IsReloading || selection != WeaponSlotInput.None)
+                    FinishCompoundHold(ref weapon);
+                else
+                    weapon.CompoundHeldSeconds = Math.Min(3d, weapon.CompoundHeldSeconds + step);
+            }
             if (AdvanceSwitch(step, selection))
             {
                 return;
             }
 
-            if (weapon.ReloadRemaining > 0d)
+            if (!unlimited && weapon.ReloadRemaining > 0d)
             {
                 var reloadStep = Math.Max(0d, step - cycleRemaining);
                 weapon.ReloadRemaining = Math.Max(0d, weapon.ReloadRemaining - reloadStep);
                 if (weapon.ReloadRemaining <= Tolerance)
                 {
-                    TransferReserve(ref weapon, AvailableForReload(oldSlot), oldSlot);
+                    var loaded = TransferReserve(ref weapon, AvailableForReload(oldSlot), oldSlot);
                     weapon.ReloadRemaining = 0d;
+                    var action = weapon.ReloadAction;
+                    weapon.ReloadAction = 0;
+                    // Player-only rewind may restore this exact reload while its previous
+                    // pulse remains in the world. That historical action never pays again.
+                    if (loaded > 0 && action != 0 && (_completedReloadEffects ??= new()).Add(action) && canShoot)
+                        projectiles?.ResolveReloadPulse(Instance(oldSlot));
                 }
             }
-            else if (canShoot && (reload || weapon.Magazine == 0) && weapon.Magazine < Capacity(oldSlot) && AvailableForReload(oldSlot) > 0)
+            else if (!unlimited && canShoot && (reload || weapon.Magazine == 0) && weapon.Magazine < Capacity(oldSlot) && AvailableForReload(oldSlot) > 0)
             {
+                ResetHeldOrder(ref weapon);
                 weapon.ChargeElapsed = 0d;
                 weapon.ReloadDuration = ReloadFor(oldSlot);
                 weapon.ReloadRemaining = weapon.ReloadDuration;
+                var equipped = Instance(oldSlot);
+                weapon.ReloadAction = equipped != null &&
+                    (equipped.Modifier(WeaponModifier.Detonation) > 0f || equipped.Modifier(WeaponModifier.Kickback) > 0f)
+                    ? ++_nextReloadAction : 0;
             }
 
             var cycleLocked = IsCycling || presentation?.IsActionCyclePosePending(ActiveDefinition?.Id) == true;
@@ -402,12 +463,17 @@ namespace Overtime
                 EmptyTriggered?.Invoke();
             }
 
-            var trigger = ActiveType switch
+            var heldOrder = AdvanceHeldOrder(ref weapon, ActiveSignature, _state.Aiming, fireHeld,
+                canShoot && !IsReloading && weapon.Magazine > 0,
+                !cycleLocked && weapon.Cooldown <= Tolerance, tuning.Charge, step - cooldown);
+            if (heldOrder == HeldOrderDecision.Wait) return;
+            var releaseHeldShot = heldOrder == HeldOrderDecision.Fire;
+            var trigger = releaseHeldShot || (ActiveType switch
             {
                 WeaponType.Charged => fireHeld,
                 WeaponType.SemiAutomatic => fire,
                 _ => fire || fireHeld
-            };
+            });
             var burst = Instance(oldSlot)?.Modifier(WeaponModifier.BurstModule) ?? 0f;
             var queued = weapon.BurstLeft > 0;
             if (!canShoot || (!trigger && !queued) || IsReloading || weapon.Magazine <= 0)
@@ -417,29 +483,36 @@ namespace Overtime
                 return;
             }
 
-            if (cycleLocked || weapon.Cooldown > Tolerance || !AdvanceCharge(ref weapon, tuning, step - cooldown))
+            if (cycleLocked || weapon.Cooldown > Tolerance ||
+                !releaseHeldShot && !AdvanceCharge(ref weapon, tuning, step - cooldown))
             {
                 return;
             }
 
-            if (!TryFire(aim, aimUp, projectiles, mode, tuning, weapon.Magazine == 1, presentation))
+            if (!TryFire(aim, aimUp, projectiles, mode, tuning, !unlimited && weapon.Magazine == 1, presentation))
             {
                 weapon.ChargeElapsed = Math.Min(weapon.ChargeElapsed, tuning.Charge);
                 return;
             }
 
-            var carriedTime = tuning.Charge > 0f ? weapon.ChargeElapsed - tuning.Charge : cooldown > 0d ? Math.Max(0d, step - cooldown) : 0d;
+            var carriedTime = releaseHeldShot ? 0d
+                : tuning.Charge > 0f ? weapon.ChargeElapsed - tuning.Charge : cooldown > 0d ? Math.Max(0d, step - cooldown) : 0d;
+            if (releaseHeldShot)
+                weapon.HeldOrder = fireHeld ? HeldOrderState.LockedUntilRelease : HeldOrderState.Idle;
             if (burst > 0f)
             {
-                weapon.BurstLeft = queued ? weapon.BurstLeft - 1 : 2;
+                weapon.BurstLeft = queued ? weapon.BurstLeft - 1 :
+                    WeaponModTiers.BurstShots(Instance(oldSlot)?.TierOf(WeaponModifier.BurstModule) ?? WeaponModTier.I) - 1;
             }
 
             var interval = weapon.BurstLeft > 0 ? burst : tuning.Interval;
             weapon.Cooldown = Math.Max(0d, interval - carriedTime);
             weapon.ActionCycleRemaining = tuning.ActionCycle;
             weapon.ChargeElapsed = 0d;
-            weapon.Magazine--;
-            if (weapon.Magazine == 0)
+            if (ActiveSignature == WeaponSignature.CompoundInterest && fireHeld)
+                weapon.CompoundAcceptedSeconds = Math.Min(weapon.CompoundHeldSeconds, weapon.CompoundAcceptedSeconds + interval);
+            if (!unlimited) weapon.Magazine--;
+            if (!unlimited && weapon.Magazine == 0)
             {
                 weapon.BurstLeft = 0;
             }
@@ -470,6 +543,74 @@ namespace Overtime
             weapon.RecoilIndex++;
             weapon.RecoilIdle = Mathf.Max(0.38f, (float)tuning.Interval + tuning.Charge + 0.15f);
             ShotFired?.Invoke();
+        }
+
+        internal static float CompoundDamageMultiplier(double acceptedSeconds) =>
+            Mathf.Lerp(1f, 1.45f, Mathf.Clamp01((float)(acceptedSeconds / 1.9d)));
+
+        internal static void FinishCompoundHold(ref WeaponState weapon)
+        {
+            if (weapon.CompoundAcceptedSeconds > 0d)
+                weapon.Cooldown = Math.Max(weapon.Cooldown, .14d + .80d * Math.Min(1d, weapon.CompoundHeldSeconds / 3d));
+            weapon.CompoundAcceptedSeconds = weapon.CompoundHeldSeconds = 0d;
+        }
+
+        internal enum HeldOrderDecision : byte { Ordinary, Wait, Fire }
+
+        internal static HeldOrderDecision AdvanceHeldOrder(ref WeaponState weapon, WeaponSignature signature,
+            bool aimed, bool fireHeld, bool allowed, bool ready, float charge, double step)
+        {
+            if (signature != WeaponSignature.HeldOrder) return HeldOrderDecision.Ordinary;
+            if (!allowed)
+            {
+                ResetHeldOrder(ref weapon);
+                weapon.BurstLeft = 0;
+                return HeldOrderDecision.Wait;
+            }
+            if (weapon.HeldOrder == HeldOrderState.LockedUntilRelease)
+            {
+                if (!fireHeld) weapon.HeldOrder = HeldOrderState.Idle;
+                return HeldOrderDecision.Wait;
+            }
+            if (weapon.HeldOrder == HeldOrderState.ReleasePending)
+                return ready ? HeldOrderDecision.Fire : HeldOrderDecision.Wait;
+            if (!aimed || !fireHeld)
+            {
+                if (weapon.HeldOrder == HeldOrderState.Armed)
+                {
+                    weapon.HeldOrder = HeldOrderState.ReleasePending;
+                    return ready ? HeldOrderDecision.Fire : HeldOrderDecision.Wait;
+                }
+                if (weapon.HeldOrder == HeldOrderState.Charging)
+                {
+                    ResetHeldOrder(ref weapon);
+                    if (fireHeld) weapon.HeldOrder = HeldOrderState.LockedUntilRelease;
+                    return HeldOrderDecision.Wait;
+                }
+                // Outside the signature's ADS behavior Deadline retains
+                // its existing ordinary hip-fire charge/shot.
+                return HeldOrderDecision.Ordinary;
+            }
+
+            if (weapon.HeldOrder == HeldOrderState.Idle)
+            {
+                weapon.HeldOrder = HeldOrderState.Charging;
+                weapon.ChargeElapsed = 0d;
+            }
+            if (weapon.HeldOrder == HeldOrderState.Armed) return HeldOrderDecision.Wait;
+            if (ready)
+            {
+                weapon.ChargeElapsed = Math.Min(charge, weapon.ChargeElapsed + Math.Max(0d, step));
+                if (weapon.ChargeElapsed + Tolerance >= charge) weapon.HeldOrder = HeldOrderState.Armed;
+            }
+            return HeldOrderDecision.Wait;
+        }
+
+        private static void ResetHeldOrder(ref WeaponState weapon)
+        {
+            if (weapon.HeldOrder == HeldOrderState.Idle) return;
+            weapon.HeldOrder = HeldOrderState.Idle;
+            weapon.ChargeElapsed = 0d;
         }
 
         private bool AdvanceCharge(ref WeaponState weapon, WeaponTuning tuning, double available)
@@ -509,6 +650,8 @@ namespace Overtime
             }
 
             ActiveState().ReloadRemaining = 0d;
+            ResetHeldOrder(ref ActiveState());
+            FinishCompoundHold(ref ActiveState());
             ActiveState().ChargeElapsed = 0d;
             ActiveState().BurstLeft = 0;
             _state.SwitchTarget = target;
@@ -524,7 +667,7 @@ namespace Overtime
             var range = Mathf.Min(GlyphModule.HeldRange, tuning.Range);
             end = aim.GetPoint(range);
             if (emitter == null) return false;
-            return emitter.TraceHeldGlyph(aim, slug > 0f ? tuning.Radius * 1.45f : tuning.Radius, range, _hitLayers, out end);
+            return emitter.TraceHeldGlyph(aim, SlugRadius(tuning,slug), range, _hitLayers, out end);
         }
 
         private bool TryFire(Ray aim, Vector3 aimUp, TemporalProjectileEmitter projectiles, TemporalMode mode, WeaponTuning tuning, bool lastRound, WeaponPresentation presentation)
@@ -541,13 +684,19 @@ namespace Overtime
             var slug = instance?.Modifier(WeaponModifier.SlugConversion) ?? 0f;
             var overload = lastRound ? instance?.Modifier(WeaponModifier.OverloadCell) ?? 0f : 0f;
             var pellets = slug > 0f ? 1 : tuning.Pellets;
-            var radius = slug > 0f ? tuning.Radius * 1.45f : tuning.Radius;
+            var radius = SlugRadius(tuning,slug);
             var spread = slug > 0f ? 0f : tuning.Spread * AimSpread;
-            var fan = arc == ArcKind.None ? instance?.Modifier(WeaponModifier.FanOutput) ?? 0f : 0f;
-            damage *= Mathf.Max(1f, slug) * Mathf.Max(1f, overload);
+            var fan = instance?.Modifier(WeaponModifier.FanOutput) ?? 0f;
+            damage *= SlugImpact(slug,tuning.Pellets) * Mathf.Max(1f, overload);
+            if (effects.Signature == WeaponSignature.CompoundInterest)
+                damage *= CompoundDamageMultiplier(ActiveState().CompoundAcceptedSeconds);
             var muzzle = presentation?.SampleShot(id, ref aim, aimUp);
-            return projectiles.TryLaunchVolley(aim, aimUp, tuning.Muzzle, ProjectileSpeed(mode), tuning.Lifetime, tuning.Range, radius,
-                damage, _hitLayers, HasQueuedBoost, hypervelocity, effects, pellets, spread, 0f, 0f, fan, muzzle);
+            var launched = projectiles.TryLaunchVolley(aim, aimUp, tuning.Muzzle, ProjectileSpeed(mode), tuning.Lifetime, tuning.Range, radius,
+                damage, _hitLayers, HasQueuedBoost, hypervelocity, effects, pellets, spread, 0f, 0f, fan, muzzle,
+                instance?.TierOf(WeaponModifier.FanOutput) ?? WeaponModTier.I);
+            if (launched && effects.Signature == WeaponSignature.Backdraft && !_state.Aiming && AimBlend <= .18f)
+                _legendaryMotor?.TryLegendaryBackdraft(aim.direction);
+            return launched;
         }
 
         internal ProjectileBallistics BallisticsFor(int slot, bool aimed, bool lastRound = false)
@@ -557,35 +706,43 @@ namespace Overtime
             var tuning = Tuning(slot);
             var instance = Instance(slot);
             var chamber = instance?.Modifier(WeaponModifier.RicochetChamber) ?? 0f;
+            var chamberTier = instance?.TierOf(WeaponModifier.RicochetChamber) ?? WeaponModTier.I;
+            var chamberBanks = chamber > 0f ? WeaponModTiers.Rank(chamberTier) : 0;
             var intrinsicBanks = arc switch
             {
-                ArcKind.Disk => Mathf.Min(ArcProfile.BankLimit, ArcProfile.BankBounces + (chamber > 0f ? 1 : 0)),
-                ArcKind.Fuse => 4,
-                ArcKind.None when chamber > 0f => 1,
-                _ => 0
+                // BankLimit caps native disk power, not the extra surface-only bank below it.
+                ArcKind.Disk => Mathf.Min(ArcProfile.BankLimit, ArcProfile.BankBounces + chamberBanks),
+                ArcKind.Fuse => 4 + chamberBanks,
+                _ => chamberBanks
             };
-            var authoredReflection = arc == ArcKind.None && chamber > 0f ? chamber : 1f;
+            var authoredReflection = arc is not (ArcKind.Disk or ArcKind.Fuse) && chamber > 0f ? chamber : 1f;
             var extraSurfaceBanks = Mathf.Clamp(_upgrades?.Level(UpgradeId.Ricochet) ?? 0, 0, 3);
+            // Tier III gets a final surface-only disk bank, never more native
+            // power/body bounces. Reserve the existing perk/surface budget.
+            if (arc == ArcKind.Disk && chamberBanks == 3) extraSurfaceBanks++;
             // Contact fuses still explode on contact. The ADS perk adds actual enemy
             // passes to direct bolts, and never makes a shot pass a wall or shield.
-            var extraPasses = aimed && arc != ArcKind.Fuse
+            var extraPasses = aimed
                 ? Mathf.Clamp(_upgrades?.Level(UpgradeId.AdsPierce) ?? 0, 0, 3) : 0;
             var baseTargets = arc is ArcKind.None or ArcKind.Micro ? tuning.Targets : 1;
             var payload = instance?.Payload ?? WeaponPayload.None;
             var payloadStrength = instance?.PayloadStrength ?? 0f;
-            if (arc == ArcKind.Fuse || arc != ArcKind.None && payload is WeaponPayload.Phase or WeaponPayload.Echo)
-                payload = WeaponPayload.None;
 
             return new ProjectileBallistics(id, baseTargets + extraPasses, intrinsicBanks + extraSurfaceBanks,
                 tuning.PenetrationRetention, authoredReflection, 0f, 0f, 0f, 0f,
-                arc == ArcKind.None ? instance?.Modifier(WeaponModifier.Splitter) ?? 0f : 0f,
-                arc == ArcKind.None ? instance?.Modifier(WeaponModifier.ExplosiveCore) ?? 0f : 0f,
-                arc != ArcKind.Fuse ? instance?.Modifier(WeaponModifier.CryoPayload) ?? 0f : 0f,
-                arc != ArcKind.Fuse ? instance?.Modifier(WeaponModifier.PhaseAccelerator) ?? 0f : 0f,
+                instance?.Modifier(WeaponModifier.Splitter) ?? 0f,
+                instance?.Modifier(WeaponModifier.ExplosiveCore) ?? 0f,
+                instance?.Modifier(WeaponModifier.CryoPayload) ?? 0f,
+                instance?.Modifier(WeaponModifier.PhaseAccelerator) ?? 0f,
                 lastRound && instance?.Modifier(WeaponModifier.OverloadCell) > 0f,
                 slug: instance?.Modifier(WeaponModifier.SlugConversion) > 0f,
                 payload: payload, payloadStrength: payloadStrength, perkRicochets: extraSurfaceBanks, adsPiercings: extraPasses,
-                cornerOffice: aimed && arc != ArcKind.Fuse && _upgrades?.Powered(Circuit.CornerOffice) == true);
+                cornerOffice: aimed && _upgrades?.Powered(Circuit.CornerOffice) == true,
+                magneticGuidance: instance?.Modifier(WeaponModifier.MagneticRounds) ?? 0f,
+                signature: instance?.Signature ?? WeaponSignature.None, signatureInstanceId: instance?.InstanceId ?? 0,
+                signatureAimed: aimed, payloadTier: instance?.PayloadTier ?? WeaponModTier.I,
+                splitTier: instance?.TierOf(WeaponModifier.Splitter) ?? WeaponModTier.I,
+                magneticTier: instance?.TierOf(WeaponModifier.MagneticRounds) ?? WeaponModTier.I);
         }
 
         private float Bonus(UpgradeId id) => _upgrades?.Bonus(id) ?? 0f;
@@ -696,6 +853,8 @@ namespace Overtime
             _state.SwitchRemaining = 0d;
             _state.Primary.ReloadRemaining = _state.Primary.ChargeElapsed = 0d;
             _state.Secondary.ReloadRemaining = _state.Secondary.ChargeElapsed = 0d;
+            ResetHeldOrder(ref _state.Primary);
+            ResetHeldOrder(ref _state.Secondary);
         }
 #endif
 
@@ -740,9 +899,10 @@ namespace Overtime
         internal readonly WeaponPayload PayloadInk;
         internal readonly ImpactSurface Surface;
         internal readonly bool SurfaceOnly;
+        internal readonly float BlastRadius;
 
         internal ProjectileImpact(Vector3 point, Vector3 normal, DamageResult damage, bool weakPoint, bool shielded, bool fromPlayer, bool ricochet = false, bool piercing = false, bool melee = false, bool explosion = false, Vector3 incoming = default, bool chilled = false, bool executorContact = false,
-            ProjectileFlightVisual.Form look = ProjectileFlightVisual.Form.Compliance, WeaponPayload payloadInk = WeaponPayload.None, ImpactSurface surface = ImpactSurface.Unknown, bool surfaceOnly = false)
+            ProjectileFlightVisual.Form look = ProjectileFlightVisual.Form.Compliance, WeaponPayload payloadInk = WeaponPayload.None, ImpactSurface surface = ImpactSurface.Unknown, bool surfaceOnly = false, float blastRadius = 0f)
         {
             Point = point;
             Normal = normal;
@@ -761,6 +921,7 @@ namespace Overtime
             PayloadInk = payloadInk;
             Surface = surface;
             SurfaceOnly = surfaceOnly;
+            BlastRadius = blastRadius;
         }
     }
 }
