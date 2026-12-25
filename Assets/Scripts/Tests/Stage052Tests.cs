@@ -13,6 +13,7 @@ namespace Overtime.Tests
             var weapons = LoadWeapons();
             var room = new RouteNode(5, 3, null, 2, RoomReward.AmmunitionCache);
             var roller = new WeaponLootRoll();
+            var tiersSeen = new System.Collections.Generic.HashSet<WeaponModTier>();
             for (var seed = 0; seed < 256; seed++)
             {
                 var first = roller.Roll(seed, room, weapons);
@@ -20,21 +21,38 @@ namespace Overtime.Tests
                 Assert.That(first[0].Definition, Is.Not.SameAs(first[1].Definition));
                 for (var slot = 0; slot < first.Length; slot++)
                 {
-                    Assert.That(first[slot].Definition, Is.SameAs(repeated[slot].Definition));
-                    Assert.That(first[slot].InstanceId, Is.EqualTo(repeated[slot].InstanceId));
-                    Assert.That(first[slot].Rarity, Is.EqualTo(repeated[slot].Rarity));
-                    Assert.That(first[slot].Affixes, Is.EqualTo(repeated[slot].Affixes));
-                    Assert.That(first[slot].Affixes.Count, Is.InRange((int)first[slot].Rarity, Math.Max(1, (int)first[slot].Rarity)));
-                    foreach (var affix in first[slot].Affixes)
-                    {
-                        Assert.That(roller.Compatible(first[slot].Definition.Type, affix.Kind), Is.True);
-                        Assert.That(affix.Magnitude, Is.Positive);
-                    }
+                    var weapon = first[slot];
+                    Assert.That(weapon.Definition, Is.SameAs(repeated[slot].Definition));
+                    Assert.That(weapon.InstanceId, Is.EqualTo(repeated[slot].InstanceId));
+                    Assert.That(weapon.DraftRarity, Is.EqualTo(repeated[slot].DraftRarity));
+                    Assert.That(weapon.Rarity, Is.EqualTo(repeated[slot].Rarity));
+                    Assert.That(weapon.Affixes, Is.EqualTo(repeated[slot].Affixes));
+                    Assert.That(weapon.Signature, Is.EqualTo(WeaponSignature.None));
 
-                    Assert.That(first[slot].Modifier(WeaponModifier.Splitter) * first[slot].Modifier(WeaponModifier.ExplosiveCore), Is.Zero);
-                    Assert.That(first[slot].Modifier(WeaponModifier.SlugConversion) * first[slot].Modifier(WeaponModifier.FanOutput), Is.Zero);
+                    // Ranked affixes can raise display rarity without adding a slot to the draft.
+                    var budget = (int)weapon.DraftRarity;
+                    Assert.That(weapon.Affixes.Count, Is.InRange(budget, Math.Max(1, budget)));
+                    var expectedRarity = weapon.DraftRarity;
+                    foreach (var affix in weapon.Affixes)
+                    {
+                        Assert.That(roller.Compatible(weapon.Definition, affix.Kind), Is.True);
+                        Assert.That(affix.Magnitude, Is.Positive);
+                        tiersSeen.Add(affix.Tier);
+                        var floor = affix.Tier switch
+                        {
+                            WeaponModTier.II => WeaponRarity.Rare,
+                            WeaponModTier.III => WeaponRarity.Epic,
+                            _ => WeaponRarity.Common
+                        };
+                        if (floor > expectedRarity) expectedRarity = floor;
+                    }
+                    Assert.That(weapon.Rarity, Is.EqualTo(expectedRarity), $"seed {seed}, slot {slot}");
+
+                    Assert.That(weapon.Modifier(WeaponModifier.Splitter) * weapon.Modifier(WeaponModifier.ExplosiveCore), Is.Zero);
+                    Assert.That(weapon.Modifier(WeaponModifier.SlugConversion) * weapon.Modifier(WeaponModifier.FanOutput), Is.Zero);
                 }
             }
+            Assert.That(tiersSeen, Is.EquivalentTo(new[] { WeaponModTier.I, WeaponModTier.II, WeaponModTier.III }));
         }
 
         [Test]
