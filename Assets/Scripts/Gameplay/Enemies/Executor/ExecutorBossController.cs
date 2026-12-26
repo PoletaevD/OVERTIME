@@ -114,7 +114,7 @@ namespace Overtime
             if (_frame.Started) return;
             _frame.Started = true;
             Sound(ExecutorCue.Start, Rig.Center);
-            StartAttack(ExecutorAttack.LaserSweep);
+            StartAttack(Choose());
             _attacks.Telegraph(ref _frame, 0f);
             _director.InvalidateWorldFrame();
         }

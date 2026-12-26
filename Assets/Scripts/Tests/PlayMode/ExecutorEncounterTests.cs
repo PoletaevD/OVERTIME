@@ -158,6 +158,7 @@ namespace Overtime.Tests
             Assert.That(_route.Current.State, Is.EqualTo(EncounterState.Active));
             Assert.That(_route.Current.Enemies, Is.Empty);
             Assert.That(_route.Current.PendingReinforcements, Is.Zero);
+            _boss.DebugExpose(ExecutorNodes.None, true);
             var expected = _boss.Health.PreciseCurrent;
             for (var index = 0; index < _boss.Rig.Nodes.Length; index++)
             {
@@ -1372,16 +1373,33 @@ namespace Overtime.Tests
     public sealed class ExecutorEntryTests
     {
         [UnityTest]
-        public IEnumerator StartsAtTheArrivalLine() => CheckEntry(3.9f);
+        public IEnumerator StartsAtTheArrivalLineWithSeededBombardment() => CheckEntry(3.9f, 10, ExecutorAttack.EnergyBombardment);
 
         [UnityTest]
-        public IEnumerator StartsOnTheEntryFrameEvenPastTheArrivalZone() => CheckEntry(8f);
+        public IEnumerator StartsOnTheEntryFrameEvenPastTheArrivalZone() => CheckEntry(8f, 1, ExecutorAttack.LaserSweep);
 
-        private static IEnumerator CheckEntry(float depth)
+        [UnityTest]
+        public IEnumerator CanOpenWithRadialBarrage() => CheckEntry(3.9f, 16, ExecutorAttack.RadialBarrage);
+
+        [UnityTest]
+        public IEnumerator CanOpenWithGravityShockwave() => CheckEntry(3.9f, 6, ExecutorAttack.GravityShockwave);
+
+        private static IEnumerator CheckEntry(float depth, int seed, ExecutorAttack expected)
         {
             yield return EditorSceneManager.LoadSceneAsyncInPlayMode("Assets/Scenes/Boss_Executor_Test.unity", new LoadSceneParameters(LoadSceneMode.Single));
             yield return null;
-            var route = Object.FindAnyObjectByType<SectorRoute>();
+            var prior = Object.FindAnyObjectByType<SectorRoute>();
+            prior.Progression.DebugRestartWithSeed(seed);
+            SectorRoute route = null;
+            for (var frame = 0; frame < 180; frame++)
+            {
+                yield return null;
+                route = Object.FindAnyObjectByType<SectorRoute>();
+                if (route != null && route != prior && route.Progression.Seed == seed) break;
+            }
+            Assert.That(route, Is.Not.Null);
+            Assert.That(route, Is.Not.SameAs(prior));
+            Assert.That(route.Progression.Seed, Is.EqualTo(seed));
             var director = Object.FindAnyObjectByType<TemporalDirector>();
             var player = Object.FindAnyObjectByType<PlaygroundPlayer>();
             player.enabled = false;
@@ -1400,16 +1418,33 @@ namespace Overtime.Tests
             Assert.That(encounter.State, Is.EqualTo(EncounterState.Active));
             Assert.That(seal.activeSelf, Is.True);
             Assert.That(boss.State.Stage, Is.EqualTo(ExecutorStage.Telegraph), $"Entry started with {boss.State.Duration:F2}s of {boss.State.Stage}.");
-            Assert.That(boss.State.Attack, Is.EqualTo(ExecutorAttack.LaserSweep));
+            Assert.That(boss.State.Attack, Is.EqualTo(expected), $"Incorrect opening attack for run seed {seed}.");
             Assert.That(boss.State.Age, Is.Zero);
-            Assert.That(boss.State.Duration, Is.EqualTo(boss.Tuning.Settings(boss.State.Attack).Telegraph));
-            var warning = boss.Vfx.GetComponentsInChildren<MeshRenderer>().Single(renderer => renderer.name == "Beam / plasma mantle");
-            Assert.That(warning.enabled, Is.True);
-            var ray = boss.State.Motion.BeamEnd - boss.State.Motion.BeamStart;
-            Assert.That(ray.magnitude, Is.GreaterThan(.1f));
-            Assert.That(warning.transform.localScale.z, Is.EqualTo(ray.magnitude).Within(.001f),
-                "The entry tell renders its actual segment, including a short sweep clipped by the floor.");
-            Assert.That(boss.State.Motion.BeamLive, Is.False);
+            var settings = boss.Tuning.Settings(expected);
+            Assert.That(settings.MinimumPhase, Is.EqualTo((int)ExecutorPhase.Lockdown));
+            Assert.That(boss.State.Duration, Is.EqualTo(settings.Telegraph));
+            Assert.That(boss.ActiveProjectiles, Is.Zero);
+            Assert.That(boss.State.Purge.Active, Is.False);
+            var warningName = expected switch
+            {
+                ExecutorAttack.LaserSweep => "Beam / plasma mantle",
+                ExecutorAttack.EnergyBombardment => "Bomb strike indicator",
+                ExecutorAttack.RadialBarrage => "Barrage emitter flare",
+                _ => "Containment shock front"
+            };
+            var warnings = boss.Vfx.GetComponentsInChildren<MeshRenderer>()
+                .Where(renderer => renderer.name == warningName && renderer.enabled).ToArray();
+            Assert.That(warnings.Length, Is.EqualTo(expected == ExecutorAttack.EnergyBombardment ? settings.Count :
+                expected == ExecutorAttack.RadialBarrage ? 2 : 1));
+            if (expected == ExecutorAttack.LaserSweep)
+            {
+                var ray = boss.State.Motion.BeamEnd - boss.State.Motion.BeamStart;
+                Assert.That(ray.magnitude, Is.GreaterThan(.1f));
+                Assert.That(warnings[0].transform.localScale.z, Is.EqualTo(ray.magnitude).Within(.001f),
+                    "The entry tell renders its actual segment, including a short sweep clipped by the floor.");
+                Assert.That(boss.State.Motion.BeamLive, Is.False);
+            }
+            var opening = boss.State;
 
             for (var tick = 0; tick < 16; tick++) director.Advance(TemporalTimeline.TickDuration, default);
             var age = boss.State.Age;
@@ -1425,7 +1460,16 @@ namespace Overtime.Tests
             Assert.That(boss.State.Age, Is.LessThan(age));
             Assert.That(boss.State.Stage, Is.EqualTo(ExecutorStage.Telegraph));
             Assert.That(seal.activeSelf, Is.True);
-            Assert.That(warning.enabled, Is.True);
+            Assert.That(warnings.All(warning => warning.enabled), Is.True);
+            Assert.That(boss.State.Attack, Is.EqualTo(opening.Attack));
+            Assert.That(boss.State.Motion.Pattern, Is.EqualTo(opening.Motion.Pattern));
+            Assert.That(boss.State.Schedule.Random, Is.EqualTo(opening.Schedule.Random));
+
+            Place(depth);
+            boss.ResetState();
+            boss.Begin();
+            Assert.That(boss.State.Attack, Is.EqualTo(opening.Attack));
+            Assert.That(boss.State.Motion.Pattern, Is.EqualTo(opening.Motion.Pattern));
 
             void Place(float z)
             {
