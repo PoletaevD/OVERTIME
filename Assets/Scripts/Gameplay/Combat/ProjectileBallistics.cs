@@ -34,6 +34,7 @@ namespace Overtime
         internal readonly bool SignatureAimed;
         internal readonly WeaponModTier PayloadTier, SplitTier, MagneticTier;
         internal ArcKind Arc => ArcProfile.Read(Weapon).Kind;
+        internal float ShieldDamageScale => Weapon == WeaponId.Severance ? 2f : 1f;
 
         internal ProjectileBallistics(WeaponId weapon, int targetLimit, int ricochetLimit, float penetrationRetention, float ricochetRetention, float distanceBonus, float distanceBonusLimit, float closeBonus, float closeDistance, float splitDistance = 0f, float explosionRadius = 0f, float chillSeconds = 0f, float acceleration = 0f, bool overload = false, bool melee = false, bool slug = false, WeaponPayload payload = WeaponPayload.None, float payloadStrength = 0f, int perkRicochets = 0, int adsPiercings = 0, bool cornerOffice = false, float magneticGuidance = 0f, WeaponSignature signature = WeaponSignature.None, int signatureInstanceId = 0, bool signatureAimed = false,
             WeaponModTier payloadTier = WeaponModTier.I, WeaponModTier splitTier = WeaponModTier.I, WeaponModTier magneticTier = WeaponModTier.I, int weaponSurfaceRicochets = 0)

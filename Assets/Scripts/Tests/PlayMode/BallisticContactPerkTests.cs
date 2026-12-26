@@ -260,6 +260,108 @@ namespace Overtime.Tests
             }
         }
 
+        [TestCase(0, 5)]
+        [TestCase(1, 6)]
+        [TestCase(2, 7)]
+        [TestCase(3, 8)]
+        [Category("SeveranceBalance")]
+        public void SeveranceSpendsItsFullBankBudgetWithoutRaisingItsPowerCap(int chamberRank, int expectedBanks)
+        {
+            var definition = UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/Resources/ARC Armory/ARC-09 Severance.asset");
+            var gun = _route.Weapon;
+            var affixes = chamberRank == 0 ? System.Array.Empty<WeaponAffix>() : new[] {
+                new WeaponAffix(WeaponModifier.RicochetChamber, .70f, (WeaponModTier)(chamberRank - 1))
+            };
+            gun.DebugEquipInstance(new WeaponInstance(-98433, definition, WeaponRarity.Legendary, affixes));
+            foreach (var side in new[] { -1, 1 })
+            {
+                var wall = new GameObject("Severance bank wall").AddComponent<BoxCollider>();
+                wall.transform.SetParent(_fixture.transform);
+                wall.transform.position = s_origin + Vector3.forward * (side * 1.7f);
+                wall.size = new Vector3(20f, 20f, .1f);
+            }
+
+            Physics.SyncTransforms();
+            var pool = _director.PlayerProjectiles;
+            var banks = 0;
+            _director.ArcCuePlayed += (cue, _) => { if (cue == ArcCue.SeveranceBounce) banks++; };
+            gun.Simulate(TemporalTimeline.TickDuration, true, false, true, new Ray(s_origin, Vector3.forward),
+                Vector3.up, pool, fireHeld: true);
+            Assert.That(pool.TryReadProjectile(0, out _, out _, out var initialDamage, out _), Is.True);
+            float peak = initialDamage;
+            for (var tick = 0; tick < 240 && pool.ActiveCount > 0; tick++)
+            {
+                pool.SimulateArc((float)TemporalTimeline.TickDuration);
+                if (pool.TryReadProjectile(0, out _, out _, out var damage, out _)) peak = Mathf.Max(peak, damage);
+            }
+
+            Assert.That(banks, Is.EqualTo(expectedBanks));
+            Assert.That(pool.ActiveCount, Is.Zero, "A seventh or eighth bank is still finite.");
+            Assert.That(peak, Is.EqualTo(initialDamage * 2.5f).Within(.0001f), "Extra banks don't raise the original damage cap.");
+        }
+
+        [TestCase("Resources/ARC Armory/ARC-09 Severance", 2f, false)]
+        [TestCase("Resources/ARC Armory/ARC-09 Severance", 2f, true)]
+        [TestCase("Settings/Weapons/ARC-01 Compliance", 1f, true)]
+        [TestCase("Resources/ARC Armory/Severance MkII", 1f, false)]
+        [Category("SeveranceBalance")]
+        public void SeveranceDoublesBothShieldsOnceButNotExposedHealth(string asset, float weaponScale, bool perk)
+        {
+            var definition = UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/" + asset + ".asset");
+            var gun = _route.Weapon;
+            gun.DebugEquipInstance(new WeaponInstance(-98434, definition, definition.Id == WeaponId.Compliance ? WeaponRarity.Common : WeaponRarity.Legendary));
+            var perks = _route.Progression.Build;
+            if (perk) Assert.That(perks.Acquire(perks.CatalogDefinition(UpgradeId.ShieldBreaker)), Is.True);
+            var shotDamage = gun.BaseDamage(definition);
+            var perkScale = perk ? 1.2f : 1f;
+            var expected = shotDamage * weaponScale * perkScale;
+            var pool = _director.PlayerProjectiles;
+            void Shoot(Vector3 point, Vector3 direction)
+            {
+                var ray = new Ray(point - direction * 2.4f, direction);
+                gun.Simulate(1d, false, false, true, ray, Vector3.up, pool);
+                var ammo = gun.Magazine;
+                gun.Simulate(TemporalTimeline.TickDuration, true, false, true, ray, Vector3.up, pool, fireHeld: true);
+                Assert.That(gun.Magazine, Is.EqualTo(ammo - 1), "Use an actual accepted weapon trigger.");
+                for (int i = 0; i < 280 && pool.ActiveCount > 0; i++)
+                {
+                    if (ArcProfile.IsArc(definition.Id)) pool.SimulateArc((float)TemporalTimeline.TickDuration);
+                    else pool.Simulate((float)TemporalTimeline.TickDuration);
+                }
+                Assert.That(pool.ActiveCount, Is.Zero);
+            }
+
+            var guard = Enemy("Security Unit", s_origin, Quaternion.identity);
+            guard.Health.SetMaximumBonus(2000);
+            var seed = 0;
+            while (SecurityEnemy.RollEscalation(seed, _route.CurrentNode.Id, ((ICombatDamageable)guard).RewardId, 0xD6E8FEB9u) >= .19f)
+                seed++;
+            guard.ConfigureEscalation(_route.CurrentNode, seed);
+            guard.ResetState();
+            guard.Present(new TemporalTimeline(.03f), TemporalMode.Normal, false);
+            var torso = guard.GetComponentInChildren<Animator>(true).GetBoneTransform(HumanBodyBones.Spine).position;
+            var shield = guard.EscalationShield;
+            var health = guard.Health.PreciseCurrent;
+            Assert.That(shield, Is.GreaterThan(expected), "Measure the dose rather than just breaking the shield.");
+            Shoot(torso, Vector3.forward);
+            Assert.That(shield - guard.EscalationShield, Is.EqualTo(expected).Within(.001f));
+            Assert.That(guard.Health.PreciseCurrent, Is.EqualTo(health));
+            _director.DamageTarget(guard, guard.Body, shield, out _);
+            Shoot(torso, Vector3.forward);
+            Assert.That(health - guard.Health.PreciseCurrent, Is.EqualTo(Mathf.RoundToInt(shotDamage * .7f)));
+            guard.SetEncounterReady(false);
+
+            var enforcer = Enemy("Compliance Enforcer", s_origin + Vector3.right * 5, Quaternion.identity);
+            var front = enforcer.SpawnShield;
+            health = enforcer.Health.PreciseCurrent;
+            enforcer.AbsorbShieldDamage((359f - expected) / perkScale);
+            Shoot(front.bounds.center, -enforcer.transform.forward);
+            Assert.That(front.enabled, Is.True, "One point remains; must not apply the shield multiplier twice.");
+            Assert.That(enforcer.Health.PreciseCurrent, Is.EqualTo(health));
+            enforcer.AbsorbShieldDamage(1.01f / perkScale);
+            Assert.That(front.enabled, Is.False, "The shot spent the expected durability on the real front shield.");
+        }
+
         private float Fire(SecurityEnemy enemy, Vector3 target, Vector3 incoming, int baseAmount)
         {
             var hits = _director.PlayerProjectiles;

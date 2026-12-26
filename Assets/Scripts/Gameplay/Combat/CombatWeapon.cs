@@ -716,7 +716,7 @@ namespace Overtime
             var chamberBanks = chamber > 0f ? WeaponModTiers.Rank(chamberTier) : 0;
             var intrinsicBanks = arc switch
             {
-                // BankLimit caps native disk power, not the extra surface-only bank below it.
+                // BankLimit caps native disk banks; the power cap is set separately.
                 ArcKind.Disk => Mathf.Min(ArcProfile.BankLimit, ArcProfile.BankBounces + chamberBanks),
                 ArcKind.Fuse => ArcProfile.FuseBounces + chamberBanks,
                 _ => chamberBanks

@@ -824,13 +824,13 @@ namespace Overtime
             => DamageTargetResolved(target, hit, amount, out weakPoint, out _, melee, point, tint, directKnife);
 
         internal DamageResult DamageBallisticTarget(ICombatDamageable target, Collider hit, float amount, Vector3 point,
-            Vector3 travel, out bool weakPoint, out float stockAmount)
+            Vector3 travel, float shieldDamageScale, out bool weakPoint, out float stockAmount)
             => DamageTargetResolved(target, hit, amount, out weakPoint, out stockAmount,
-                point: point, ballisticTravel: travel);
+                point: point, ballisticTravel: travel, shieldDamageScale: shieldDamageScale);
 
         private DamageResult DamageTargetResolved(ICombatDamageable target, Collider hit, float amount,
             out bool weakPoint, out float stockAmount, bool melee = false, Vector3? point = null, Color? tint = null,
-            bool directKnife = false, Vector3? ballisticTravel = null)
+            bool directKnife = false, Vector3? ballisticTravel = null, float shieldDamageScale = 1f)
         {
             weakPoint = false;
             stockAmount = 0f;
@@ -843,7 +843,7 @@ namespace Overtime
             if (ballisticTravel is { } travel && point is { } impact && target is SecurityEnemy enemyTarget)
             {
                 var bonus = _progression?.Build.Bonus(UpgradeId.RearOffice) ?? 0f;
-                damage = enemyTarget.HitBallistic(hit, amount, impact, travel, bonus, _player.ReducedMotion,
+                damage = enemyTarget.HitBallistic(hit, amount, impact, travel, bonus, shieldDamageScale, _player.ReducedMotion,
                     out weakPoint, out stockAmount);
             }
             else

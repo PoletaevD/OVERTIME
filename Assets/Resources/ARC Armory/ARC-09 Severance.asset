@@ -15,7 +15,8 @@ MonoBehaviour:
   _id: 9
   _type: 3
   _displayName: ARC-09  /  Severance
-  _description: A broad cutting disk rebounds off enemies and surfaces. Each rebound adds 30% of base damage.
+  _description: Cutting disk. Five rebounds, +30% damage each (up to +150%). Deals
+    double damage to shields.
   _icon: {fileID: 0}
   _viewmodel: {fileID: 0}
   _tuning:

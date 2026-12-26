@@ -922,8 +922,8 @@ namespace Overtime
                 if (collider.TryGetComponent<CombatShield>(out var shield))
                 {
                     shielded = true;
-                    shield.Absorb(projectile.Ballistics.DamageAtDistance(projectile.Damage, projectile.Travelled) * projectile.Retention,
-                        _combatDirector.ReducedMotion);
+                    shield.Absorb(projectile.Ballistics.DamageAtDistance(projectile.Damage, projectile.Travelled) * projectile.Retention
+                        * projectile.Ballistics.ShieldDamageScale, _combatDirector.ReducedMotion);
                 }
                 else if (collider.GetComponentInParent<ICombatDamageable>() is { } target)
                 {
@@ -941,7 +941,7 @@ namespace Overtime
                     if (!projectile.Ballistics.Melee && !projectile.PiercingKnifeWave && !projectile.IsEcho && !projectile.FuseSide)
                     {
                         damage = _combatDirector.DamageBallisticTarget(target, collider, amount, point, incoming,
-                            out weakPoint, out stockAmount);
+                            projectile.Ballistics.ShieldDamageScale, out weakPoint, out stockAmount);
                     }
                     else
                     {

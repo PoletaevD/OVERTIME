@@ -392,11 +392,11 @@ namespace Overtime
             => HitResolved(collider, amount, 1f, reducedMotion, out weakPoint, out _);
 
         internal DamageResult HitBallistic(Collider collider, float amount, Vector3 contact, Vector3 travel, float rearBonus,
-            bool reducedMotion, out bool weakPoint, out float stockAmount)
+            float shieldDamageScale, bool reducedMotion, out bool weakPoint, out float stockAmount)
         {
             var multiplier = rearBonus > 0f && IsRearImpactDirection(travel, transform.forward, transform.up)
                 ? 1f + rearBonus : 1f;
-            return HitResolved(collider, amount, multiplier, reducedMotion, out weakPoint, out stockAmount);
+            return HitResolved(collider, amount, multiplier, reducedMotion, out weakPoint, out stockAmount, shieldDamageScale);
         }
 
         internal static bool IsRearImpactDirection(Vector3 travel, Vector3 enemyForward, Vector3 enemyUp)
@@ -409,7 +409,7 @@ namespace Overtime
         }
 
         private DamageResult HitResolved(Collider collider, float amount, float directMultiplier, bool reducedMotion,
-            out bool weakPoint, out float stockAmount)
+            out bool weakPoint, out float stockAmount, float shieldDamageScale = 1f)
         {
             var region = HitRegion.None;
             _hitRegions?.TryGetValue(collider, out region);
@@ -435,7 +435,7 @@ namespace Overtime
             };
             var baseDamage = amount * regionScale * vulnerability * AnnexVulnerability() * FieldOrders.DamageScale(Order, weakPoint)
                 * (weakPoint ? _weakPointMultiplier : 1f);
-            if (InterceptEscalationHit(amount, reducedMotion))
+            if (InterceptEscalationHit(amount * shieldDamageScale, reducedMotion))
             {
                 weakPoint = false;
                 return new DamageResult(0f, false, absorbed: true);

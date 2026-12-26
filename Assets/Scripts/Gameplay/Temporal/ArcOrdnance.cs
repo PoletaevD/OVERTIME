@@ -41,12 +41,13 @@ namespace Overtime
         internal const float FuseBounceDamping = .79f;
         internal const float CommandRange = 5.2f;
         internal const int CommandLinks = 2;
-        internal const int BankBounces = 3;
-        internal const int BankLimit = 5;
+        internal const int BankBounces = 5;
+        internal const int BankLimit = 7;
+        private const int BankPowerLimit = 5;
         internal const float BankGain = .30f;
         internal const float ChronoContact = 1.7f;
 
-        internal static float DiskPower(int banks) => 1f + Mathf.Clamp(banks, 0, BankLimit) * BankGain;
+        internal static float DiskPower(int banks) => 1f + Mathf.Clamp(banks, 0, BankPowerLimit) * BankGain;
 
         internal readonly ArcKind Kind;
         internal readonly int ActiveLimit;
