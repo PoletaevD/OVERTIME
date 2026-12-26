@@ -102,6 +102,31 @@ namespace Overtime.Tests
                 display.SelectDisplay(original);
             }
         }
+        [Test]
+        public void FastSwitchCardShowsItsIconAndTheUpcomingRank()
+        {
+            _hud.Find("Protocol Selection").gameObject.SetActive(true);
+            var card = _hud.GetComponentsInChildren<ProtocolCard>(true).First();
+            var build = _run.Build;
+            var perk = build.CatalogDefinition(UpgradeId.FastSwitch);
+            Assert.That(perk, Is.Not.Null);
+            card.gameObject.SetActive(true);
+            var labels = card.GetComponentsInChildren<TMP_Text>(true);
+            bool Has(string value) => labels.Any(label => label.text.Contains(value));
+
+            card.Present(perk, build, 0, 1, true);
+            Assert.That(Has("FAST TRACK"), Is.True);
+            Assert.That(Has("Switch between equipped weapons faster."), Is.True);
+            Assert.That(Has("+20%"), Is.True);
+            Assert.That(card.GetComponentsInChildren<Image>(true).Any(image => image.enabled && image.sprite == perk.Icon), Is.True);
+            Assert.That(_run.DebugGrant(perk), Is.True);
+            card.Present(perk, build, 0, 1, true);
+            Assert.That(Has("+35%"), Is.True);
+            Assert.That(_run.DebugGrant(perk), Is.True);
+            card.Present(perk, build, 0, 1, true);
+            Assert.That(Has("+50%"), Is.True);
+        }
+
         [Test] public void BonusStampOnlyAppearsOnChoiceThatActuallyAwardsNewPerk()
         {
             _hud.Find("Protocol Selection").gameObject.SetActive(true);

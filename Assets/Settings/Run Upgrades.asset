@@ -486,6 +486,23 @@ MonoBehaviour:
     - 0.5
     - 0.75
     _unit: 0
+  - _id: 68
+    _title: "FAST TRACK"
+    _description: "Switch between equipped weapons faster."
+    _numbers: "+20/35/50% weapon switch speed"
+    _category: 0
+    _rarity: 0
+    _maxLevel: 3
+    _magnitude: 0.2
+    _seconds: 0
+    _radius: 0
+    _limit: 0
+    _icon: {fileID: 21300000, guid: 5ce0e48e50008d340a4c0bc9e956863b, type: 3}
+    _rankValues:
+    - 0.2
+    - 0.35
+    - 0.5
+    _unit: 0
   _rarityWeights: {x: 55, y: 35, z: 10}
   _premiumWeights: {x: 6, y: 2}
   _synergyWeight: 1.35

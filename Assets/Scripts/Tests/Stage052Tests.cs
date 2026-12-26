@@ -77,7 +77,7 @@ namespace Overtime.Tests
         public void SavedCatalogTombstonesOldIdsAndImportsAllNewRankedPerks()
         {
             var catalog = AssetDatabase.LoadAssetAtPath<RunUpgradeCatalog>("Assets/Settings/Run Upgrades.asset");
-            Assert.That(catalog.Definitions, Has.Length.EqualTo(28));
+            Assert.That(catalog.Definitions, Has.Length.EqualTo(29));
             Assert.That((int)UpgradeId.LastWord, Is.EqualTo(25), "Do not reinterpret an old serialized ID.");
             Assert.That((int)UpgradeId.Ricochet, Is.EqualTo(40));
             Assert.That((int)UpgradeId.SwapShot, Is.EqualTo(65));
@@ -110,7 +110,8 @@ namespace Overtime.Tests
                 (UpgradeId.CoinValue, UpgradeRarity.Rare, new[] {.30f, .50f, .70f}),
                 (UpgradeId.LastResort, UpgradeRarity.Legendary, new[] {1f}),
                 (UpgradeId.SwapShot, UpgradeRarity.Rare, new[] {.20f, .30f, .40f}),
-                (UpgradeId.KnifeShield, UpgradeRarity.Rare, new[] {30f, 40f, 50f})
+                (UpgradeId.KnifeShield, UpgradeRarity.Rare, new[] {30f, 40f, 50f}),
+                (UpgradeId.FastSwitch, UpgradeRarity.Common, new[] {.20f, .35f, .50f})
             };
             for (var i = 0; i < (int)UpgradeId.Ricochet; i++)
             {

@@ -23,7 +23,7 @@ namespace Overtime.Tests
         {
             var ids = new HashSet<UpgradeId>();
             var icons = new HashSet<Sprite>();
-            Assert.That(_catalog.Definitions.Length, Is.EqualTo(28));
+            Assert.That(_catalog.Definitions.Length, Is.EqualTo(29));
             foreach (var definition in _catalog.Definitions)
             {
                 Assert.That(ids.Add(definition.Id), Is.True);

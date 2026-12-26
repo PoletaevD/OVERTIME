@@ -73,7 +73,8 @@ namespace Overtime
         SwapShot = 65,
         KnifeShield = 66,
         RearOffice = 67,
-        Count = 68
+        FastSwitch = 68,
+        Count = 69
     }
 
     internal enum UpgradeCategory

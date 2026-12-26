@@ -65,7 +65,7 @@ namespace Overtime
         internal string ActiveName => Name(ActiveSlot);
         internal bool HasSecondary => Definition(1) != null;
         internal bool IsSwitching => _state.SwitchRemaining > 0d;
-        internal float SwitchProgress => IsSwitching ? Mathf.Clamp01(1f - (float)(_state.SwitchRemaining / _switchSeconds)) : 0f;
+        internal float SwitchProgress => IsSwitching ? Mathf.Clamp01(1f - (float)(_state.SwitchRemaining / _state.SwitchDuration)) : 0f;
         internal int MagazineCapacity => Capacity(ActiveSlot);
         internal int EffectiveDamage => Mathf.FloorToInt(DamageFor(ActiveSlot) + 0.5f);
         internal float ReloadSeconds => ReloadFor(ActiveSlot);
@@ -638,7 +638,7 @@ namespace Overtime
             if (IsSwitching)
             {
                 _state.SwitchRemaining = Math.Max(0d, _state.SwitchRemaining - step);
-                if (_state.SwitchRemaining <= _switchSeconds * 0.5d + Tolerance)
+                if (_state.SwitchRemaining <= _state.SwitchDuration * 0.5d + Tolerance)
                 {
                     _state.ActiveSlot = _state.SwitchTarget;
                 }
@@ -664,7 +664,9 @@ namespace Overtime
             ActiveState().ChargeElapsed = 0d;
             ActiveState().BurstLeft = 0;
             _state.SwitchTarget = target;
-            _state.SwitchRemaining = _switchSeconds;
+            // Capture the duration so rewind restores the same timing and viewmodel progress.
+            _state.SwitchDuration = _switchSeconds / (1f + Bonus(UpgradeId.FastSwitch));
+            _state.SwitchRemaining = _state.SwitchDuration;
             SwitchStarted?.Invoke();
             return true;
         }
@@ -876,6 +878,7 @@ namespace Overtime
             internal int ActiveSlot;
             internal int SwitchTarget;
             internal double SwitchRemaining;
+            internal float SwitchDuration;
             internal int PrimaryId;
             internal int SecondaryId;
             internal float AimBlend;

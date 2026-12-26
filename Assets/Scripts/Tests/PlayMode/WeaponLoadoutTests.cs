@@ -2,6 +2,8 @@
 using System.Collections;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -74,6 +76,101 @@ namespace Overtime.Tests
             {
                 Assert.That(_pool.TryReadProjectile(slot, out _, out _, out var damage, out _), Is.True);
                 Assert.That(damage, Is.EqualTo(9f * (1f + .20f + .30f)).Within(0.001f));
+            }
+        }
+
+        [TestCase(0, 0.3d, 18, 36)]
+        [TestCase(1, 0.25d, 15, 30)]
+        [TestCase(2, 0.3d / 1.35d, 14, 27)]
+        [TestCase(3, 0.2d, 12, 24)]
+        public void FastSwitchSpeedsUpBothSlotsAndKeepsFireLockedUntilComplete(int rank, double duration, int midpoint, int ticks)
+        {
+            Equip(0);
+            for (var level = 0; level < rank; level++) Grant(UpgradeId.FastSwitch);
+            var shots = 0;
+            _gun.ShotFired += () => shots++;
+
+            for (var slot = 1; slot >= 0; slot--)
+            {
+                Tick(1, selection: WeaponSlotInput.Toggle);
+                Assert.That(_gun.Capture().SwitchRemaining, Is.EqualTo(duration).Within(.000001d));
+                Assert.That(_gun.SwitchProgress, Is.Zero);
+                Tick(midpoint - 1, hold: true);
+                Assert.That(_gun.ActiveSlot, Is.EqualTo(1 - slot));
+                Assert.That(_gun.SwitchProgress, Is.EqualTo((midpoint - 1) * Step / duration).Within(.00001d));
+                Tick(1, hold: true);
+                Assert.That(_gun.ActiveSlot, Is.EqualTo(slot));
+                Tick(ticks - midpoint - 1, hold: true);
+                Assert.That(_gun.IsSwitching, Is.True);
+                Tick(1, hold: true);
+                Assert.That(_gun.IsSwitching, Is.False);
+                Assert.That(shots, Is.EqualTo(1 - slot));
+                Tick(1, hold: true);
+                Assert.That(shots, Is.EqualTo(2 - slot));
+            }
+        }
+
+        [TestCase((int)TemporalMode.Reset)]
+        [TestCase((int)TemporalMode.Recall)]
+        public void FastSwitchRewindRestoresProgressAndFinishesOnTheSameTick(int mode)
+        {
+            Equip(0);
+            Grant(UpgradeId.FastSwitch, UpgradeId.FastSwitch, UpgradeId.FastSwitch);
+            var switches = 0;
+            _gun.SwitchStarted += () => switches++;
+            Tick(1, selection: WeaponSlotInput.Secondary);
+            Tick(8);
+            var progress = _gun.SwitchProgress;
+            var remaining = _gun.Capture().SwitchRemaining;
+            Tick(16);
+            Assert.That(_gun.ActiveSlot, Is.EqualTo(1));
+            Assert.That(_gun.IsSwitching, Is.False);
+
+            RewindRecordedTicks(16, (TemporalMode)mode);
+            Assert.That(_gun.ActiveSlot, Is.Zero);
+            Assert.That(_gun.SwitchProgress, Is.EqualTo(progress));
+            Assert.That(_gun.Capture().SwitchRemaining, Is.EqualTo(remaining));
+            Tick(15);
+            Assert.That(_gun.ActiveSlot, Is.EqualTo(1));
+            Assert.That(_gun.IsSwitching, Is.True);
+            Tick(1);
+            Assert.That(_gun.IsSwitching, Is.False);
+            Assert.That(switches, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator FastSwitchUsesQAndTheActualViewmodelTracksTheShorterMidpoint()
+        {
+            Equip(1);
+            Grant(UpgradeId.FastSwitch, UpgradeId.FastSwitch, UpgradeId.FastSwitch);
+            using var keyboard = new SyntheticKeyboard();
+            var input = _player.Input;
+            input.SendMessage("OnApplicationFocus", true);
+            input.SetRewardSelection(false);
+            try
+            {
+                input.ClearCombatCommands();
+                InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.Q));
+                InputSystem.Update();
+                Assert.That(input.WeaponSelection, Is.EqualTo(WeaponSlotInput.Toggle));
+                Tick(1, selection: input.WeaponSelection);
+                Tick(11);
+                yield return null;
+                Assert.That(GameObject.Find("ARC-03 Deadline Viewmodel"), Is.Null);
+
+                Tick(1);
+                yield return null;
+                Assert.That(GameObject.Find("ARC-03 Deadline Viewmodel"), Is.Not.Null);
+                Assert.That(_gun.IsSwitching, Is.True);
+
+                Tick(12);
+                yield return null;
+                Assert.That(GameObject.Find("ARC-03 Deadline Viewmodel"), Is.Not.Null);
+                Assert.That(_gun.IsSwitching, Is.False);
+            }
+            finally
+            {
+                input.SendMessage("OnApplicationFocus", false);
             }
         }
 
