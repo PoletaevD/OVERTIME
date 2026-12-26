@@ -716,7 +716,16 @@ namespace Overtime
             {
                 var away = clearShot && distance < _preferredRange;
                 var destination = away ? transform.position - heading * (_preferredRange - distance) : target;
-                MoveEnforcer(away ? -heading : heading, destination, clearShot, step);
+                var direction = away ? -heading : heading;
+                if (UsesGoap && _state.Goap.Intent == SecurityIntent.Fire)
+                {
+                    // Hold a usable lane rather than walking out of it and planning immediately back.
+                    _state.EnforcerFollowingPath = false;
+                    var ahead = transform.position + direction * .90f;
+                    if (clearShot && CanWalkFloorRoute(transform.position, ahead) && HasGroundFiringLine(ahead, target))
+                        TryMove(direction, step);
+                }
+                else MoveEnforcer(direction, destination, clearShot, step);
             }
             else
             {

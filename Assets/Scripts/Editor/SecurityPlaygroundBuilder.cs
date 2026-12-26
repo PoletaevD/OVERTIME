@@ -526,7 +526,7 @@ namespace Overtime.Editor
             data.FindProperty("_kind").enumValueIndex = (int)kind;
             data.FindProperty("_attackOrigin").vector3Value = attackOrigin;
             data.FindProperty("_moveRadius").floatValue = heavy ? 0.62f : drone ? 0.80f : 0.48f;
-            data.FindProperty("_moveSpeed").floatValue = heavy ? 2f : turret ? 0f : drone ? 4.5f : 3.5f;
+            data.FindProperty("_moveSpeed").floatValue = heavy ? 3f : turret ? 0f : drone ? 4.5f : 5.25f;
             data.FindProperty("_detectionRange").floatValue = heavy ? 20f : turret ? 25f : drone ? 22f : 18f;
             data.FindProperty("_yawSpeed").floatValue = heavy ? ComplianceEnforcerAssets.YawSpeed : turret ? 500f : drone ? 420f : 320f;
             data.FindProperty("_pitchSpeed").floatValue = heavy ? 160f : turret ? 340f : drone ? 360f : 120f;

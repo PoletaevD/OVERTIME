@@ -8,6 +8,7 @@ namespace Overtime
         // Observations only; never consulted by game logic or added to the rewind snapshots.
         private int _wallReads, _wallScans, _wallBanks, _wallStances, _wallLines;
         private float _wallFloorTime, _wallSurfaceTime;
+        internal SecurityIntent CurrentSecurityIntent => _state.Goap.Intent;
         internal string WallDiagnostic =>
             $"p={transform.position:F2} sees={_state.SeesPlayer} contact={_state.Goap.ContactRemaining:F2} target={_state.Goap.LastContact:F2} intent={_state.Goap.Intent} motion={_state.State} cooldown={_state.Escalation.Replan:F2} floor={_wallFloorTime:F2} wall={_wallSurfaceTime:F2} reads/scans/banks/stances/clear={_wallReads}/{_wallScans}/{_wallBanks}/{_wallStances}/{_wallLines} choices={_state.Goap.SurfaceChoices} rail={_state.Escalation.MagneticRail != null} run={_state.Escalation.RailRun:F2}";
 #endif
@@ -109,8 +110,12 @@ namespace Overtime
             if (plan.Intent == SecurityIntent.Fire && shotHere && loaded &&
                 (!wantsCover || plan.Replan > 0f)) return false;
             if (plan.Intent == SecurityIntent.Reload && !loaded && shotHere) return true;
+            // A timer may refresh costs, but must not move a valid corner underneath a walking actor.
+            var committedFloor = plan.Intent == SecurityIntent.FloorLine &&
+                (plan.LastContact - plan.RouteContact).sqrMagnitude < 1.5f * 1.5f &&
+                (plan.FloorWaypoint - here.position).sqrMagnitude > .0025f;
             if (shotHere && plan.Intent is not (SecurityIntent.Fire or SecurityIntent.Reload) ||
-                plan.Replan <= 0f || plan.Intent == SecurityIntent.Fire ||
+                !committedFloor && plan.Replan <= 0f || plan.Intent == SecurityIntent.Fire ||
                 plan.Intent == SecurityIntent.Reload && loaded)
             {
                 var known = plan.ContactRemaining > 0f ? plan.LastContact : DeploymentPosition;
@@ -122,7 +127,7 @@ namespace Overtime
                 {
                     var ground = _enforcer != null ? _enforcerNavigation : _guardNavigation;
                     if (!mounted && ground != null && ground.TryFiringRoute(here.position, known, _moveRadius,
-                        _geometry, HasGroundFiringLine, CanCrossGround, out waypoint, out var length))
+                        _geometry, HasGroundFiringLine, CanWalkFloorRoute, out waypoint, out var length))
                     {
                         floorEta = length / Mathf.Max(.1f, _moveSpeed);
                     }
@@ -156,7 +161,8 @@ namespace Overtime
                 _wallFloorTime = floorEta;
                 _wallSurfaceTime = surfaceEta;
 #endif
-                var coverOption = wantsCover ? SenseCover(known, role) : default;
+                var approach = Vector3.zero;
+                var coverOption = wantsCover ? SenseCover(known, role, out approach) : default;
                 var coverArrival = coverOption.Exists && (coverOption.Foot - here.position).sqrMagnitude <= CoverArrive * CoverArrive;
                 var coverTime = coverOption.Exists ? coverOption.Seconds : float.PositiveInfinity;
                 var exposedCost = coverOption.Exists ? (cover.Concern > 0f ? 3.0f : 1.65f) : 0f;
@@ -164,9 +170,10 @@ namespace Overtime
                     floorEta, surfaceEta, coverArrival, coverTime, exposedCost);
                 plan.Replan = .25f + (_rewardId & 7) * .028f;
                 plan.FloorWaypoint = waypoint;
+                plan.RouteContact = known;
                 if (plan.Intent is SecurityIntent.ReachCover or SecurityIntent.CoverPress)
                 {
-                    PickCover(coverOption);
+                    PickCover(coverOption, approach);
                     return RunCover(target, step);
                 }
                 if (plan.Intent == SecurityIntent.SurfaceLine)
@@ -174,7 +181,6 @@ namespace Overtime
                     _state.Escalation.MagneticRail = surface;
                     _state.Escalation.RailRun = 0f;
                     _state.Escalation.RailRetreat = false;
-                    plan.RouteContact = known;
                     plan.ApproachBank = (surface[0].Pose.position - here.position).sqrMagnitude > .000001f;
                     if (surface.Banked)
                     {
@@ -214,8 +220,9 @@ namespace Overtime
             var next = transform.position + Vector3.ClampMagnitude(delta, _moveSpeed * step);
             if (delta.sqrMagnitude <= .0025f || !CanCrossGround(transform.position, next) || !TryMove(delta, step))
             {
+                plan.Intent = SecurityIntent.None;
                 plan.Replan = 0f;
-                return false;
+                return true; // Replan on the next tick; a second mover must not undo the turn.
             }
 
             TurnToward(delta, step);
@@ -314,6 +321,24 @@ namespace Overtime
             var range = _stagedEncounter ? 1.35f * _detectionRange : _detectionRange;
             return toTarget.sqrMagnitude <= range * range &&
                 _enforcer.CanFireFrom(pose, target, origin, _state.EnforcerShieldDropped, _geometry);
+        }
+
+        private bool CanWalkFloorRoute(Vector3 from, Vector3 to)
+        {
+            if (_neighbors != null)
+            {
+                var delta = to - from;
+                var length = Mathf.Max(.000001f, delta.sqrMagnitude);
+                foreach (var other in _neighbors)
+                {
+                    if (other == this || !other.EncounterReady || !other.Health.Alive) continue;
+                    var offset = other.transform.position - from;
+                    var t = Mathf.Clamp01(Vector3.Dot(offset, delta) / length);
+                    var clearance = _moveRadius + other._moveRadius;
+                    if (t > 0f && (offset - t * delta).sqrMagnitude < clearance * clearance) return false;
+                }
+            }
+            return CanCrossGround(from, to);
         }
 
         private bool CanCrossGround(Vector3 from, Vector3 to)

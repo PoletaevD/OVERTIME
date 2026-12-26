@@ -331,7 +331,7 @@ MonoBehaviour:
   _attackOrigin: {x: 0, y: 0.36, z: 0}
   _projectileMuzzleOffset: 0
   _moveRadius: 0.48
-  _moveSpeed: 3.5
+  _moveSpeed: 5.25
   _detectionRange: 18
   _reactionSeconds: 0.28
   _yawSpeed: 320

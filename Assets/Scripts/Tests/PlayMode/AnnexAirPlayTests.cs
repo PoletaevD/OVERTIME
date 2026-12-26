@@ -284,7 +284,15 @@ namespace Overtime.Tests
         }
 
         [UnityTest]
-        public IEnumerator HurtGuardChoosesPhysicalCoverWarnsAndFiresAroundItsSide()
+        public IEnumerator HurtGuardChoosesPhysicalCoverWarnsAndFiresAroundItsSide() => CheckDeskCover(false);
+
+        [UnityTest]
+        public IEnumerator HurtGuardCanApproachDeskCoverAroundALowBarrier() => CheckDeskCover(true);
+
+        [UnityTest]
+        public IEnumerator MovingGuardReplansToTheSameCoverWhenTheAisleCloses() => CheckDeskCover(true, true);
+
+        private IEnumerator CheckDeskCover(bool detour, bool closeDuringApproach = false)
         {
             yield return Travel(10, 0, AnnexDuty.Carbon);
             var fixture = new GameObject("Generated cover acceptance");
@@ -315,12 +323,30 @@ namespace Overtime.Tests
                 guard.Capture(0);
                 Assert.That(_director.DamageTarget(guard, guard.Body, 4f, out _).Amount, Is.GreaterThan(0));
 
+                void CloseAisle()
+                {
+                    Surface("Low aisle barrier", new Vector3(-.72f, .34f, .85f), new Vector3(1.42f, .68f, .24f));
+                    Physics.SyncTransforms();
+                }
+                if (detour && !closeDuringApproach) CloseAisle();
+                var walked = 0f;
+                var origin = guard.transform.position;
+                var last = origin;
+                Vector3? firstCover = null;
                 var tells = 0;
                 var shotsAtTell = guard.Attacks;
                 var footAtTell = Vector3.zero;
                 for (var frame = 0; frame < 720 && guard.CoverShots == 0; frame++)
                 {
                     guard.Simulate(dt);
+                    var foot = guard.transform.position;
+                    walked += Vector3.Distance(last, foot);
+                    last = foot;
+                    if (!firstCover.HasValue && guard.ReservedCoverFoot.HasValue)
+                    {
+                        firstCover = guard.ReservedCoverFoot;
+                        if (closeDuringApproach) CloseAisle();
+                    }
                     if (guard.CurrentCoverPhase != CoverPhase.Telegraph) continue;
                     if (tells == 0)
                     {
@@ -333,6 +359,14 @@ namespace Overtime.Tests
 
                 TestContext.WriteLine($"choices {guard.CoverChoices}, tell frames {tells}, shots {guard.CoverShots}, offset {guard.CoverOffset}");
                 Assert.That(guard.ReservedCoverFoot, Is.Not.Null);
+                if (detour)
+                {
+                    Assert.That(guard.ReservedCoverFoot, Is.EqualTo(firstCover), "Keep the committed cover across the detour.");
+                    Assert.That(guard.CoverChoices, Is.EqualTo(1));
+                    var direct = Vector3.Distance(origin, last);
+                    TestContext.WriteLine($"Cover route {walked:F2} m vs straight {direct:F2} m.");
+                    Assert.That(walked, Is.GreaterThan(direct + .15f));
+                }
                 Assert.That(tells, Is.GreaterThan(10));
                 Assert.That(guard.CoverChoices, Is.GreaterThan(0));
                 Assert.That(guard.CoverShots, Is.GreaterThan(0));
@@ -352,6 +386,110 @@ namespace Overtime.Tests
             {
                 Object.Destroy(fixture);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator CampaignHumansUsePlannerAcrossBothDecksWhenPlayerChangesLane()
+        {
+            yield return Travel(10, 0, AnnexDuty.Carbon);
+            _director.ExecutorTestInvulnerable = true;
+            var decks = new HashSet<int>();
+            foreach (var depth in new[] { 0, 1, 10 })
+            {
+                Assert.That(_route.DebugTravelCampaign(depth, 0), Is.True);
+                var until = Time.realtimeSinceStartup + 15f;
+                while (_route.Transferring && Time.realtimeSinceStartup < until) yield return null;
+                var room = _route.ActiveRoom.transform;
+                _player.PlaceAt(room.TransformPoint(0f, .89f, 4.15f), room.rotation);
+                Physics.SyncTransforms();
+                _director.Advance(0d, default);
+                Assert.That(_route.Current.State, Is.EqualTo(EncounterState.Active));
+                var members = _route.Current.Enemies.Where(e => e.EncounterReady && e.Duty == AnnexDuty.None &&
+                    e.Kind is SecurityEnemyKind.Guard or SecurityEnemyKind.Enforcer).ToArray();
+                var start = members.Select(e => e.transform.position).ToArray();
+                var intents = new HashSet<SecurityIntent>();
+                var sample = start.ToArray();
+                var lastDirection = new Vector3[members.Length];
+                var legLength = new float[members.Length];
+                var distance = new float[members.Length];
+                var shortReversals = new int[members.Length];
+                var trace = new List<string>();
+                for (int tick = 0; tick < 600; tick++)
+                {
+                    if (tick == 250)
+                    {
+                        _player.PlaceAt(room.TransformPoint(1.6f, .89f, 5.2f), room.rotation);
+                        Physics.SyncTransforms();
+                    }
+                    Tick();
+                    for (int i = 0; i < members.Length; i++)
+                    {
+                        var e = members[i];
+                        intents.Add(e.CurrentSecurityIntent);
+                        if (tick % 12 != 11) continue;
+                        var pos = e.transform.position;
+                        var stride = pos - sample[i];
+                        sample[i] = pos;
+                        if (stride.sqrMagnitude > .0004f)
+                        {
+                            distance[i] += stride.magnitude;
+                            if (Vector3.Dot(lastDirection[i], stride.normalized) < -.5f)
+                            {
+                                if (legLength[i] < .8f) shortReversals[i]++;
+                                legLength[i] = 0f;
+                            }
+                            legLength[i] += stride.magnitude;
+                            lastDirection[i] = stride.normalized;
+                        }
+                        if (tick % 60 == 59)
+                        {
+                            var local = room.InverseTransformPoint(pos);
+                            trace.Add($"{tick}:{i} ({local.x:F2},{local.z:F2}) {e.CurrentSecurityIntent}");
+                        }
+                    }
+                }
+                TestContext.WriteLine($"{_route.CurrentNode.Room.Id}/{_route.CurrentNode.Variant}: {members.Length} active humans, intents={string.Join(",", intents)}. {string.Join("; ", trace)}");
+                for (int i = 0; i < members.Length; i++)
+                {
+                    TestContext.WriteLine($"Actor {i} {members[i].Kind}: route {distance[i]:F2} m, short reversals {shortReversals[i]}, shots {members[i].Attacks}.");
+                    Assert.That(shortReversals[i], Is.LessThan(2), "Do not repeatedly pace between adjacent points.");
+                    Assert.That(distance[i] > 1f || members[i].Attacks > 0, Is.True, "An active actor must move or engage.");
+                }
+                if (members.Length == 0) continue;
+                Assert.That(intents, Does.Contain(SecurityIntent.Fire));
+                Assert.That(members.Max(e => e.Attacks), Is.Positive);
+                decks.Add(_route.CurrentNode.Deck);
+            }
+            Assert.That(decks, Is.EquivalentTo(new[] { 1, 2 }));
+        }
+
+        [UnityTest]
+        public IEnumerator HumanLocomotionUsesFasterCampaignSpeedsWithoutSpeedingDrones()
+        {
+            yield return Travel(10, 0, AnnexDuty.Carbon);
+            var fixture = new GameObject("Isolated movement lane");
+            try
+            {
+                var advance = typeof(SecurityEnemy).GetMethod("TryMove", System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic);
+                foreach (var (asset, expected) in new[] { ("Security Unit", 5.25f), ("Compliance Enforcer", 3f),
+                    ("Surveillance Drone", 4.5f) })
+                {
+                    var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Prefabs/Security/{asset}.prefab");
+                    var start = new Vector3(145f, 20f, 150f);
+                    var actor = Object.Instantiate(prefab, start, Quaternion.identity, fixture.transform).GetComponent<SecurityEnemy>();
+                    actor.BindEncounter(_director, _director.PlayerProjectiles, 493015, System.Array.Empty<Transform>(), Vector3.one * 10);
+                    actor.Initialize(4);
+                    const float dt = 1f / 60f;
+                    for (int tick = 0; tick < 60; tick++)
+                        Assert.That(advance.Invoke(actor, new object[] { Vector3.forward, dt }), Is.True);
+                    var distance = Vector3.Distance(start, actor.transform.position);
+                    TestContext.WriteLine($"{asset}: {distance:F3} metres in one simulation second.");
+                    Assert.That(distance, Is.EqualTo(expected).Within(.002f), asset);
+                    actor.gameObject.SetActive(false);
+                }
+            }
+            finally { Object.Destroy(fixture); }
         }
 
         [UnityTest]

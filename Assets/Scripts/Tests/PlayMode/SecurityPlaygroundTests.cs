@@ -589,11 +589,19 @@ namespace Overtime.Tests
         {
             Isolate(_guard);
             var position = _guard.transform.position;
-            Tick(90);
+            var positions = new Dictionary<long, Vector3> { [_director.WorldTimeline.Cursor] = position };
+            for (var tick = 0; tick < 90; tick++)
+            {
+                Tick(1);
+                positions[_director.WorldTimeline.Cursor] = _guard.transform.position;
+            }
             Assert.That(_guard.transform.position, Is.Not.EqualTo(position));
+            var latest = _director.WorldTimeline.Cursor;
             MovePlayer(s_guardLane);
             Tick(35, TemporalMode.Override);
-            Assert.That(Vector3.Distance(_guard.transform.position, position), Is.LessThan(0.65f));
+            Assert.That(_director.WorldTimeline.Cursor, Is.LessThan(latest));
+            Assert.That(_guard.transform.position, Is.EqualTo(positions[_director.WorldTimeline.Cursor]),
+                "Rewind must restore the actual recorded pose regardless of patrol speed.");
             Assert.That(_guard.SeesPlayer, Is.False);
             Assert.That(_pool.Generation, Is.Zero);
             MovePlayer(s_guardLane);

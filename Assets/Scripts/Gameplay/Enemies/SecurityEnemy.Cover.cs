@@ -28,6 +28,7 @@ namespace Overtime
     {
         internal SecurityCoverOption Choice;
         internal CoverPhase Phase;
+        internal Vector3 Waypoint;
         internal float Concern;
         internal float ProbeDelay;
         internal float Timer;
@@ -148,11 +149,13 @@ namespace Overtime
                     _weakPoint.transform.parent.InverseTransformVector(offset * .94f);
         }
 
-        private SecurityCoverOption SenseCover(Vector3 target, SecurityRole role)
+        private SecurityCoverOption SenseCover(Vector3 target, SecurityRole role, out Vector3 first)
         {
+            first = default;
             if (_coverUpper == null || _state.Cover.ProbeDelay > 0f) return default;
             _state.Cover.ProbeDelay = .54f + (_rewardId & 7) * .047f;
             var position = transform.position;
+            var speed = Mathf.Max(.1f, _moveSpeed);
             var up = IsMagneticallyMounted ? transform.up : Vector3.up;
             var count = Physics.OverlapSphereNonAlloc(position, CoverRadius, s_coverHits, _geometry, QueryTriggerInteraction.Ignore);
             var best = default(SecurityCoverOption);
@@ -184,13 +187,17 @@ namespace Overtime
                     var path = foot - position;
                     if (path.sqrMagnitude > CoverRadius * CoverRadius || (_tactics?.IsTaken(this, foot) ?? false)) continue;
                     var stance = new SecurityCoverOption(blocker, foot, displace, up, 0f);
-                    if (!PeekIsUseful(stance, target) || !PeekFootCanReach(position, foot, up)) continue;
+                    if (!PeekIsUseful(stance, target)) continue;
 
                     var angle = Vector3.Angle(Vector3.ProjectOnPlane(position - target, up), Vector3.ProjectOnPlane(foot - target, up));
                     if (role == SecurityRole.Reposition && _state.Cover.Concern <= 0f && angle < 13f) continue;
-                    var cost = path.magnitude / Mathf.Max(.1f, _moveSpeed) + TacticalRangePenalty(Vector3.Distance(foot, target)) +
+                    var overhead = TacticalRangePenalty(Vector3.Distance(foot, target)) +
                         (role == SecurityRole.Reposition ? Mathf.Lerp(.55f, 0f, Mathf.InverseLerp(13f, 70f, angle)) : 0f);
+                    if (overhead + path.magnitude / speed >= bestCost ||
+                        !TryCoverRoute(position, stance, out var waypoint, out var distance)) continue;
+                    var cost = overhead + distance / speed;
                     if (cost >= bestCost) continue;
+                    first = waypoint;
                     bestCost = cost;
                     best = new SecurityCoverOption(blocker, foot, displace, up, cost);
                 }
@@ -237,12 +244,34 @@ namespace Overtime
             return true;
         }
 
-        private void PickCover(in SecurityCoverOption option)
+        private bool TryCoverRoute(Vector3 from, in SecurityCoverOption option, out Vector3 waypoint, out float length)
+        {
+            var foot = option.Foot;
+            waypoint = foot;
+            length = Vector3.Distance(from, foot);
+            if (length <= CoverArrive) return true;
+            if (Vector3.Dot(option.Up, Vector3.up) < .96f) return PeekFootCanReach(from, foot, option.Up);
+            if (CanWalkFloorRoute(from, foot)) return true;
+
+            var tail = 0f;
+            bool LastLeg(Vector3 corner, Vector3 end)
+            {
+                tail = Vector3.Distance(corner, end);
+                return tail <= 1.1f && (tail <= .01f || CanWalkFloorRoute(corner, end));
+            }
+            if (!_guardNavigation.TryFiringRoute(from, foot, _moveRadius, _geometry,
+                    LastLeg, CanWalkFloorRoute, out waypoint, out length)) return false;
+            length += tail;
+            return true;
+        }
+
+        private void PickCover(in SecurityCoverOption option, Vector3 waypoint)
         {
             ref var state = ref _state.Cover;
             if (!state.Choice.Exists || (state.Choice.Foot - option.Foot).sqrMagnitude > .03f)
                 state.Picks++;
             state.Choice = option;
+            state.Waypoint = waypoint;
             state.Phase = CoverPhase.Approach;
             state.Timer = 0f;
         }
@@ -297,9 +326,17 @@ namespace Overtime
                     }
                     else
                     {
-                        var move = Vector3.ClampMagnitude(delta, _moveSpeed * step);
-                        if (!PeekFootCanReach(transform.position, transform.position + move * Mathf.Min(6f, delta.magnitude / move.magnitude), option.Up) ||
-                            MovesIntoNeighbor(transform.position, transform.position + move))
+                        var position = transform.position;
+                        var leg = state.Waypoint - position;
+                        var next = position + Vector3.ClampMagnitude(leg, _moveSpeed * step * 6f);
+                        if (leg.sqrMagnitude <= CoverArrive * CoverArrive || !PeekFootCanReach(position, next, option.Up) ||
+                            MovesIntoNeighbor(position, next))
+                        {
+                            if (!TryCoverRoute(position, option, out state.Waypoint, out _)) { CoverAbort(); return false; }
+                            leg = state.Waypoint - position;
+                        }
+                        var move = Vector3.ClampMagnitude(leg, _moveSpeed * step);
+                        if (MovesIntoNeighbor(position, position + move))
                         {
                             CoverAbort();
                             return false;
@@ -310,9 +347,9 @@ namespace Overtime
                         }
                         else
                         {
-                            transform.SetPositionAndRotation(transform.position + move, Quaternion.LookRotation(delta, option.Up));
+                            transform.SetPositionAndRotation(transform.position + move, Quaternion.LookRotation(leg, option.Up));
                         }
-                        TurnToward(delta, step);
+                        TurnToward(leg, step);
                         _state.State = SecurityEnemyState.Moving;
                     }
                     return true;
