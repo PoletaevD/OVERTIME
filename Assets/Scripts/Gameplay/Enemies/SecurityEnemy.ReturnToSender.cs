@@ -8,7 +8,8 @@ namespace Overtime
         internal const float ReturnToSenderLead = .96f;
         internal const float ReturnToSenderRadius = 2.35f;
         private const float SenderReach = 7.4f;
-        private const float SenderFlightScale = 3f;
+        // Return to Sender is a second-deck-only role. Scale travel, not its warning clock.
+        private const float SenderFlightScale = 6f;
         internal const float SenderDashSpeed = 8.6f * SenderFlightScale;
         private const int SenderDamage = 30;
 
@@ -77,7 +78,7 @@ namespace Overtime
             var origin = transform.position;
             var up = player.transform.up;
             var delta = target - origin;
-            _state.SeesPlayer = !Physics.Linecast(origin, target, _geometry, QueryTriggerInteraction.Ignore);
+            _state.SeesPlayer = InsideSenderArena(target) && !Physics.Linecast(origin, target, _geometry, QueryTriggerInteraction.Ignore);
 
             if (_state.State == SecurityEnemyState.Aiming)
             {
@@ -146,7 +147,7 @@ namespace Overtime
             }
 
             _state.State = SecurityEnemyState.Moving;
-            if (!_state.SeesPlayer && !KnowsActivePlayer)
+            if (!_state.SeesPlayer)
             {
                 OrientDrone(PatrolDrone(step, SenderFlightScale), step);
                 return;
@@ -160,6 +161,20 @@ namespace Overtime
                 _moveSpeed * SenderFlightScale);
             FlyDrone(desired, step, SenderFlightScale);
             OrientDrone(delta, step, target);
+        }
+
+        // Surveillance sockets can have missing or coincident patrol points. Fly a local
+        // circuit instead; its waypoint and velocity already rewind with AiState.
+        private Vector3 SenderPatrolPoint(int waypoint)
+        {
+            var offset = ((waypoint + (_rewardId & 3)) % 4) switch
+            {
+                0 => new Vector3(3.2f, .35f, 0f),
+                1 => new Vector3(0f, .85f, 2.6f),
+                2 => new Vector3(-3.2f, .35f, 0f),
+                _ => new Vector3(0f, .10f, -2.6f)
+            };
+            return DeploymentPosition + _senderArena.transform.rotation * offset;
         }
 
         private bool InsideSenderArena(Vector3 point)

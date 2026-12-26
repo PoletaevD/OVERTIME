@@ -129,10 +129,67 @@ namespace Overtime.Tests
             Assert.That(roster.Length, Is.EqualTo(countBefore));
             Assert.That(roster.Count(enemy => enemy.IsReturnToSender), Is.EqualTo(1));
             var sender = roster.Single(enemy => enemy.IsReturnToSender);
+            Assert.That(sender.Health.Maximum, Is.EqualTo(140), "The explosive role, not the shared surveillance prefab, gets the larger hull.");
+            Assert.That(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Security/Surveillance Drone.prefab")
+                .GetComponent<SecurityEnemy>().Health.Maximum, Is.EqualTo(45));
             Assert.That(sender.Kind, Is.EqualTo(SecurityEnemyKind.Drone));
             Assert.That(sender.Duty, Is.EqualTo(AnnexDuty.None));
             Assert.That(sender.Order, Is.EqualTo(FieldOrder.Standard));
             Assert.That(roster.Count(enemy => enemy.Duty is AnnexDuty.Carbon or AnnexDuty.Surety), Is.EqualTo(1));
+
+            var encounter = _route.Current;
+            var arena = encounter.CombatZone.bounds;
+            _player.PlaceAt(arena.center, Quaternion.identity);
+            encounter.Advance(_director, _player, _route);
+            encounter.DebugReleaseAll();
+            Assert.That(encounter.State, Is.EqualTo(EncounterState.Active));
+            Assert.That(sender.EncounterReady, Is.True);
+            _player.PlaceAt(arena.center + Vector3.up * (arena.extents.y + 5f), Quaternion.identity);
+            Physics.SyncTransforms();
+            var path = 0f;
+            for (var sample = 0; sample < 20; sample++)
+            {
+                var previous = sender.transform.position;
+                Tick(sender, 12);
+                path += Vector3.Distance(previous, sender.transform.position);
+                Assert.That(arena.Contains(sender.transform.position), Is.True);
+                Assert.That(sender.SeesPlayer, Is.False);
+                Assert.That(sender.Attacks, Is.Zero);
+            }
+            TestContext.WriteLine($"Hidden patrol in {encounter.RoomName}: {path:F2} m over 2 s; HP {sender.Health.Maximum}.");
+            Assert.That(path, Is.GreaterThan(2f));
+
+        }
+
+        [UnityTest]
+        public IEnumerator HiddenSenderPatrolsWithoutMarkersAndReplaysTheSameFlight()
+        {
+            var sender = Deploy();
+            var blocker = BlockSenderLane().GetComponent<BoxCollider>();
+            blocker.size = new Vector3(30f, 16f, .12f);
+            PlacePlayer(0f, 7.5f);
+            var zone = _fixture.GetComponent<BoxCollider>();
+            var start = sender.transform.position;
+            sender.Capture(0);
+            var path = 0f;
+            for (var sample = 0; sample < 16; sample++)
+            {
+                var previous = sender.transform.position;
+                Tick(sender, 12);
+                path += Vector3.Distance(previous, sender.transform.position);
+                Assert.That(zone.bounds.Contains(sender.transform.position), Is.True);
+                Assert.That(sender.SeesPlayer, Is.False);
+            }
+
+            var end = sender.transform.position;
+            Assert.That(path, Is.GreaterThan(2f), "Not a stationary hover while the player is unseen.");
+            Assert.That(_warnings, Is.Zero);
+            Assert.That(sender.Attacks, Is.Zero);
+            sender.Restore(0);
+            Assert.That(Vector3.Distance(sender.transform.position, start), Is.LessThan(.001f));
+            Tick(sender, 16 * 12);
+            Assert.That(Vector3.Distance(sender.transform.position, end), Is.LessThan(.002f));
+            yield return null;
         }
 
         [UnityTest]
@@ -210,7 +267,7 @@ namespace Overtime.Tests
         }
 
         [UnityTest]
-        public IEnumerator MeasuredCommitMovesThreeTimesThePreviousDistancePerTick()
+        public IEnumerator SecondFloorCommitMovesTwiceThePreviousDistancePerTick()
         {
             var sender = Deploy();
             WindUp(sender);
@@ -219,7 +276,7 @@ namespace Overtime.Tests
             Tick(sender, 4);
             Assert.That(sender.State, Is.EqualTo(SecurityEnemyState.Attacking));
             Assert.That(Vector3.Distance(start, sender.transform.position),
-                Is.EqualTo(4f * 8.6f * 3f * (float)TemporalTimeline.TickDuration).Within(.002f));
+                Is.EqualTo(4f * 25.8f * 2f * (float)TemporalTimeline.TickDuration).Within(.002f));
             yield return null;
         }
 

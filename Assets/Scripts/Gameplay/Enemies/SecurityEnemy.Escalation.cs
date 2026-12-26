@@ -50,11 +50,12 @@ namespace Overtime
                 _baseCampaignMaximum = _health.Maximum;
             }
 
-            var bonus = Mathf.RoundToInt(_baseCampaignMaximum * Mathf.Max(0f, _campaignHealthScale - 1f));
-            _health.SetMaximumBonus(bonus);
+            var chassisMaximum = _baseCampaignMaximum + Mathf.RoundToInt(_baseCampaignMaximum * Mathf.Max(0f, _campaignHealthScale - 1f));
+            var roleMaximum = IsReturnToSender ? Mathf.RoundToInt(chassisMaximum * 2.5f) : chassisMaximum;
+            _health.SetMaximumBonus(roleMaximum - _baseCampaignMaximum);
             _activeDamageScale = Mathf.Max(1f, _campaignDamageScale);
             _shieldCapacity = room.AllowsEnemyShields && EligibleForAblation && RollEscalation(seed, room.Id, _rewardId, 0xD6E8FEB9u) < _campaignShieldChance
-                ? Mathf.Max(1, Mathf.RoundToInt(_health.Maximum * _campaignShieldRatio)) : 0f;
+                ? Mathf.Max(1, Mathf.RoundToInt(chassisMaximum * _campaignShieldRatio)) : 0f;
             var builtForTravel = Kind == SecurityEnemyKind.Enforcer ? _enforcer != null && _shield is BoxCollider : _presentation?.GuardRig != null;
             _magneticLocomotion = CanGrantMagnetic(room.Deck, Kind, Duty) && builtForTravel &&
                 RollEscalation(seed, room.Id, _rewardId, 0xA0761D65u) <

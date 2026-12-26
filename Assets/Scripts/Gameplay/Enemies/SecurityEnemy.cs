@@ -1513,21 +1513,24 @@ namespace Overtime
 
         private Vector3 PatrolDrone(float step, float speedScale = 1f)
         {
-            if (_patrol.Length == 0)
+            var localCircuit = IsReturnToSender;
+            var count = localCircuit ? 4 : _patrol.Length;
+            if (count == 0)
             {
                 FlyDrone(Vector3.zero, step, speedScale);
                 return Vector3.zero;
             }
 
-            var delta = LimitFlight(_patrol[_state.Waypoint].position - transform.position);
+            Vector3 Waypoint() => localCircuit ? SenderPatrolPoint(_state.Waypoint) : _patrol[_state.Waypoint].position;
+            var delta = LimitFlight(Waypoint() - transform.position);
             if (delta.sqrMagnitude < 0.09f || _state.DronePatrolBlocked >= 0.8f)
             {
-                _state.Waypoint = (_state.Waypoint + 1) % _patrol.Length;
+                _state.Waypoint = (_state.Waypoint + 1) % count;
                 _state.DronePatrolBlocked = 0f;
-                delta = LimitFlight(_patrol[_state.Waypoint].position - transform.position);
+                delta = LimitFlight(Waypoint() - transform.position);
             }
 
-            var moved = FlyDrone(Vector3.ClampMagnitude(delta * 2f, _moveSpeed * speedScale), step, speedScale);
+            var moved = FlyDrone(Vector3.ClampMagnitude(delta * (IsReturnToSender ? 4f : 2f), _moveSpeed * speedScale), step, speedScale);
             _state.DronePatrolBlocked = moved ? 0f : _state.DronePatrolBlocked + step;
             return _state.DroneVelocity;
         }
@@ -1601,6 +1604,11 @@ namespace Overtime
 
         private Vector3 LimitFlight(Vector3 delta)
         {
+            // Surveillance sockets in generated rooms can leash a drone to just 1.25 m.
+            // A Sender patrols the room, not that socket cube. Geometry checks still apply.
+            if (_senderArena != null)
+                return _senderArena.ClosestPoint(transform.position + delta) - transform.position;
+
             var anchor = DeploymentPosition;
             var candidate = transform.position + delta - anchor;
             candidate.x = Mathf.Clamp(candidate.x, -_flightHalfExtents.x, _flightHalfExtents.x);
