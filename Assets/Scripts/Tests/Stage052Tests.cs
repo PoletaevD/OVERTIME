@@ -111,7 +111,7 @@ namespace Overtime.Tests
                 (UpgradeId.LastResort, UpgradeRarity.Legendary, new[] {1f}),
                 (UpgradeId.SwapShot, UpgradeRarity.Rare, new[] {.20f, .30f, .40f}),
                 (UpgradeId.KnifeShield, UpgradeRarity.Rare, new[] {30f, 40f, 50f}),
-                (UpgradeId.FastSwitch, UpgradeRarity.Common, new[] {.20f, .35f, .50f})
+                (UpgradeId.FastSwitch, UpgradeRarity.Common, new[] {.50f, 1f, 2f})
             };
             for (var i = 0; i < (int)UpgradeId.Ricochet; i++)
             {

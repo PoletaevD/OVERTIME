@@ -80,9 +80,9 @@ namespace Overtime.Tests
         }
 
         [TestCase(0, 0.3d, 18, 36)]
-        [TestCase(1, 0.25d, 15, 30)]
-        [TestCase(2, 0.3d / 1.35d, 14, 27)]
-        [TestCase(3, 0.2d, 12, 24)]
+        [TestCase(1, 0.2d, 12, 24)]
+        [TestCase(2, 0.15d, 9, 18)]
+        [TestCase(3, 0.1d, 6, 12)]
         public void FastSwitchSpeedsUpBothSlotsAndKeepsFireLockedUntilComplete(int rank, double duration, int midpoint, int ticks)
         {
             Equip(0);
@@ -119,18 +119,18 @@ namespace Overtime.Tests
             var switches = 0;
             _gun.SwitchStarted += () => switches++;
             Tick(1, selection: WeaponSlotInput.Secondary);
-            Tick(8);
+            Tick(4);
             var progress = _gun.SwitchProgress;
             var remaining = _gun.Capture().SwitchRemaining;
-            Tick(16);
+            Tick(8);
             Assert.That(_gun.ActiveSlot, Is.EqualTo(1));
             Assert.That(_gun.IsSwitching, Is.False);
 
-            RewindRecordedTicks(16, (TemporalMode)mode);
+            RewindRecordedTicks(8, (TemporalMode)mode);
             Assert.That(_gun.ActiveSlot, Is.Zero);
             Assert.That(_gun.SwitchProgress, Is.EqualTo(progress));
             Assert.That(_gun.Capture().SwitchRemaining, Is.EqualTo(remaining));
-            Tick(15);
+            Tick(7);
             Assert.That(_gun.ActiveSlot, Is.EqualTo(1));
             Assert.That(_gun.IsSwitching, Is.True);
             Tick(1);
@@ -154,7 +154,7 @@ namespace Overtime.Tests
                 InputSystem.Update();
                 Assert.That(input.WeaponSelection, Is.EqualTo(WeaponSlotInput.Toggle));
                 Tick(1, selection: input.WeaponSelection);
-                Tick(11);
+                Tick(5);
                 yield return null;
                 Assert.That(GameObject.Find("ARC-03 Deadline Viewmodel"), Is.Null);
 
@@ -163,7 +163,7 @@ namespace Overtime.Tests
                 Assert.That(GameObject.Find("ARC-03 Deadline Viewmodel"), Is.Not.Null);
                 Assert.That(_gun.IsSwitching, Is.True);
 
-                Tick(12);
+                Tick(6);
                 yield return null;
                 Assert.That(GameObject.Find("ARC-03 Deadline Viewmodel"), Is.Not.Null);
                 Assert.That(_gun.IsSwitching, Is.False);

@@ -117,14 +117,14 @@ namespace Overtime.Tests
             card.Present(perk, build, 0, 1, true);
             Assert.That(Has("FAST TRACK"), Is.True);
             Assert.That(Has("Switch between equipped weapons faster."), Is.True);
-            Assert.That(Has("+20%"), Is.True);
+            Assert.That(Has("+50%"), Is.True);
             Assert.That(card.GetComponentsInChildren<Image>(true).Any(image => image.enabled && image.sprite == perk.Icon), Is.True);
             Assert.That(_run.DebugGrant(perk), Is.True);
             card.Present(perk, build, 0, 1, true);
-            Assert.That(Has("+35%"), Is.True);
+            Assert.That(Has("+100%"), Is.True);
             Assert.That(_run.DebugGrant(perk), Is.True);
             card.Present(perk, build, 0, 1, true);
-            Assert.That(Has("+50%"), Is.True);
+            Assert.That(Has("+200%"), Is.True);
         }
 
         [Test] public void BonusStampOnlyAppearsOnChoiceThatActuallyAwardsNewPerk()
