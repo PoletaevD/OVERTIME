@@ -295,6 +295,23 @@ namespace Overtime.Tests
             Assert.That(Vector3.Distance(_guard.transform.position, start), Is.GreaterThan(0.1f));
         }
 
+        [Test]
+        [Category("HostileFlightBalance")]
+        public void GuardBoltKeepsItsOwnFlightSpeed()
+        {
+            Isolate(_guard);
+            MovePlayer(s_guardLane);
+            TickUntil(() => _guard.Attacks > 0, 120);
+            var bolt = _pool.transform.GetChild(0);
+            Assert.That(bolt.gameObject.activeSelf, Is.True);
+            var launch = bolt.position;
+            Tick(6);
+            Assert.That(bolt.gameObject.activeSelf, Is.True);
+            var speed = Vector3.Distance(launch, bolt.position) / (6f * (float)Step);
+            TestContext.WriteLine($"Security Unit bolt speed: {speed:F3} m/s");
+            Assert.That(speed, Is.EqualTo(16f).Within(.02f));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void DroneAcquiresAWallOrCeilingTargetAndFires(bool ceiling)

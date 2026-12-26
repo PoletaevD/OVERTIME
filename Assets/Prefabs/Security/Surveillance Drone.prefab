@@ -1039,7 +1039,7 @@ MonoBehaviour:
   _lockedSeconds: 0.35
   _beamSeconds: 0.12
   _damage: 13
-  _projectileSpeed: 9
+  _projectileSpeed: 13.5
   _projectileLifetime: 2.6
   _projectileRadius: 0.19
 --- !u!65 &5513432196984604616

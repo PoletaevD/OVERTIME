@@ -51,6 +51,52 @@ namespace Overtime.Tests
         [UnityTest]
         public IEnumerator OpeningSecondaryScreeningIsSmallerAndUnshielded() => CheckOpeningEncounter(6, 1, 4);
 
+        [UnityTest]
+        [Category("HostileFlightBalance")]
+        public IEnumerator CheckpointDroneBoltTravelsAtNewSpeedAndRewindsBeforeImpact()
+        {
+            yield return RestartOpening(1);
+            _player.CameraRig.ReducedMotion = false;
+            _director.ExecutorTestInvulnerable = false;
+            var room = _route.Current;
+            WalkTo(_route.ActiveRoom.transform.TransformPoint(0f, .89f, 4.15f));
+            Assert.That(room.State, Is.EqualTo(EncounterState.Active));
+            var drone = room.Enemies.Single(enemy => enemy.Kind == SecurityEnemyKind.Drone);
+            foreach (var enemy in room.Enemies.Where(enemy => enemy != drone))
+                enemy.SetEncounterReady(false);
+
+            var pool = _route.EnemyProjectiles;
+            for (var n = 0; n < 360 && drone.Attacks == 0; n++) Frames(1);
+            Assert.That(drone.SeesPlayer, Is.True);
+            Assert.That(drone.Attacks, Is.EqualTo(1));
+            Assert.That(pool.ActiveCount, Is.EqualTo(1));
+            var bolt = pool.transform.Cast<Transform>().Single(child => child.gameObject.activeSelf);
+            var launch = bolt.position;
+            var healthBeforeShot = _player.Combat.Health.Current;
+            Frames(6);
+            var afterSixTicks = bolt.position;
+            var actualSpeed = Vector3.Distance(launch, afterSixTicks) / (6f * (float)Tick);
+            TestContext.WriteLine($"Checkpoint Drone bolt speed: {actualSpeed:F3} m/s");
+            Assert.That(actualSpeed, Is.EqualTo(13.5f).Within(.02f));
+            Assert.That(bolt.GetComponent<LineRenderer>().enabled, Is.True);
+            Assert.That(_player.Combat.Health.Current, Is.EqualTo(healthBeforeShot));
+
+            var selection = new TemporalSelection();
+            selection.Press(TemporalMode.Override);
+            _director.Energy.Recharge();
+            var rewind = new TemporalInput(default, default, false, false, false, selection);
+            for (var n = 0; n < 10 && _director.WorldTimeline.Cursor > 0 &&
+                Vector3.Distance(launch, bolt.position) > .001f; n++)
+                Frames(1, rewind);
+            Assert.That(bolt.gameObject.activeSelf, Is.True);
+            Assert.That(Vector3.Distance(launch, bolt.position), Is.LessThan(.001f));
+            Frames(6);
+            Assert.That(Vector3.Distance(afterSixTicks, bolt.position), Is.LessThan(.001f));
+
+            for (var n = 0; n < 160 && _player.Combat.Health.Current == healthBeforeShot; n++) Frames(1);
+            Assert.That(_player.Combat.Health.Current, Is.EqualTo(healthBeforeShot - 16), "Checkpoint damage still includes campaign scaling.");
+        }
+
         private IEnumerator CheckOpeningEncounter(int seed, int branch, int expectedCount)
         {
             yield return RestartOpening(seed);

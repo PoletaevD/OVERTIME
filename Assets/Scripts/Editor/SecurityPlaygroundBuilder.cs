@@ -533,7 +533,7 @@ namespace Overtime.Editor
             data.FindProperty("_damage").intValue = heavy ? 18 : turret ? 30 : drone ? 13 : 8;
             data.FindProperty("_burstSize").intValue = drone || heavy ? 1 : 3;
             data.FindProperty("_cooldownSeconds").floatValue = heavy ? 1.8f : turret ? 2.2f : drone ? 1.65f : 1.3f;
-            data.FindProperty("_projectileSpeed").floatValue = heavy ? 10f : drone ? 9f : 16f;
+            data.FindProperty("_projectileSpeed").floatValue = heavy ? 10f : drone ? 13.5f : 16f;
             data.FindProperty("_projectileRadius").floatValue = heavy ? 0.24f : drone ? 0.19f : 0.13f;
             data.FindProperty("_projectileLifetime").floatValue = heavy ? 2.7f : drone ? 2.6f : 2.2f;
             data.FindProperty("_flightHalfExtents").vector3Value = new Vector3(5.35f, 2.12f, 12f);
