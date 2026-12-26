@@ -15,19 +15,20 @@ MonoBehaviour:
   _id: 14
   _type: 3
   _displayName: SEVERANCE / MK II
-  _description: A focused chrono bolt arrests one live target on impact. Six cells; no ricochet.
+  _description: A focused chrono bolt arrests one live target on impact. Six cells;
+    no ricochet.
   _icon: {fileID: 21300000, guid: fa49846ffb10451dade08cf3ff1e8f74, type: 3}
   _viewmodel: {fileID: 0}
   _tuning:
-    _roundsPerMinute: 72
-    _postShotDelay: 0.83
-    _actionCycle: 0.57
+    _roundsPerMinute: 144
+    _postShotDelay: 0.415
+    _actionCycle: 0.285
     _magazine: 6
     _reserve: 16
     _magazinePerLevel: 1
     _roomReserve: 4
     _damage: 72
-    _reload: 2.42
+    _reload: 1.21
     _speed: 88
     _radius: 0.059
     _lifetime: 1.2
@@ -37,13 +38,13 @@ MonoBehaviour:
     _charge: 0
     _targets: 1
     _penetrationRetention: 0.74
-    _muzzle: {x: 0.30, y: -0.215, z: 0.92}
+    _muzzle: {x: 0.3, y: -0.215, z: 0.92}
   _cameraRecoil:
     _vertical: 6.8
     _horizontal: 0.55
     _verticalVariation: 0.08
     _duration: 0.061
-    _sustainedPerShot: 0.0
+    _sustainedPerShot: 0
     _maximumMultiplier: 1.31
     _pattern:
     - {x: -0.11, y: -0.2}

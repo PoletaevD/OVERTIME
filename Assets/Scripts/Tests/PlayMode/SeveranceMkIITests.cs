@@ -28,8 +28,8 @@ namespace Overtime.Tests
             Assert.That(rail, Is.Not.Null);
             Assert.That(chrono.Tuning.Damage, Is.GreaterThan(disk.Tuning.Damage));
             Assert.That(chrono.Tuning.Damage, Is.LessThan(rail.Tuning.Damage));
-            Assert.That(chrono.Tuning.Reload, Is.GreaterThan(disk.Tuning.Reload));
-            Assert.That(chrono.Tuning.Interval, Is.GreaterThan(disk.Tuning.Interval * 2d));
+            Assert.That(chrono.Tuning.Reload, Is.LessThan(disk.Tuning.Reload));
+            Assert.That(chrono.Tuning.Interval, Is.GreaterThan(disk.Tuning.Interval));
             Assert.That(chrono.Tuning.Targets, Is.EqualTo(1));
             Assert.That(chrono.Tuning.Magazine, Is.EqualTo(6));
             Assert.That(chrono.GameplayRecoil.Impulse(0).y, Is.InRange(6f, 7.3f));
@@ -117,6 +117,66 @@ namespace Overtime.Tests
                     UnityEngine.Object.DestroyImmediate(host);
                 }
             }
+        }
+
+        private static readonly bool[] s_revolverCases = { true, false };
+
+        [UnityTest]
+        public IEnumerator RealTriggerAndReloadHonorArsenalTiming([ValueSource(nameof(s_revolverCases))] bool revolver)
+        {
+            yield return SceneManager.LoadSceneAsync("Security Route Stage 05B");
+            yield return null;
+            var route = Object.FindAnyObjectByType<SectorRoute>();
+            var director = Object.FindAnyObjectByType<TemporalDirector>();
+            director.ControlledPlayer.enabled = false;
+            director.ExecutorTestInvulnerable = true;
+            var id = revolver ? WeaponId.SeveranceMkII : WeaponId.Compliance;
+            Assert.That(route.DebugLootWeapon(id, WeaponRarity.Common, 0, 17051, true), Is.True);
+            yield return null;
+            yield return null;
+            var gun = route.Weapon;
+            Assert.That(gun.ActiveDefinition.Id, Is.EqualTo(id));
+
+            void Tick(bool fire = false, bool reload = false) =>
+                director.Advance(Step, new TemporalInput(default, default, false, false, fire, default,
+                    fireHeld: fire, reloadPressed: reload));
+
+            var magazine = gun.Magazine;
+            var generation = director.PlayerProjectiles.Generation;
+            Tick(fire: true);
+            Assert.That(gun.Magazine, Is.EqualTo(magazine - 1));
+            Assert.That(director.PlayerProjectiles.Generation, Is.EqualTo(generation + 1));
+            yield return null;
+
+            var fireTicks = 0;
+            var cycleTicks = 0;
+            while (gun.Magazine == magazine - 1 && fireTicks < 120)
+            {
+                if (gun.IsCycling) cycleTicks++;
+                fireTicks++;
+                Tick(fire: true);
+                yield return null;
+            }
+
+            Assert.That(gun.Magazine, Is.EqualTo(magazine - 2));
+            Assert.That(director.PlayerProjectiles.Generation, Is.EqualTo(generation + 2));
+            for (var tick = 0; gun.IsCycling && tick < 90; tick++) Tick();
+            Assert.That(gun.IsCycling, Is.False);
+            yield return null;
+
+            Tick(reload: true);
+            Assert.That(gun.IsReloading, Is.True);
+            var reloadTicks = 0;
+            while (gun.IsReloading && reloadTicks < 360)
+            {
+                reloadTicks++;
+                Tick();
+            }
+
+            Assert.That(gun.IsReloading, Is.False);
+            Assert.That(gun.Magazine, Is.EqualTo(magazine));
+            Assert.That((fireTicks, cycleTicks, reloadTicks), Is.EqualTo(revolver ? (50, 35, 146) : (12, 0, 180)),
+                "Expected (ticks between shots, mechanical cycle ticks, reload ticks).");
         }
 
         [UnityTest]
@@ -328,9 +388,10 @@ namespace Overtime.Tests
             Sim(slot: WeaponSlotInput.Secondary);
             for (var tick = 0; tick < 39; ++tick) Sim();
             Assert.That(gun.IsReloading, Is.True);
-            for (var tick = 0; tick < 260; ++tick) Sim();
+            var refillTicks = Mathf.CeilToInt((float)(gun.State(1).ReloadRemaining / Step));
+            for (var tick = 1; tick < refillTicks; ++tick) Sim();
             Assert.That(gun.Magazine, Is.Zero);
-            for (var tick = 0; tick < 55; ++tick) Sim();
+            Sim();
             Assert.That(gun.IsReloading, Is.False);
             Assert.That(gun.Magazine, Is.EqualTo(6));
             Sim(fire: true);
@@ -421,10 +482,11 @@ namespace Overtime.Tests
 
             Sim(reload: true);
             Assert.That(gun.IsReloading, Is.True);
-            for (var i = 0; i < 220; ++i) Sim(fire: i % 12 == 0);
+            var refillTicks = Mathf.CeilToInt(gun.ReloadSeconds / (float)Step);
+            for (var i = 1; i < refillTicks; ++i) Sim(fire: i % 12 == 0);
             Assert.That(gun.IsReloading, Is.True);
             Assert.That(gun.Magazine, Is.EqualTo(5));
-            for (var i = 0; i < 75; ++i) Sim();
+            Sim();
             Assert.That(gun.IsReloading, Is.False);
             Assert.That(gun.Magazine, Is.EqualTo(6));
             Assert.That(pool.Generation, Is.EqualTo(generation + 1));
