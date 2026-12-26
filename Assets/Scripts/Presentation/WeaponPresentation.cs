@@ -101,6 +101,8 @@ namespace Overtime
         private Tween _gravityTween;
         private Tween _resetTween;
 
+        internal float StridePhase => _stridePhase;
+        internal float StrideWeight => _strideWeight;
         internal uint ConfirmedShots => _confirmedShots;
         internal Transform ReloadDetachable
         {

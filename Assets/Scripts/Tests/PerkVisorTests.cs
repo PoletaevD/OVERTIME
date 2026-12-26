@@ -10,7 +10,7 @@ namespace Overtime.Tests
         {
             var result=default(HelmetInertia);
             for (int i=0;i<hz;i++) result.Step(new Vector2(90f/hz,0),0,0,0,0,1f/hz,false);
-            Assert.That(result.Offset.x,Is.EqualTo(-4.6f*90f/170f).Within(.01f));
+            Assert.That(result.Offset.x,Is.EqualTo(-16f*90f/170f).Within(.01f));
             Assert.That(result.Offset.y,Is.EqualTo(0f));
             Assert.That(result.Roll,Is.InRange(-.7f,0f));
         }

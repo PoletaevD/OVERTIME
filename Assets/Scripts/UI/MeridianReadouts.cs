@@ -344,7 +344,9 @@ namespace Overtime
             var camera=player.CameraRig;
             bool steady=hidden || player.Suspended || _input==null || !_input.Focused || Time.timeScale==0f || player.ReducedMotion ||
                         camera.ReducedMotion || camera.IsRewinding || RunBuildHud.Inspecting;
-            _helmet.Step(camera.LookDelta,camera.BobPhase,camera.MovementWeight,camera.Lateral,
+            var viewmodel=player.WeaponView;
+            _helmet.Step(camera.LookDelta,viewmodel ? viewmodel.StridePhase : camera.BobPhase,
+                viewmodel ? viewmodel.StrideWeight : camera.MovementWeight,camera.Lateral,
                 _route.Weapon != null ? _route.Weapon.AimBlend : 0f,Time.unscaledDeltaTime,steady);
             _wallet?.Tick(_route.Progression?.Build,_helmet.Offset,_helmet.Roll,steady,Time.unscaledTimeAsDouble);
             var offset=_helmet.Offset;
@@ -352,6 +354,14 @@ namespace Overtime
             _hpRoot.anchoredPosition=_conditionRest+offset;
             _ammoRoot.anchoredPosition=new Vector2(-60,46)+offset;
             _folioDock.anchoredPosition=new Vector2(56,-53)+offset*.68f;
+            _reserveArc.rectTransform.anchoredPosition=new Vector2(0,ChronoReserveArc.DockOffset)+offset;
+            _event.rectTransform.anchoredPosition=new Vector2(-59,_edge ? 135 : 50)+offset;
+            // In the centered layout the time dial surrounds the sights. Keep it registered to aim.
+            if (_edge)
+            {
+                _arcRoot.anchoredPosition=new Vector2(0,85)+offset;
+                _mode.rectTransform.anchoredPosition=new Vector2(0,140)+offset;
+            }
             _hpRoot.localRotation=_ammoRoot.localRotation=rotation;
             _folioDock.localRotation=Quaternion.Euler(0,0,_helmet.Roll*.68f);
         }

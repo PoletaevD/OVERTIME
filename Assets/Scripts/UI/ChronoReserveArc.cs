@@ -4,7 +4,7 @@ using UnityEngine.UI;
 namespace Overtime
 {
     // One observer of the camera's *input*, never the resulting recoil or post FX.
-    // Time-normalized turning and the same grounded gait phase as the viewmodel.
+    // Time-normalized turning and the actual rendered viewmodel's grounded gait phase.
     internal struct HelmetInertia
     {
         internal Vector2 Offset { get; private set; }
@@ -23,11 +23,11 @@ namespace Overtime
             var gait = Mathf.Clamp01(speed);
             var side = Mathf.Clamp(strafe, -1f, 1f);
             var weight = Mathf.Lerp(1f, .43f, Mathf.Clamp01(aim));
-            var target = new Vector2(-4.6f*yaw - 2.1f*side + 2.3f*Mathf.Sin(phase)*gait,
-                -3.2f*pitch + 1.8f*Mathf.Cos(2f*phase)*gait) * weight;
+            var target = new Vector2(-16f*yaw - 4f*side + 7f*Mathf.Sin(phase)*gait,
+                -9f*pitch + 5f*Mathf.Cos(2f*phase)*gait) * weight;
             float k = 1f - Mathf.Exp(-dt * 13f);
             Offset = Vector2.Lerp(Offset, target, k);
-            Roll = Mathf.Lerp(Roll, (-.44f*yaw - .24f*side)*weight, k);
+            Roll = Mathf.Lerp(Roll, (-.6f*yaw - .25f*side)*weight, k);
         }
     }
 
