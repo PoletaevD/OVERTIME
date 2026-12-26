@@ -1331,14 +1331,16 @@ namespace Overtime
 
             if (!_state.DirectionLocked)
             {
-                var velocity = _director.ControlledPlayer.Motor.Velocity;
+                var motor = _director.ControlledPlayer.Motor;
+                // Telegraph a strafe, but never send the marker through the pedestal on a head-on rush.
+                var lane = Vector3.ProjectOnPlane(toPlayer, motor.Up).normalized;
+                var velocity = motor.Velocity - lane * Mathf.Min(0f, Vector3.Dot(motor.Velocity, lane));
                 var lead = OverstampLead(toPlayer, velocity, lockedTime, _presentation.AuditorMuzzleOffset);
                 _state.AuditorTraceRange = Mathf.Max(OverstampMinimumTrace, lead.magnitude + 1.5f);
                 TurnToward(lead, step);
                 if (_state.PhaseRemaining <= lockedTime && Vector3.Angle(_state.Aim, lead) <= AimTolerance)
                 {
                     _state.DirectionLocked = true;
-                    _state.Aim = lead.normalized;
                 }
 
                 _state.PhaseRemaining = Mathf.Max(_state.PhaseRemaining, lockedTime);
@@ -1793,7 +1795,17 @@ namespace Overtime
             var charge = aiming ? 1f - _state.PhaseRemaining / _aimSeconds : _state.State == SecurityEnemyState.Alert ? 1f - Mathf.Clamp01(_state.PhaseRemaining / Mathf.Max(0.01f, _reactionSeconds)) : _state.State == SecurityEnemyState.Aiming ? 1f : 0f;
             var velocity = _kind == SecurityEnemyKind.Drone ? _state.DroneVelocity : (transform.position - previousPosition) / (float)TemporalTimeline.TickDuration;
             var travel = transform.InverseTransformDirection(velocity);
-            _presentation.Present(travel, time, _state.Aim, _state.HeadYaw, AttackOrigin, _state.Recoil, _state.DeathTime, _state.State, aiming, firing, charge, _state.DirectionLocked, _state.BeamDistance, _state.InstabilityRemaining > 0f);
+            var aim = _state.Aim;
+            var yaw = _state.HeadYaw;
+            // A pooled actor can be placed in a new room between snapshots; never blend from the old mount.
+            if (_kind == SecurityEnemyKind.Auditor && !_state.DirectionLocked && previousState.Aim != Vector3.zero
+                && previousState.AlternateDeployment == _state.AlternateDeployment
+                && previousState.DeploymentPosition == _state.DeploymentPosition && previousState.DeploymentRotation.Equals(_state.DeploymentRotation))
+            {
+                aim = Vector3.Slerp(aim, previousState.Aim, preview);
+                yaw = Mathf.LerpAngle(yaw, previousState.HeadYaw, preview);
+            }
+            _presentation.Present(travel, time, aim, yaw, AttackOrigin, _state.Recoil, _state.DeathTime, _state.State, aiming, firing, charge, _state.DirectionLocked, _state.BeamDistance, _state.InstabilityRemaining > 0f);
         }
 
         private protected override Snapshot CaptureState()

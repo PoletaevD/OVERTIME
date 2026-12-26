@@ -463,6 +463,57 @@ namespace Overtime.Tests
         }
 
         [Test]
+        public void AuditorWarningMovesBetweenSimulationTicks()
+        {
+            Isolate(_auditor);
+            MovePlayer(s_auditorLane + Vector3.left * .8f, s_ceiling);
+            var head = _auditor.transform.Find("Model/Aim Pivot");
+            Tick(2);
+            var start = head.forward;
+            var tick = _director.WorldTimeline.Cursor;
+            Tick(1, elapsed: Step * .5d);
+            Assert.That(_director.WorldTimeline.Cursor, Is.EqualTo(tick));
+            Assert.That(Vector3.Angle(start, head.forward), Is.GreaterThan(.1f),
+                "The moving head should not freeze until the next fixed tick.");
+            var beam = _auditor.GetComponentInChildren<LineRenderer>(true);
+            Assert.That(Vector3.Angle(head.forward, beam.GetPosition(1) - beam.GetPosition(0)), Is.LessThan(.05f));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AuditorWarningTracksTheHeadOnOrDiagonalApproach(bool diagonal)
+        {
+            Isolate(_auditor);
+            var room = new Vector3(140f, 20f, 140f);
+            var floor = Block(room - Vector3.up * .5f, new Vector3(20f, 1f, 20f));
+            try
+            {
+                _auditor.PlaceDeployment(new Pose(room + Vector3.up * .915f, Quaternion.identity));
+                MovePlayer(room + new Vector3(0f, .9f, 4f), Quaternion.Euler(0f, 180f, 0f));
+                var move = new TemporalInput(diagonal ? new Vector2(.5f, 1f) : Vector2.up, default, false, false, false, default);
+                var head = _auditor.transform.Find("Model/Aim Pivot");
+                var start = _player.transform.position;
+                var worst = 0f;
+                for (var i = 0; i < 50 && !_auditor.DirectionLocked; i++)
+                {
+                    _director.Advance(Step, move);
+                    var toPlayer = _player.Capsule.bounds.center - _auditor.AttackOrigin;
+                    if (toPlayer.z > .8f && _auditor.State == SecurityEnemyState.Aiming)
+                        worst = Mathf.Max(worst, Vector3.Angle(head.forward, toPlayer));
+                }
+                Assert.That(start.z - _player.transform.position.z, Is.GreaterThan(1f), "Real forward input must move the player closer.");
+                if (diagonal)
+                {
+                    Assert.That(start.x - _player.transform.position.x, Is.GreaterThan(.3f));
+                    Assert.That(head.forward.x, Is.LessThan(-.2f), "The visible head must follow the strafe.");
+                    Assert.That(worst, Is.LessThan(75f), "The warning must not turn behind the player.");
+                }
+                else Assert.That(worst, Is.LessThan(22f), "The head looked away from a player running straight towards it.");
+            }
+            finally { Object.DestroyImmediate(floor); }
+        }
+
+        [Test]
         public void AuditorTurnsItsHeadWhileItsBaseStaysOnTheDeck()
         {
             Isolate(_auditor);
