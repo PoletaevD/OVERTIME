@@ -395,8 +395,10 @@ namespace Overtime
             var oldSlot = ActiveSlot;
             var tuning = Tuning(oldSlot);
             ref var weapon = ref ActiveState();
-            var cooldown = weapon.Cooldown;
-            weapon.Cooldown = Math.Max(0d, cooldown - step);
+            var queued = weapon.BurstLeft > 0;
+            var cooldown = queued ? weapon.BurstDelay : weapon.Cooldown;
+            weapon.BurstDelay = Math.Max(0d, weapon.BurstDelay - step);
+            weapon.Cooldown = Math.Max(0d, weapon.Cooldown - step);
             ref var stowed = ref StateAt(1 - oldSlot);
             stowed.Cooldown = Math.Max(0d, stowed.Cooldown - step);
             stowed.ActionCycleRemaining = Math.Max(0d, stowed.ActionCycleRemaining - step);
@@ -469,7 +471,7 @@ namespace Overtime
                 EmptyTriggered?.Invoke();
             }
 
-            var heldOrder = AdvanceHeldOrder(ref weapon, ActiveSignature, _state.Aiming, fireHeld,
+            var heldOrder = queued ? HeldOrderDecision.Ordinary : AdvanceHeldOrder(ref weapon, ActiveSignature, _state.Aiming, fireHeld,
                 canShoot && !IsReloading && weapon.Magazine > 0,
                 !cycleLocked && weapon.Cooldown <= Tolerance, tuning.Charge, step - cooldown);
             if (heldOrder == HeldOrderDecision.Wait) return;
@@ -480,39 +482,40 @@ namespace Overtime
                 WeaponType.SemiAutomatic => fire,
                 _ => fire || fireHeld
             });
-            var burst = Instance(oldSlot)?.Modifier(WeaponModifier.BurstModule) ?? 0f;
-            var queued = weapon.BurstLeft > 0;
-            if (!canShoot || (!trigger && !queued) || IsReloading || weapon.Magazine <= 0)
+            if (!canShoot || (!trigger && !queued) || weapon.ReloadRemaining > 0d || weapon.Magazine <= 0)
             {
                 weapon.ChargeElapsed = 0d;
                 weapon.BurstLeft = 0;
                 return;
             }
 
-            if (cycleLocked || weapon.Cooldown > Tolerance ||
-                !releaseHeldShot && !AdvanceCharge(ref weapon, tuning, step - cooldown))
+            // Charge and cycle gate a new trigger, not installments of an accepted burst.
+            // Still start the ordinary recovery after each actual round (including an interrupted tail).
+            if (queued ? weapon.BurstDelay > Tolerance :
+                weapon.Cooldown > Tolerance || cycleLocked || !releaseHeldShot && !AdvanceCharge(ref weapon, tuning, step - cooldown))
             {
                 return;
             }
 
-            if (!TryFire(aim, aimUp, projectiles, mode, tuning, !unlimited && weapon.Magazine == 1, presentation))
+            var item = Instance(oldSlot);
+            var burstShots = item != null && item.Modifier(WeaponModifier.BurstModule) > 0f
+                ? WeaponModTiers.BurstShots(item.TierOf(WeaponModifier.BurstModule)) : 1;
+            var damageScale = queued ? Mathf.Pow(WeaponModTiers.BurstRetention, burstShots - weapon.BurstLeft) : 1f;
+            if (!TryFire(aim, aimUp, projectiles, mode, tuning, !unlimited && weapon.Magazine == 1, presentation, damageScale))
             {
                 weapon.ChargeElapsed = Math.Min(weapon.ChargeElapsed, tuning.Charge);
                 return;
             }
 
             var carriedTime = releaseHeldShot ? 0d
-                : tuning.Charge > 0f ? weapon.ChargeElapsed - tuning.Charge : cooldown > 0d ? Math.Max(0d, step - cooldown) : 0d;
+                : !queued && tuning.Charge > 0f ? weapon.ChargeElapsed - tuning.Charge : cooldown > 0d ? Math.Max(0d, step - cooldown) : 0d;
             if (releaseHeldShot)
                 weapon.HeldOrder = fireHeld ? HeldOrderState.LockedUntilRelease : HeldOrderState.Idle;
-            if (burst > 0f)
-            {
-                weapon.BurstLeft = queued ? weapon.BurstLeft - 1 :
-                    WeaponModTiers.BurstShots(Instance(oldSlot)?.TierOf(WeaponModifier.BurstModule) ?? WeaponModTier.I) - 1;
-            }
-
-            var interval = weapon.BurstLeft > 0 ? burst : tuning.Interval;
-            weapon.Cooldown = Math.Max(0d, interval - carriedTime);
+            weapon.BurstLeft = queued ? weapon.BurstLeft - 1 : burstShots - 1;
+            var interval = weapon.BurstLeft > 0 ? WeaponModTiers.BurstInterval : tuning.Interval;
+            weapon.BurstDelay = weapon.BurstLeft > 0 ? Math.Max(0d, interval - carriedTime) : 0d;
+            // Legendary release recovery can delay the NEXT trigger, never the cadence of a committed burst.
+            weapon.Cooldown = Math.Max(weapon.Cooldown, tuning.Interval - carriedTime);
             weapon.ActionCycleRemaining = tuning.ActionCycle;
             weapon.ChargeElapsed = 0d;
             if (ActiveSignature == WeaponSignature.CompoundInterest && fireHeld)
@@ -676,7 +679,7 @@ namespace Overtime
             return emitter.TraceHeldGlyph(aim, SlugRadius(tuning,slug), range, _hitLayers, out end);
         }
 
-        private bool TryFire(Ray aim, Vector3 aimUp, TemporalProjectileEmitter projectiles, TemporalMode mode, WeaponTuning tuning, bool lastRound, WeaponPresentation presentation)
+        private bool TryFire(Ray aim, Vector3 aimUp, TemporalProjectileEmitter projectiles, TemporalMode mode, WeaponTuning tuning, bool lastRound, WeaponPresentation presentation, float burstDamageScale)
         {
             var id = ActiveDefinition?.Id ?? WeaponId.Compliance;
             var arc = ArcProfile.Read(id).Kind;
@@ -693,7 +696,7 @@ namespace Overtime
             var radius = SlugRadius(tuning,slug);
             var spread = slug > 0f ? 0f : tuning.Spread * AimSpread;
             var fan = instance?.Modifier(WeaponModifier.FanOutput) ?? 0f;
-            damage *= SlugImpact(slug,tuning.Pellets) * Mathf.Max(1f, overload);
+            damage *= burstDamageScale * SlugImpact(slug,tuning.Pellets) * Mathf.Max(1f, overload);
             if (effects.Signature == WeaponSignature.CompoundInterest)
                 damage *= CompoundDamageMultiplier(ActiveState().CompoundAcceptedSeconds);
             var muzzle = presentation?.SampleShot(id, ref aim, aimUp);

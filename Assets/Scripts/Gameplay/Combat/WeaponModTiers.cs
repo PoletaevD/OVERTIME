@@ -45,7 +45,6 @@ namespace Overtime
             if (tier == WeaponModTier.I || baseline <= 0f) return baseline;
             return kind switch
             {
-                WeaponModifier.BurstModule => baseline * ByRank(tier, 1f, .94f, .88f),
                 WeaponModifier.SlugConversion => baseline + ByRank(tier, 0f, .60f, 1.20f),
                 WeaponModifier.ExplosiveCore => baseline * ByRank(tier, 1f, 1.20f, 1.38f),
                 WeaponModifier.RicochetChamber => Mathf.Min(.96f, baseline + ByRank(tier, 0f, .07f, .13f)),
@@ -65,6 +64,9 @@ namespace Overtime
 
         internal static float MagneticReach(WeaponModTier tier) => ByRank(tier, 15f, 16.5f, 18f);
         internal static float MagneticConeCos(WeaponModTier tier) => ByRank(tier, .93969262f, .92387953f, .90630779f);
+        // All tiers follow the standard 600 RPM carbine; rank adds rounds, not speed.
+        internal const double BurstInterval = .1d;
+        internal const float BurstRetention = .7f;
         internal static int BurstShots(WeaponModTier tier) => Rank(tier)+2;
         internal static float SplitAngle(WeaponModTier tier) => ByRank(tier,10f,8.5f,7f);
         internal static float SplitStrength(WeaponModTier tier) => ByRank(tier,1f,1.10f,1.20f);

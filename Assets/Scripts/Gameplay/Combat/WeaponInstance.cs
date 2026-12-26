@@ -514,7 +514,6 @@ namespace Overtime
         {
             return modifier switch
             {
-                WeaponModifier.BurstModule => Mathf.Lerp(0.052f, 0.075f, roll),
                 WeaponModifier.SlugConversion => Mathf.Lerp(4.3f, 5.2f, roll),
                 WeaponModifier.Splitter => Mathf.Lerp(4f, 7f, roll),
                 WeaponModifier.ExplosiveCore => Mathf.Lerp(1.4f, 2.1f, roll),

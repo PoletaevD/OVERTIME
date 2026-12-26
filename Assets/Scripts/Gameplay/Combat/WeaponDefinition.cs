@@ -265,6 +265,7 @@ namespace Overtime
         internal int RecoilIndex;
         internal uint RecoilSerial;
         internal int BurstLeft;
+        internal double BurstDelay;
         internal float RecoilIdle;
     }
 

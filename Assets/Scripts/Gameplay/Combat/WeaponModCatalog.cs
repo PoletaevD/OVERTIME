@@ -225,7 +225,7 @@ namespace Overtime
             var rank = WeaponModTiers.Rank(tier);
             return affix.Kind switch
             {
-                WeaponModifier.BurstModule => $"{WeaponModTiers.BurstShots(tier)}-round burst",
+                WeaponModifier.BurstModule => $"{WeaponModTiers.BurstShots(tier)} rounds / 0.1 s apart / -30% damage each follow-up",
                 WeaponModifier.Splitter => $"Forks at {magnitude:0.0} m" + (rank>1?" / tighter + stronger branches":""),
                 WeaponModifier.ExplosiveCore => $"Blast / {magnitude:0.0} m",
                 WeaponModifier.RicochetChamber => $"+{rank} rebound" + (rank>1?"s":""),
@@ -263,7 +263,7 @@ namespace Overtime
             WeaponModifier.MagneticRounds => "-30% DMG / late torso lock",
             WeaponModifier.PhaseRounds => "Passes one extra body (contact fuse bursts after the pass)",
             WeaponModifier.EchoRounds => "Delayed splash / lower hit",
-            WeaponModifier.BurstModule => "Three-round burst",
+            WeaponModifier.BurstModule => "0.1 s between rounds; each deals 70% of the previous round",
             WeaponModifier.SlugConversion => "Heavy slug: concentrates a spread or reinforces a single shot",
             WeaponModifier.Splitter => "Projectile forks in flight",
             WeaponModifier.ExplosiveCore => "Blast on impact",
