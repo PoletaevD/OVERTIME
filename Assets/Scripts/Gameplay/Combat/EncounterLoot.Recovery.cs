@@ -31,7 +31,7 @@ namespace Overtime
         private const float CommonSupplyChance = .17f;
         private const float HeavySupplyChance = .30f;
         private const double ChronoShare = .56d;
-        private const double RandomChronoDropScale = .5d;
+        private const double RandomChronoDropScale = .25d;
         private const float BossMinSpacing = .21f;
         private const float BossMaxSpacing = .29f;
         private const float ExecutorMinSpacing = .145f;

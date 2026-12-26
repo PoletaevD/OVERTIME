@@ -109,9 +109,9 @@ namespace Overtime.Tests
         [Test] public void RelativeDropsAndFractionalCoinValueAreNotMistakenForProbabilityPointsOrRewindableAwards()
         {
             Assert.That(EncounterLoot.CoinDropChance(.6f),Is.EqualTo(.4f).Within(.0001f));
-            Assert.That(EncounterLoot.ResolveSupply(false,.12,0,.75f,0f,out var orb),Is.True);
+            Assert.That(EncounterLoot.ResolveSupply(false,.06,0,.75f,0f,out var orb),Is.True);
             Assert.That(orb,Is.True);
-            Assert.That(EncounterLoot.ResolveSupply(false,.125,0,.75f,0f,out _),Is.False);
+            Assert.That(EncounterLoot.ResolveSupply(false,.061,0,.75f,0f,out _),Is.False);
             Assert.That(EncounterLoot.ResolveSupply(false,.20,.99,0f,.75f,out var kit),Is.True);Assert.That(kit,Is.False);
             Grant(UpgradeId.CoinValue);
             for(int i=0;i<10;i++)

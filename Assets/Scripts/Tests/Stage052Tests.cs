@@ -150,7 +150,7 @@ namespace Overtime.Tests
             {
                 var baseChance = heavy ? .30f : .17f;
                 var expectedKits = baseChance * .44f * (1f + pair.Kit);
-                var expectedOrbs = baseChance * .56f * (1f + pair.Orb) * .5f;
+                var expectedOrbs = baseChance * .56f * (1f + pair.Orb) * .25f;
                 var kits = 0;
                 var orbs = 0;
                 for (var i = 0; i < samples; i++)

@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System.Collections;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -153,6 +154,35 @@ namespace Overtime.Tests
             health.Restore(42);
             _director.Advance(0d, default);
             Assert.That(health.Current, Is.EqualTo(42));
+        }
+
+        [TestCase(.125d, 0d, "Chrono Orb")]
+        [TestCase(.375d, 0d, null)]
+        [TestCase(.75d, .99d, "Medkit")]
+        public void EnemyKillThinsOnlyChronoDrops(double chanceFraction, double kind, string expectedDrop)
+        {
+            Place(_route.ActiveRoom.transform.TransformPoint(new Vector3(0f, .89f, 4.15f)));
+            _route.Current.DebugReleaseAll();
+            var enemy = _route.Current.Enemies.First(e => e.EncounterReady && e.Health.Alive);
+            var loot = _route.ActiveRoom.GetComponent<EncounterLoot>();
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var supplies = (IEnumerable)typeof(EncounterLoot).GetField("_supplies", fields).GetValue(loot);
+            var supply = supplies.Cast<object>().Single(s =>
+                ReferenceEquals(s.GetType().GetField("Source", fields).GetValue(s), enemy) &&
+                !(bool)s.GetType().GetField("Coin", fields).GetValue(s));
+            // Fix only the two pre-rolled values; the real kill still drives the loot pipeline.
+            var baseChance = enemy.Kind is SecurityEnemyKind.Auditor or SecurityEnemyKind.Enforcer ? .30d : .17d;
+            supply.GetType().GetField("ChanceDraw", fields).SetValue(supply, baseChance * chanceFraction);
+            supply.GetType().GetField("KindDraw", fields).SetValue(supply, kind);
+
+            var prior = RecoveryObjects();
+            var hit = _director.DamageTarget(enemy, enemy.Body, 1000f, out _);
+            if (hit.Absorbed && enemy.EscalationShield <= 0f)
+                _director.DamageTarget(enemy, enemy.Body, 1000f, out _);
+            Assert.That(enemy.Health.Alive, Is.False);
+            _director.Advance(0d, default);
+            Assert.That(RecoveryObjects().Except(prior).Select(t => t.name),
+                Is.EquivalentTo(expectedDrop == null ? System.Array.Empty<string>() : new[] { expectedDrop }));
         }
 
         [TestCase(0, 15f)]
