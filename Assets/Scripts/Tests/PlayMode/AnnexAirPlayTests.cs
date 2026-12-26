@@ -81,7 +81,7 @@ namespace Overtime.Tests
             Assert.That(mesh.sharedMaterial.IsKeywordEnabled("_EMISSION"), Is.True);
         }
 
-        [UnityTest]
+        [UnityTest, Category("MagneticWallPatrol")]
         public IEnumerator LegacyMagneticGuardTraversesARealWallWithoutChangingKind()
         {
             yield return Travel(10, 0, AnnexDuty.Carbon);
@@ -167,6 +167,14 @@ namespace Overtime.Tests
                 Assert.That(Physics.Raycast(guard.transform.position, -guard.transform.up, out var support,
                     1.1f, guard.GeometryMask, QueryTriggerInteraction.Ignore), Is.True);
                 Assert.That(support.collider.name, Is.EqualTo("Climbable East wall"));
+
+                var downward = new Pose(guard.transform.position, Quaternion.LookRotation(Vector3.down, Vector3.back));
+                Assert.That(roof.Scan(downward, 10f), Is.GreaterThan(3f));
+                var descent = roof.Keep();
+                Assert.That(descent.Banked && Vector3.Dot(descent[descent.Count-1].Pose.up, Vector3.up) > .98f, Is.True,
+                    "The mounted chassis must have a continuous bank back onto the real floor.");
+                for (float distance = 0f; distance < descent.Length; distance += .12f)
+                    Assert.That(roof.Valid(descent.At(distance), true), Is.True);
             }
             finally
             {
@@ -175,7 +183,7 @@ namespace Overtime.Tests
             }
         }
 
-        [UnityTest]
+        [UnityTest, Category("MagneticWallPatrol")]
         public IEnumerator GoapGuardClimbsToRegainFireButStaysOnOpenFloor()
         {
             yield return Travel(10, 0, AnnexDuty.Carbon);
@@ -216,8 +224,9 @@ namespace Overtime.Tests
                     guard.ConfigureEscalation(node, seed);
                     if (guard.HasMagneticLocomotion) actTwoCount++;
                 }
-                Assert.That(actOneCount, Is.InRange(45, 115));
-                Assert.That(actTwoCount, Is.InRange(170, 315));
+                Debug.Log($"E04 actual magnetic grants in 1,000 seeds: {actOneCount}/{actTwoCount}");
+                Assert.That(actOneCount, Is.InRange(175, 305));
+                Assert.That(actTwoCount, Is.InRange(515, 695));
                 guard.ConfigureEscalation(actOne, winning);
                 guard.Initialize(900);
 
@@ -461,6 +470,91 @@ namespace Overtime.Tests
                 decks.Add(_route.CurrentNode.Deck);
             }
             Assert.That(decks, Is.EquivalentTo(new[] { 1, 2 }));
+        }
+
+        [UnityTest, Category("MagneticWallPatrol")]
+        public IEnumerator CampaignMagneticPatrolDeploysAndTravelsOnRealWallsOnBothDecks()
+            => CampaignWallPatrol(362);
+
+        [UnityTest, Category("MagneticWallPatrol")]
+        public IEnumerator AnotherCampaignSeedUsesSupportedWallPositions() => CampaignWallPatrol(42);
+
+        private IEnumerator CampaignWallPatrol(int seed)
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);
+            yield return null;
+            var oldRoute = Object.FindAnyObjectByType<SectorRoute>();
+            oldRoute.Progression.DebugRestartWithSeed(seed);
+            for (int i = 0; i < 180; i++)
+            {
+                yield return null;
+                _route = Object.FindAnyObjectByType<SectorRoute>();
+                if (_route != null && _route != oldRoute && _route.Progression.Seed == seed) break;
+            }
+            Assert.That(_route.Progression.Seed, Is.EqualTo(seed));
+            _player = Object.FindAnyObjectByType<PlaygroundPlayer>();
+            _player.enabled = false;
+            _director = Object.FindAnyObjectByType<TemporalDirector>();
+            _director.ExecutorTestInvulnerable = true;
+            var wall = new int[2];
+            var moving = new int[2];
+            var capable = new int[2];
+            var eligible = new int[2];
+            foreach (var depth in new[] { 1, 2, 3, 10, 11, 12 })
+            {
+                Assert.That(_route.DebugTravelCampaign(depth, 0), Is.True);
+                while (_route.Transferring) yield return null;
+                var frame = _route.ActiveRoom.transform;
+                _player.PlaceAt(frame.TransformPoint(0f, .89f, 4.15f), frame.rotation);
+                Physics.SyncTransforms();
+                _director.Advance(0d, default);
+                var deck = _route.CurrentNode.Deck - 1;
+                var actors = _route.Current.Enemies;
+                Assert.That(actors.Length, Is.EqualTo(_route.CurrentNode.Room.Variants[_route.CurrentNode.Variant].Markers.Length));
+                eligible[deck] += actors.Count(a => SecurityEnemy.CanGrantMagnetic(deck + 1, a.Kind, a.Duty));
+                capable[deck] += actors.Count(a => a.HasMagneticLocomotion);
+                foreach (var a in actors.Where(a => a.HasMagneticLocomotion && Mathf.Abs(Vector3.Dot(a.transform.up, frame.up)) < .2f))
+                {
+                    Assert.That(Physics.Raycast(a.transform.position, -a.transform.up, out var support, 1.4f, a.GeometryMask,
+                        QueryTriggerInteraction.Ignore) && support.transform.IsChildOf(frame), Is.True, a.name);
+                    Assert.That(Vector3.Dot(support.normal, a.transform.up), Is.GreaterThan(.95f), a.name);
+                    foreach (var other in actors)
+                        if (other != a) Assert.That(Vector3.Distance(a.transform.position, other.transform.position), Is.GreaterThan(.85f));
+                    wall[deck]++;
+                }
+
+                var live = actors.Where(a => a.EncounterReady && a.HasMagneticLocomotion &&
+                    Mathf.Abs(Vector3.Dot(a.transform.up, frame.up)) < .2f).ToArray();
+                var start = live.Select(a => a.transform.position).ToArray();
+                var previous = start.ToArray();
+                var up = live.Select(a => a.transform.up).ToArray();
+                var displacement = new float[live.Length];
+                for (int tick = 0; tick < 240 && live.Length > 0; tick++)
+                {
+                    if (tick == 115)
+                    {
+                        _player.PlaceAt(frame.TransformPoint(2f, .89f, 5.2f), frame.rotation);
+                        Physics.SyncTransforms();
+                    }
+                    Tick();
+                    for (int i = 0; i < live.Length; i++)
+                    {
+                        var actor = live[i];
+                        var pos = actor.transform.position;
+                        Assert.That(Vector3.Distance(previous[i], pos), Is.LessThan(.13f), "One 120 Hz tick may not teleport the actor.");
+                        previous[i] = pos;
+                        if (Vector3.Dot(actor.transform.up, up[i]) < .99f) continue;
+                        Assert.That(Physics.Raycast(pos, -actor.transform.up, out var hit, 1.45f, actor.GeometryMask,
+                            QueryTriggerInteraction.Ignore) && hit.transform.IsChildOf(frame), Is.True, "Wall walk lost support.");
+                        displacement[i] = Mathf.Max(displacement[i], Vector3.ProjectOnPlane(pos - start[i], up[i]).magnitude);
+                    }
+                }
+                moving[deck] += displacement.Count(m => m > .60f);
+                Debug.Log($"E04 {_route.CurrentNode.Room.Id}: wall patrols active={live.Length}, tangent distances=[{string.Join(",", displacement)}]");
+            }
+            Debug.Log($"E04 seed={seed} Eligible={string.Join(",", eligible)} magnetic={string.Join(",", capable)} on wall={string.Join(",", wall)} moved={string.Join(",", moving)}");
+            Assert.That(wall, Is.All.GreaterThan(0), "Spawn on real walls in both campaign decks.");
+            Assert.That(moving, Is.All.GreaterThan(0), "At least one live wall patrol per deck must move along the surface.");
         }
 
         [UnityTest]

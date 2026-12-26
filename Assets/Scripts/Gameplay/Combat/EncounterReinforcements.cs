@@ -34,6 +34,19 @@ namespace Overtime
             _batchSize = variant.ReinforcementBatch;
             _liveLimit = variant.OriginalCount < enemies.Length ? _initial : int.MaxValue;
             _search = new EncounterSpawnSearch(room, seed);
+            Physics.SyncTransforms();
+            for (var i = 0; i < enemies.Length; i++)
+            {
+                var actor = enemies[i];
+                if (!actor.TryWallDeployment(room, enemies, out var wall)) continue;
+                var previous = actor.transform.position;
+                actor.transform.SetPositionAndRotation(wall.position, wall.rotation);
+                if (signals[i] != null)
+                {
+                    signals[i].transform.position += wall.position - previous;
+                    signals[i].transform.rotation = wall.rotation;
+                }
+            }
         }
 
         internal void Begin()

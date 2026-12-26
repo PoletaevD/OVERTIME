@@ -52,7 +52,8 @@ namespace Overtime
             var anchor = actor.transform;
             var flyer = actor.Kind == SecurityEnemyKind.Drone;
             var up = _room.transform.up;
-            var alongSurface = actor.Kind == SecurityEnemyKind.WallCrawler && Vector3.Dot(anchor.up, up) < .85f;
+            var alongSurface = (actor.Kind == SecurityEnemyKind.WallCrawler || actor.HasMagneticLocomotion) &&
+                Vector3.Dot(anchor.up, up) < .85f;
             Vector3 point;
             if (probe < LocalSamples)
             {

@@ -10,8 +10,8 @@ namespace Overtime
         [SerializeField, Min(1f)] private float _campaignDamageScale = 1.22f;
         [SerializeField, Range(0f, 1f)] private float _campaignShieldChance = .19f;
         [SerializeField, Range(.05f, 1f)] private float _campaignShieldRatio = .32f;
-        [SerializeField, Range(0f, 1f)] private float _campaignMagneticChance = .24f;
-        [SerializeField, Range(0f, 1f)] private float _actOneMagneticChance = .08f;
+        [SerializeField, Range(0f, 1f)] private float _campaignMagneticChance = .60f;
+        [SerializeField, Range(0f, 1f)] private float _actOneMagneticChance = .24f;
         private const float HitVoiceSeconds = .45f;
 
         private int _baseCampaignMaximum;
@@ -60,6 +60,48 @@ namespace Overtime
                 RollEscalation(seed, room.Id, _rewardId, 0xA0761D65u) <
                     (room.Deck == 1 ? _actOneMagneticChance : _campaignMagneticChance);
         }
+
+        // A wall spawn is accepted only when this chassis can walk a real lane on it.
+        internal bool TryWallDeployment(RoomRuntime room, SecurityEnemy[] slots, out Pose pose)
+        {
+            pose = default;
+            if (!_magneticLocomotion || IsReturnToSender || _body is not BoxCollider box) return false;
+            var up = room.transform.up;
+            var origin = transform.position;
+            var seat = box.size.y * .5f - box.center.y + .02f;
+            var probe = MakeMagneticProbe(seat);
+            for (var k = 0; k < 8; k++)
+            {
+                var heading = Quaternion.AngleAxis(90f * ((_rewardId + k) % 4), up) * room.transform.right;
+                var source = origin + up * (k < 4 ? 1.65f : 2.45f);
+                if (!Physics.Raycast(source, heading, out var hit, 19f, _geometry, QueryTriggerInteraction.Ignore) ||
+                    !hit.transform.IsChildOf(room.transform) || Mathf.Abs(Vector3.Dot(hit.normal, up)) > .12f ||
+                    !TemporalDestructionRoom.IsStationaryWorld(hit.collider, room.transform) ||
+                    hit.collider.GetComponentInParent<TemporalBreakable>() is { Mode: not FractureMode.Decorative }) continue;
+                var point = hit.point + hit.normal * seat;
+                if (Vector3.ProjectOnPlane(point - room.Entry.position, up).sqrMagnitude < 3f * 3f ||
+                    Vector3.ProjectOnPlane(point - room.Exit.position, up).sqrMagnitude < 3f * 3f) continue;
+                var clear = true;
+                foreach (var other in slots)
+                    if (other != this && (other.transform.position - point).sqrMagnitude < 2f * 2f) { clear = false; break; }
+                if (!clear) continue;
+                var across = Vector3.Cross(up, hit.normal).normalized;
+                if ((_rewardId & 1) != 0) across = -across;
+                for (var side = 0; side < 2; side++)
+                {
+                    var candidate = new Pose(point, Quaternion.LookRotation(side == 0 ? across : -across, hit.normal));
+                    if (probe.ScanFlat(candidate, 2.3f) < 1.5f) continue;
+                    _magneticProbe = probe;
+                    pose = candidate;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private AnnexRail.Probe MakeMagneticProbe(float seat) => _enforcer == null ? new AnnexRail.Probe(this, seat) :
+            new AnnexRail.Probe(this, seat, pose => _state.EnforcerShieldDropped ||
+                _enforcer.MagneticShieldClear(pose, _geometry), .27f);
 
         private bool EligibleForAblation => Kind != SecurityEnemyKind.Enforcer;
         internal static bool CanGrantMagnetic(int deck, SecurityEnemyKind kind, AnnexDuty duty) =>
@@ -288,9 +330,7 @@ namespace Overtime
                     return null;
                 }
 
-                _magneticProbe = _enforcer == null ? new AnnexRail.Probe(this, floor.distance) :
-                    new AnnexRail.Probe(this, floor.distance, pose => _state.EnforcerShieldDropped ||
-                        _enforcer.MagneticShieldClear(pose, _geometry), .27f);
+                _magneticProbe = MakeMagneticProbe(floor.distance);
             }
 
             var mounted = IsMagneticallyMounted;

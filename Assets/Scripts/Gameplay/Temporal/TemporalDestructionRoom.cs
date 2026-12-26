@@ -214,7 +214,7 @@ namespace Overtime
             c.transform.IsChildOf(root) && c.gameObject.activeInHierarchy &&
             c is BoxCollider or SphereCollider or CapsuleCollider or MeshCollider;
 
-        private static bool IsStationaryWorld(Collider c,Transform room)
+        internal static bool IsStationaryWorld(Collider c,Transform room)
         {
             if (c.gameObject.layer==2) return false;
             // ClockPunch is a room-level TemporalActor, not the owner of all props.

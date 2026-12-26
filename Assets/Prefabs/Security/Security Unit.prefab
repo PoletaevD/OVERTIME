@@ -332,6 +332,8 @@ MonoBehaviour:
   _projectileMuzzleOffset: 0
   _moveRadius: 0.48
   _moveSpeed: 5.25
+  _actOneMagneticChance: 0.24
+  _campaignMagneticChance: 0.6
   _detectionRange: 18
   _reactionSeconds: 0.28
   _yawSpeed: 320

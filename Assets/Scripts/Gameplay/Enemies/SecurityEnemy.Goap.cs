@@ -27,6 +27,7 @@ namespace Overtime
             internal Vector3 RouteContact;
             internal AnnexRail ReturnRail;
             internal bool ApproachBank;
+            internal bool WallPatrolled;
             internal uint SurfaceChoices;
             internal uint SurfaceTraversals;
             internal uint SurfaceShots;
@@ -100,6 +101,25 @@ namespace Overtime
 
             var here = new Pose(transform.position, transform.rotation);
             var shotHere = _state.SeesPlayer && CanFireFromPose(here, target);
+            // Walk the deployment lane even before gaining sight; thereafter reposition between clear shots.
+            if (mounted && plan.ContactRemaining > 0f && (shotHere || !plan.WallPatrolled) && _state.Escalation.Replan <= 0f)
+            {
+                plan.WallPatrolled = true;
+                _state.Escalation.Replan = shotHere ? .8f : 0f;
+                var reposition = FindMagneticRail(plan.LastContact, playerUp, holdCurrentFace: true, tactical: true);
+                if (reposition == null && _magneticProbe != null && _magneticProbe.ScanFlat(here, 2.3f) >= 1.5f)
+                    reposition = _magneticProbe.Keep();
+                if (reposition != null)
+                {
+                    _state.Escalation.MagneticRail = reposition;
+                    _state.Escalation.RailRun = 0f;
+                    _state.Escalation.RailRetreat = false;
+                    plan.ApproachBank = false;
+                    plan.RouteContact = plan.LastContact;
+                    plan.Intent = SecurityIntent.SurfaceLine;
+                    return AdvanceMagneticRail(step);
+                }
+            }
             var role = _tactics?.RoleFor(this) ?? SecurityRole.Alone;
             var wantsCover = _coverUpper != null && plan.ContactRemaining > 0f &&
                 (cover.Concern > 0f || role == SecurityRole.Reposition) &&
