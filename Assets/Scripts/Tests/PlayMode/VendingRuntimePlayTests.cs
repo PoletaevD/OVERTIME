@@ -350,6 +350,155 @@ namespace Overtime.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator RerollClickRefreshesOffersOnceAndKeepsReceiptsWhenReopened()
+        {
+            yield return ApproachShop(MeridianCampaign.SecurityLength - 2);
+            if (_route.Current.State != EncounterState.Cleared) Assert.That(_route.DebugClearRoom(), Is.True);
+            if (_director.RewardSelection) _route.ConfirmUpgrade(0);
+            var shop = AimAtMandatoryShop();
+            var build = _route.Progression.Build;
+            using var keyboard = new SyntheticKeyboard();
+            var mouse = InputSystem.AddDevice<Mouse>();
+            OpenAimedShop(shop);
+            try
+            {
+                yield return null;
+                yield return null;
+                var terminal = Object.FindAnyObjectByType<PlaygroundHud>().transform.Find("Vending exchange/Terminal sheet");
+                var refresh = terminal.Find("Reroll");
+                Assert.That(refresh, Is.Not.Null, "The player must see an explicit priced reroll action.");
+                var label = refresh.GetComponentInChildren<TMP_Text>();
+                Assert.That(label.text, Does.Contain("20"));
+                Canvas.ForceUpdateCanvases();
+                var point = ScreenCentre(refresh);
+                var first = shop.GetRow(0).Weapon;
+                yield return Click(mouse, point);
+                Assert.That(shop.GetRow(0).Weapon, Is.SameAs(first));
+                Assert.That(build.Coins, Is.Zero);
+                var perk = shop.GetRow(2);
+                build.CreditCoinOnce(92L << 32, perk.Price + 50);
+                Assert.That(shop.TryBuy(2, out var receipt), Is.True, receipt);
+                yield return new WaitForSecondsRealtime(.42f);
+                yield return Click(mouse, point);
+                Assert.That(build.Coins, Is.EqualTo(30));
+                Assert.That(shop.GetRow(0).Weapon, Is.Not.SameAs(first));
+                Assert.That(shop.GetRow(2).Sold, Is.True);
+                Assert.That(shop.GetRow(2).Perk, Is.SameAs(perk.Perk));
+                Assert.That(label.text, Does.Contain("30"));
+                Assert.That(terminal.Find("Item detail/Product").GetComponent<TMP_Text>().text, Is.EqualTo(shop.GetRow(0).Title));
+                yield return Click(mouse, point);
+                Assert.That(build.Coins, Is.EqualTo(30), "Accidental double click must not pay twice.");
+                shop.Close();
+                OpenAimedShop(shop);
+                yield return null;
+                yield return null;
+                Assert.That(label.text, Does.Contain("30"));
+                Assert.That(shop.TryBuy(2, out _), Is.False);
+                var second = shop.GetRow(0).Weapon;
+                yield return new WaitForSecondsRealtime(.42f);
+                yield return Click(mouse, point);
+                Assert.That(build.Coins, Is.Zero);
+                Assert.That(shop.GetRow(0).Weapon, Is.Not.SameAs(second));
+                Assert.That(label.text, Does.Contain("40"));
+            }
+            finally
+            {
+                shop.Close();
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DeluxeRerollIsSeededSealedAndNeverRestocksPurchases()
+        {
+            var contracts = System.Environment.GetEnvironmentVariable("OVERTIME_ROOM_CONTRACTS");
+            var risk = System.Environment.GetEnvironmentVariable("OVERTIME_RISK_DOORS");
+            string expected = null;
+            try
+            {
+                System.Environment.SetEnvironmentVariable("OVERTIME_ROOM_CONTRACTS", "1");
+                System.Environment.SetEnvironmentVariable("OVERTIME_RISK_DOORS", null);
+                for (var pass = 0; pass < 2; pass++)
+                {
+                    yield return RestartWithSeed(26);
+                    yield return ApproachShop(2);
+                    if (_route.Current.State != EncounterState.Cleared) Assert.That(_route.DebugClearRoom(), Is.True);
+                    if (_director.RewardSelection) _route.ConfirmUpgrade(0);
+                    var shop = AimAtMandatoryShop();
+                    Assert.That(shop.Deluxe, Is.True);
+                    OpenAimedShop(shop);
+                    var build = _route.Progression.Build;
+                    build.CreditCoinOnce(93L << 32, 3000);
+                    var bought = shop.GetRow(0).Weapon;
+                    Assert.That(shop.TryBuy(0, out var reason), Is.True, reason);
+                    if (pass == 0) Assert.That(shop.TryReroll(20, out reason), Is.True, reason);
+                    else
+                    {
+                        using var keys = new SyntheticKeyboard();
+                        yield return null;
+                        yield return null;
+                        InputSystem.QueueStateEvent(keys.Device, new KeyboardState(Key.R));
+                        yield return null;
+                        InputSystem.QueueStateEvent(keys.Device, new KeyboardState());
+                        yield return null;
+                        Assert.That(shop.RerollCost, Is.EqualTo(30), "R must refresh the real Deluxe screen.");
+                    }
+                    Assert.That(_director.WorldTimeline.Count, Is.EqualTo(1));
+                    Assert.That(_director.PlayerTimeline.Count, Is.EqualTo(1));
+                    var paidBalance = build.Coins;
+                    Assert.That(shop.TryReroll(20, out _), Is.False, "Stale price must be rejected.");
+                    Assert.That(shop.TryReroll(30, out _), Is.False, "Duplicate input cannot spend on the same frame.");
+                    Assert.That(build.Coins, Is.EqualTo(paidBalance));
+                    var models = new System.Collections.Generic.HashSet<WeaponId>();
+                    var signature = "";
+                    for (var i = 0; i < 4; i++)
+                    {
+                        var gun = shop.GetRow(i).Weapon;
+                        Assert.That(models.Add(gun.Definition.Id), Is.True);
+                        signature += $"{gun.Definition.Id}/{gun.Rarity}/{gun.HasGlyph};";
+                        foreach (var affix in gun.Affixes) signature += $"{affix.Kind}:{affix.Tier},";
+                    }
+                    signature += shop.GetRow(4).Title + "/" + shop.GetRow(5).Title;
+                    Assert.That(shop.GetRow(4).Perk, Is.Not.SameAs(shop.GetRow(5).Perk));
+                    if (pass == 0) expected = signature;
+                    else Assert.That(signature, Is.EqualTo(expected), "Same route seed, purchases and quote must produce the same real stock.");
+                    shop.Close();
+                    var reset = new TemporalSelection();
+                    reset.Press(TemporalMode.Reset);
+                    _director.Advance(.05d, new TemporalInput(default, default, false, false, false, reset));
+                    _director.Advance(.05d, default);
+                    Assert.That(build.Coins, Is.EqualTo(paidBalance));
+                    Assert.That(shop.GetRow(0).Sold, Is.True);
+                    Assert.That(shop.GetRow(0).Weapon, Is.SameAs(bought));
+                    Assert.That(shop.RerollCost, Is.EqualTo(30));
+                    if (pass == 0) continue;
+                    shop = AimAtMandatoryShop();
+                    OpenAimedShop(shop);
+                    for (var i = 1; i < shop.Count; i++)
+                    {
+                        var row = shop.GetRow(i);
+                        if (row.Kind is not (VendingSku.Weapon or VendingSku.Perk)) continue;
+                        var until = Time.realtimeSinceStartup + 4f;
+                        while (shop.GetRow(i).Unavailable == "Tray is dispensing" && Time.realtimeSinceStartup < until)
+                            yield return new WaitForFixedUpdate();
+                        Assert.That(shop.TryBuy(i, out reason), Is.True, reason);
+                    }
+                    var balance = build.Coins;
+                    Assert.That(shop.HasRerollableStock, Is.False);
+                    Assert.That(shop.TryReroll(30, out _), Is.False, "Never debit for an exhausted equipment selection.");
+                    Assert.That(build.Coins, Is.EqualTo(balance));
+                    Assert.That(shop.RerollCost, Is.EqualTo(30));
+                    shop.Close();
+                }
+            }
+            finally
+            {
+                System.Environment.SetEnvironmentVariable("OVERTIME_ROOM_CONTRACTS", contracts);
+                System.Environment.SetEnvironmentVariable("OVERTIME_RISK_DOORS", risk);
+            }
+        }
+
         private static Vector2 ScreenCentre(Transform target)
         {
             var rect = (RectTransform)target;

@@ -12,6 +12,9 @@ namespace Overtime
         int Coins { get; }
         int Count { get; }
         VendingShopRow GetRow(int index);
+        int RerollCost { get; }
+        bool HasRerollableStock { get; }
+        bool TryReroll(int quotedCost, out string message);
         bool TryBuy(int index, out string message);
         void Close();
         PlaygroundPlayer Player { get; }
@@ -53,7 +56,7 @@ namespace Overtime
             new(Kind, Title, Description, Rarity, Price, sold, unavailable, Weapon, Perk);
     }
 
-    // One immutable assortment per prepared room. Each shelf is independently
+    // One cabinet per prepared room. Each shelf is independently
     // paid once. Stock, money and resurrection charges live outside rewind.
     internal sealed class VendingShop : MonoBehaviour, IVendingShopSession, IDeluxeVendingShopSession
     {
@@ -72,7 +75,21 @@ namespace Overtime
         private VendingServiceStatus _status;
         private VendingEjection _inFlight;
         private VendingPlacement.Site _site;
-        private int _roomId;
+        private RouteNode _node;
+        private WeaponDefinition[] _weapons;
+        private VendingPriceTable _prices;
+        private int _roomId, _rerolls;
+        private float _rerollUnlock;
+        public int RerollCost => VendingPriceTable.RerollPrice(_rerolls);
+        public bool HasRerollableStock
+        {
+            get
+            {
+                for (var i = 0; i < Count; i++)
+                    if ((_sold & (1 << i)) == 0 && _shelves[i].Kind is VendingSku.Weapon or VendingSku.Perk) return true;
+                return false;
+            }
+        }
         private ushort _sold;
         private ushort _selling;
         private bool _lockedPlayer;
@@ -156,7 +173,7 @@ namespace Overtime
             finally { room.SetArrivalSeal(true); Physics.SyncTransforms(); }
             var shop=BuildCabinet(room,node,model,normalizeFront,site,true);
             var perkRng=new System.Random(unchecked(seed*13007 ^ node.Id*7349 ^ node.Variant*4651 ^ 0x56454E44));
-            shop.Stock(node,route.Progression,prices,stockSeed,guns,DrawPerk(perkRng,route.Progression));
+            shop.Stock(node,route.Progression,prices,weapons,stockSeed,guns,DrawPerk(perkRng,route.Progression));
             return shop;
         }
 
@@ -196,7 +213,7 @@ namespace Overtime
                 return null;
             }
             var shop=BuildCabinet(room,node,model,normalizeFront,site,false);
-            shop.Stock(node,route.Progression,prices,stockSeed,guns,perk);
+            shop.Stock(node,route.Progression,prices,weapons,stockSeed,guns,perk);
             return shop;
         }
 
@@ -239,9 +256,12 @@ namespace Overtime
             return this;
         }
 
-        private void Stock(RouteNode node,RunProgression progression,VendingPriceTable prices,int stockSeed,
+        private void Stock(RouteNode node,RunProgression progression,VendingPriceTable prices,WeaponDefinition[] weapons,int stockSeed,
             List<WeaponInstance> guns,RunUpgradeDefinition perk)
         {
+            _node = node;
+            _weapons = weapons;
+            _prices = prices;
             foreach(var gun in guns)Add(QuoteWeapon(gun,prices));
             AddPerk(perk,prices);
             if(Deluxe&&perk!=null)AddPerk(DrawPerk(new System.Random(unchecked(stockSeed ^ 0x5045524B)),progression,perk),prices);
@@ -263,8 +283,72 @@ namespace Overtime
         private void AddPerk(RunUpgradeDefinition offer, VendingPriceTable prices)
         {
             if (offer != null)
-                Add(new VendingShopRow(VendingSku.Perk, offer.Title, offer.Description,
-                    offer.Rarity.ToString(), prices.PerkPrice(offer.Rarity), perk: offer));
+                Add(QuotePerk(offer, prices));
+        }
+
+        private static VendingShopRow QuotePerk(RunUpgradeDefinition offer, VendingPriceTable prices) =>
+            new(VendingSku.Perk, offer.Title, offer.Description, offer.Rarity.ToString(), prices.PerkPrice(offer.Rarity), perk: offer);
+
+        private bool TryDraftReroll(out VendingShopRow[] stock)
+        {
+            stock = (VendingShopRow[])_shelves.Clone();
+            var seed = unchecked(_route.Progression.Seed * 13007 ^ _node.Id * 7349 ^ (_rerolls + 1) * 65537 ^ 0x524F4C4C);
+            var rng = new System.Random(seed);
+            var changed = false;
+            var weaponCount = 0;
+            while (weaponCount < Count && _shelves[weaponCount].Kind == VendingSku.Weapon) weaponCount++;
+            var allWeapons = (1 << weaponCount) - 1;
+            // Keep each paid weapon and its instance ID. Do not retry for better rarity.
+            for (var attempt = 0; (_sold & allWeapons) != allWeapons && attempt < 8; attempt++)
+            {
+                var guns = DrawGuns(rng.Next(), _node, _weapons, Deluxe);
+                if (guns.Count != weaponCount) continue;
+                var models = new HashSet<WeaponId>();
+                var ids = new HashSet<int>();
+                var legendaries = 0;
+                var different = false;
+                for (var i = 0; i < weaponCount; i++)
+                {
+                    var gun = (_sold & (1 << i)) == 0 ? guns[i] : _shelves[i].Weapon;
+                    models.Add(gun.Definition.Id);
+                    ids.Add(gun.InstanceId);
+                    if (gun.Signature != WeaponSignature.None) legendaries++;
+                    different |= !Array.Exists(_shelves, row => row.Weapon != null && SameOffer(row.Weapon, gun));
+                }
+                if (!different || models.Count != weaponCount || ids.Count != weaponCount || legendaries > 1) continue;
+                for (var i = 0; i < weaponCount; i++)
+                    if ((_sold & (1 << i)) == 0) stock[i] = QuoteWeapon(guns[i], _prices);
+                changed = true;
+                break;
+            }
+
+            var excluded = new HashSet<RunUpgradeDefinition>();
+            for (var i = 0; i < Count; i++)
+                if (_shelves[i].Perk != null) excluded.Add(_shelves[i].Perk);
+            for (var i = 0; i < Count; i++)
+            {
+                if ((_sold & (1 << i)) != 0 || _shelves[i].Kind != VendingSku.Perk) continue;
+                var offer = DrawPerk(rng, _route.Progression, excluded: excluded);
+                if (offer == null) continue;
+                stock[i] = QuotePerk(offer, _prices);
+                excluded.Add(offer);
+                changed = true;
+            }
+            return changed;
+        }
+
+        private static bool SameOffer(WeaponInstance a, WeaponInstance b)
+        {
+            if (a.Definition.Id != b.Definition.Id || a.Rarity != b.Rarity || a.Signature != b.Signature ||
+                a.HasGlyph != b.HasGlyph || a.HasNativeDeadlineScope != b.HasNativeDeadlineScope || a.Affixes.Count != b.Affixes.Count) return false;
+            foreach (var affix in a.Affixes)
+            {
+                var found = false;
+                foreach (var other in b.Affixes)
+                    if (other.Kind == affix.Kind && other.Tier == affix.Tier) { found = true; break; }
+                if (!found) return false;
+            }
+            return true;
         }
 
         internal static List<WeaponInstance> DrawGuns(int stockSeed, RouteNode node, WeaponDefinition[] weapons, bool deluxe)
@@ -340,7 +424,7 @@ namespace Overtime
         }
 
         internal static RunUpgradeDefinition DrawPerk(System.Random random, RunProgression progression,
-            RunUpgradeDefinition exclude = null)
+            RunUpgradeDefinition exclude = null, HashSet<RunUpgradeDefinition> excluded = null)
         {
             var catalog = progression?.Catalog;
             var build = progression?.Build;
@@ -349,7 +433,7 @@ namespace Overtime
             var counts = new int[(int)UpgradeRarity.Legendary + 1];
             foreach (var candidate in catalog.Definitions)
             {
-                if (candidate == null || candidate == exclude || !build.CanAcquire(candidate)) continue;
+                if (candidate == null || candidate == exclude || excluded?.Contains(candidate) == true || !build.CanAcquire(candidate)) continue;
                 eligible.Add(candidate);
                 counts[(int)candidate.Rarity]++;
             }
@@ -470,6 +554,23 @@ namespace Overtime
         }
 
         internal static long TransactionId(int room, int shelf) => ((long)(uint)room << 32) | (uint)(0x56454E00 + shelf);
+
+        public bool TryReroll(int quotedCost, out string message)
+        {
+            message = "Shift Supply is unavailable";
+            if (!Opened || !Cleared || _director.RewardSelection || Player.Combat.Weapon.HasBeatGun) return false;
+            if (quotedCost != RerollCost || Time.unscaledTime < _rerollUnlock) { message = "Check the new price"; return false; }
+            var wallet = _route.Progression.Build;
+            if (!wallet.CanAfford(quotedCost)) { message = "Not enough credits"; return false; }
+            if (!HasRerollableStock || !TryDraftReroll(out var next)) { message = "No different equipment available"; return false; }
+            var receipt = ((long)(uint)_roomId << 32) | (0x80000000u | (uint)_rerolls);
+            if (!wallet.TryPurchase(receipt, quotedCost, () => { Array.Copy(next, _shelves, Count); return true; })) return false;
+            _rerolls++;
+            _rerollUnlock = Time.unscaledTime + .32f;
+            _director.SealHistory();
+            message = "Equipment refreshed. Sold items stay sold.";
+            return true;
+        }
 
         public bool TryBuy(int index, out string message)
         {

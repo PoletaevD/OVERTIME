@@ -19,6 +19,8 @@ namespace Overtime
             ? Mathf.Max(Read(_weapons, (int)WeaponRarity.Epic, 80, 30) + 1, _legendaryWeaponPrice)
             : Read(_weapons, (int)rarity, 80, 30);
         internal int PerkPrice(UpgradeRarity rarity) => Read(_perks, (int)rarity, 70, 30);
+        // Half a recovery sphere for the first refresh; another quarter sphere per use.
+        internal static int RerollPrice(int completed) => 20 + 10 * completed;
         internal int HealthPrice => Mathf.Max(1, _health);
         internal int ChronoPrice => Mathf.Max(1, _chrono);
         internal int RevivePrice => Mathf.Max(Mathf.Max(WeaponPrice(WeaponRarity.Legendary), PerkPrice(UpgradeRarity.Legendary)) + 1, _revive);

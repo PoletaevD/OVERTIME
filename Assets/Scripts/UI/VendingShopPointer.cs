@@ -9,9 +9,10 @@ namespace Overtime
     internal sealed class VendingShopPointer : MonoBehaviour,IPointerClickHandler
     {
         internal Action Press;
+        internal bool IgnoreRepeatClicks;
         public void OnPointerClick(PointerEventData e)
         {
-            if(e.button==PointerEventData.InputButton.Left) Press?.Invoke();
+            if(e.button==PointerEventData.InputButton.Left && (!IgnoreRepeatClicks || e.clickCount<=1)) Press?.Invoke();
         }
     }
 }

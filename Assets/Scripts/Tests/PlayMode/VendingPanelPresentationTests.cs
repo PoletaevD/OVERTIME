@@ -20,6 +20,9 @@ namespace Overtime.Tests
             public bool Opened {get; private set;}=true;
             public int Coins {get;set;}=50;
             public int Count=>Rows.Count;
+            public int RerollCost=>20;
+            public bool HasRerollableStock=>Rows.Count>0;
+            public bool TryReroll(int price,out string result){result="";return false;}
             public VendingShopRow GetRow(int i)=>Rows[i];
             public PlaygroundPlayer Player{get;set;}
             internal int Checkouts,Closes;

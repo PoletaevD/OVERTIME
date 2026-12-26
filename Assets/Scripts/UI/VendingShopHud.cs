@@ -8,7 +8,7 @@ using static Overtime.ProtocolInk;
 namespace Overtime
 {
     // The kiosk owns stock, payments and pausing. This is a read-only projection
-    // except for a single explicit buy command or dismiss command.
+    // except for explicit purchase, refresh and dismiss commands.
     internal sealed partial class VendingShopHud : MonoBehaviour
     {
         private static VendingShopHud s_current;
@@ -25,7 +25,9 @@ namespace Overtime
         private RectTransform _screen,_paper,_list,_detail,_buyBox;
         private TMP_Text _stationTitle, _font,_credit,_caption,_selectionKind,_selectionName,_selectionCopy,_pair,_compare,
             _price,_buyLabel,_hint,_receipt,_exit;
-        private Image _bigArt,_buyPlate;
+        private Image _bigArt,_buyPlate,_rerollPlate;
+        private TMP_Text _rerollLabel;
+        private int _quotedReroll;
         private VendingServiceGlyph _bigService;
         private readonly List<Row> _rows=new(8);
         private ControllerNavigation _nav;
@@ -121,6 +123,10 @@ namespace Overtime
             _credit=T(wallet,"Coin balance",21,5,343,43,31,Paper,"",true);
             Plate(_paper,"Header rule",32,647,1360,2,Seam);
             _caption=T(_paper,"Stock",32,589,834,52,27,Paper,"STATION STOCK",true);
+            _rerollPlate=Plate(_paper,"Reroll",905,592,487,47,Chassis,true);
+            _rerollLabel=T(_rerollPlate.rectTransform,"Reroll action",6,2,475,43,21,Power,"",true);
+            _rerollLabel.alignment=TextAlignmentOptions.Center;
+            Pointer(_rerollPlate.rectTransform,Reroll).IgnoreRepeatClicks=true;
             _list=Plate(_paper,"Cabinet",32,146,855,438,Inset).rectTransform;
             _detail=Plate(_paper,"Item detail",905,113,487,472,Chassis).rectTransform;
             Plate(_detail,"Readout edge",0,0,487,3,Power);
@@ -196,7 +202,7 @@ namespace Overtime
         private static bool Busy()
         {
             var k=Keyboard.current;var g=Gamepad.current;
-            if(k?.enterKey.isPressed==true || k?.numpadEnterKey.isPressed==true || k?.eKey.isPressed==true ||
+            if(k?.rKey.isPressed==true || g?.buttonNorth.isPressed==true || k?.enterKey.isPressed==true || k?.numpadEnterKey.isPressed==true || k?.eKey.isPressed==true ||
                 k?.escapeKey.isPressed==true || g?.buttonSouth.isPressed==true || g?.buttonEast.isPressed==true ||
                 g?.buttonWest.isPressed==true || g?.startButton.isPressed==true || g?.leftTrigger.isPressed==true ||
                 g?.rightTrigger.isPressed==true) return true;
@@ -226,6 +232,7 @@ namespace Overtime
                 if(k?.upArrowKey.wasPressedThisFrame==true || g?.dpad.up.wasPressedThisFrame==true || stick.y>0) Pick(_selected-3);
                 if(k?.downArrowKey.wasPressedThisFrame==true || g?.dpad.down.wasPressedThisFrame==true || stick.y<0) Pick(_selected+3);
             }
+            if(k?.rKey.wasPressedThisFrame==true || g?.buttonNorth.wasPressedThisFrame==true) { Reroll(); return; }
             if(k?.enterKey.wasPressedThisFrame==true || k?.numpadEnterKey.wasPressedThisFrame==true || g?.buttonSouth.wasPressedThisFrame==true)Buy();
         }
 
@@ -258,6 +265,15 @@ namespace Overtime
             if(follow && IsDeluxe) RevealDeluxeSelection();
         }
 
+        private void Reroll()
+        {
+            if(!CanInput || _lastBuyFrame==Time.frameCount)return;
+            _lastBuyFrame=Time.frameCount;
+            _session.TryReroll(_quotedReroll,out var result);
+            SetMessage(result);
+            Paint();
+        }
+
         private void Buy()
         {
             if(!CanInput || _session.Count<=0 || _lastBuyFrame==Time.frameCount)return;
@@ -287,6 +303,10 @@ namespace Overtime
             int count=_session.Count,coins=_session.Coins;
             _credit.SetText("{0:0}  COINS",coins);
             _pad=_session.Player!=null && _session.Player.Input.UsingGamepad;
+            _quotedReroll=_session.RerollCost;
+            var canRefresh=_session.HasRerollableStock;
+            _rerollLabel.text=canRefresh?$"{(_pad?"Y":"R")}   REROLL EQUIPMENT   /   {_quotedReroll} COINS":"NO EQUIPMENT TO REROLL";
+            _rerollLabel.color=canRefresh && coins>=_quotedReroll?Power:Muted;
             _receipt.text=Time.unscaledTime<_messageUntil?_message:"One purchase per item. Other stock stays available.";
             _selected=Mathf.Clamp(_selected,0,Mathf.Max(0,count-1));
             if (IsDeluxe) PaintDeluxe(count,coins);
@@ -431,9 +451,9 @@ namespace Overtime
             glyph.rectTransform.SetParent(parent,false);Place(glyph.rectTransform,x,y,w,h);
             glyph.raycastTarget=false;glyph.enabled=false;return glyph;
         }
-        private static void Pointer(RectTransform rect,System.Action press)
+        private static VendingShopPointer Pointer(RectTransform rect,System.Action press)
         {
-            var hit=rect.gameObject.AddComponent<VendingShopPointer>();hit.Press=press;
+            var hit=rect.gameObject.AddComponent<VendingShopPointer>();hit.Press=press;return hit;
         }
     }
 }
