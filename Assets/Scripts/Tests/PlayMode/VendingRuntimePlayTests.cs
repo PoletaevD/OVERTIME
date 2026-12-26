@@ -1,7 +1,10 @@
 #if UNITY_EDITOR
 using System.Collections;
 using NUnit.Framework;
+using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
@@ -255,9 +258,114 @@ namespace Overtime.Tests
         }
 
         [UnityTest]
-        public IEnumerator FullHealthAndEnergyStillPurchaseDistinctRealSpheresWithoutConsumingThem()
+        public IEnumerator HoverDoesNotSelectAndClickDoesNotPurchaseUntilConfirmed()
         {
             yield return MandatoryAt(16);
+            var shop = AimAtMandatoryShop();
+            var build = _route.Progression.Build;
+            Assert.That(build.CreditCoinOnce(90L << 32, 80), Is.True);
+
+            using var keyboard = new SyntheticKeyboard();
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var pad = InputSystem.AddDevice<Gamepad>();
+            try
+            {
+                OpenAimedShop(shop);
+                yield return null;
+                yield return null;
+                var terminal = Object.FindAnyObjectByType<PlaygroundHud>().transform.Find("Vending exchange/Terminal sheet");
+                var product = terminal.Find("Item detail/Product").GetComponent<TMP_Text>();
+                var details = terminal.Find("Item detail/Use").GetComponent<TMP_Text>();
+                var buy = terminal.Find("Purchase");
+                var buyLabel = buy.Find("Buy action").GetComponent<TMP_Text>();
+                Assert.That(product.text, Is.EqualTo(shop.GetRow(0).Title));
+                var originalDetails = details.text;
+                var originalBuy = buyLabel.text;
+                Canvas.ForceUpdateCanvases();
+                var health = ScreenCentre(terminal.Find("Cabinet/Offer 4"));
+                var chrono = ScreenCentre(terminal.Find("Cabinet/Offer 5"));
+
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = health, delta = health });
+                yield return null;
+                Assert.That(product.text, Is.EqualTo(shop.GetRow(0).Title), "Hover must not change the selected offer.");
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = chrono, delta = chrono - health });
+                yield return null;
+                Assert.That(product.text, Is.EqualTo(shop.GetRow(0).Title));
+                Assert.That(details.text, Is.EqualTo(originalDetails));
+                Assert.That(buyLabel.text, Is.EqualTo(originalBuy));
+                Assert.That(build.Coins, Is.EqualTo(80));
+
+                yield return Click(mouse, health);
+                Assert.That(product.text, Is.EqualTo(shop.GetRow(3).Title), "A left click must inspect that offer.");
+                Assert.That(shop.GetRow(3).Sold, Is.False);
+                Assert.That(build.Coins, Is.EqualTo(80), "Selecting an offer must not buy it.");
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = chrono, delta = chrono - health });
+                yield return null;
+                Assert.That(product.text, Is.EqualTo(shop.GetRow(3).Title));
+                Assert.That(details.text, Is.EqualTo(shop.GetRow(3).Description));
+
+                yield return Click(mouse, ScreenCentre(buy));
+                Assert.That(shop.GetRow(3).Sold, Is.True, "Purchase acts on the clicked offer, not the last hovered offer.");
+                Assert.That(shop.GetRow(4).Sold, Is.False);
+                Assert.That(build.Coins, Is.EqualTo(40));
+                Assert.That(buyLabel.text, Is.EqualTo("UNAVAILABLE"));
+                yield return Click(mouse, ScreenCentre(buy));
+                Assert.That(build.Coins, Is.EqualTo(40), "A sold offer cannot be bought again.");
+                var flight = FindFlight(_route.ActiveRoom, "HP Sphere");
+                Assert.That(flight, Is.Not.Null);
+                var until = Time.realtimeSinceStartup + 3f;
+                while (!flight.Settled && Time.realtimeSinceStartup < until) yield return new WaitForFixedUpdate();
+                Assert.That(flight.Settled, Is.True, "The physical chute must be clear before testing the next purchase.");
+
+                InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.Escape));
+                yield return null;
+                Assert.That(shop.Opened, Is.False);
+                InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState());
+                yield return null;
+                OpenAimedShop(shop);
+                yield return null;
+                yield return null;
+                Assert.That(product.text, Is.EqualTo(shop.GetRow(0).Title));
+                Assert.That(build.Coins, Is.EqualTo(40));
+                InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.Enter));
+                yield return null;
+                Assert.That(shop.GetRow(0).Sold, Is.False);
+                Assert.That(build.Coins, Is.EqualTo(40), "Enter cannot purchase an unaffordable offer.");
+                InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.DownArrow));
+                yield return null;
+                Assert.That(product.text, Is.EqualTo(shop.GetRow(3).Title));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadRight));
+                yield return null;
+                Assert.That(product.text, Is.EqualTo(shop.GetRow(4).Title));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                Assert.That(shop.GetRow(4).Sold, Is.True);
+                Assert.That(build.Coins, Is.Zero);
+            }
+            finally
+            {
+                shop.Close();
+                InputSystem.RemoveDevice(pad);
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        private static Vector2 ScreenCentre(Transform target)
+        {
+            var rect = (RectTransform)target;
+            return RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+        }
+
+        private static IEnumerator Click(Mouse mouse, Vector2 position)
+        {
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = position }.WithButton(MouseButton.Left));
+            yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = position });
+            yield return null;
+        }
+
+        private VendingShop AimAtMandatoryShop()
+        {
             var room = _route.ActiveRoom;
             var shop = room.GetComponentInChildren<VendingShop>();
             var centre = room.Encounter.CombatZone.bounds.center;
@@ -290,12 +398,14 @@ namespace Overtime.Tests
             _player.CameraRig.Restore(new GravityCamera.Snapshot(basis, basis, basis, 1f, yaw, pitch));
             Physics.SyncTransforms();
 
-            var build = _route.Progression.Build;
-            Assert.That(build.CreditCoinOnce(90L << 32, 80), Is.True);
-            _player.Combat.Health.Restore(_player.Combat.Health.Maximum);
-            _director.Energy.Recharge();
-            var hp = _player.Combat.Health.PreciseCurrent;
-            var energy = _director.Energy.Current;
+            return shop;
+        }
+
+        private void OpenAimedShop(VendingShop shop)
+        {
+            var look = shop.transform.Find("MERIDIAN-Shift-Supply(Clone)");
+            foreach (var child in look.GetComponentsInChildren<Transform>(true))
+                if (child.name == "InteractionPoint") { look = child; break; }
             Assert.That(_route.InPassage, Is.True, "Quiet room clear must open its exit choices and authorize its vendor.");
             var ray = _player.AimRay;
             var fine = look.position - ray.origin;
@@ -305,7 +415,7 @@ namespace Overtime.Tests
                 1, QueryTriggerInteraction.Ignore);
             Assert.That(lateral, Is.LessThan(.05f), $"grounded socket ray; depth {depth}, origin {ray.origin}, socket {look.position}");
             Assert.That(occluded, Is.False, $"socket occluded by {obstruction.collider?.name} at {obstruction.point}; " +
-                $"grounded eye {ray.origin}, interaction socket {look.position}, approach floor {approachFloor}");
+                $"grounded eye {ray.origin}, interaction socket {look.position}, approach floor {shop.ApproachFloor}");
             _director.Advance(.04d, new TemporalInput(default, default, false, false, false,
                 default, interactPressed: true));
             Assert.That(shop.Opened, Is.True,
@@ -315,6 +425,21 @@ namespace Overtime.Tests
                 $"hud {Object.FindAnyObjectByType<PlaygroundHud>(FindObjectsInactive.Include)}");
             Assert.That(_director.VendingOpen, Is.True);
             Assert.That(_director.CanDamageWorld, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator FullHealthAndEnergyStillPurchaseDistinctRealSpheresWithoutConsumingThem()
+        {
+            yield return MandatoryAt(16);
+            var room = _route.ActiveRoom;
+            var shop = AimAtMandatoryShop();
+            var build = _route.Progression.Build;
+            Assert.That(build.CreditCoinOnce(90L << 32, 80), Is.True);
+            _player.Combat.Health.Restore(_player.Combat.Health.Maximum);
+            _director.Energy.Recharge();
+            var hp = _player.Combat.Health.PreciseCurrent;
+            var energy = _director.Energy.Current;
+            OpenAimedShop(shop);
             try
             {
                 Assert.That(shop.TryBuy(3, out var first), Is.True, first);

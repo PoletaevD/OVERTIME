@@ -138,10 +138,10 @@ namespace Overtime
             _receipt=T(_paper,"Response",34,85,843,50,21,Power,"",true,false,true);
             var buy=Plate(_paper,"Purchase",905,26,307,64,Power,true);_buyPlate=buy;_buyBox=buy.rectTransform;
             _buyLabel=T(_buyBox,"Buy action",10,8,287,49,22,Inset,"",true);_buyLabel.alignment=TextAlignmentOptions.Center;
-            Pointer(_buyBox,null,Buy);
+            Pointer(_buyBox,Buy);
             var exit=Plate(_paper,"Leave",1221,26,171,64,Inset,true).rectTransform;
             _exit=T(exit,"Leave action",5,8,161,49,21,Paper,"LEAVE",true);_exit.alignment=TextAlignmentOptions.Center;
-            Pointer(exit,null,()=>{if(CanInput) Dismiss();});
+            Pointer(exit,()=>{if(CanInput) Dismiss();});
             _hint=T(_paper,"Input legend",32,26,848,52,17,Muted,"");
         }
 
@@ -161,8 +161,7 @@ namespace Overtime
                 Name=T(t,"Product",12,41,241,47,24,Paper,"",true,false,true),
                 Price=T(t,"Cost and status",12,5,241,33,18,Power,"",true)};
             row.Art.preserveAspect=true;
-            Pointer(t,()=>{if(CanInput && Mouse.current?.delta.ReadValue().sqrMagnitude>.01f) SelectShelf(i,false);},
-                ()=>{if(CanInput) SelectShelf(i,false);});
+            Pointer(t,()=>{if(CanInput) SelectShelf(i,false);});
             rows.Add(row);return row;
         }
 
@@ -293,7 +292,7 @@ namespace Overtime
             if (IsDeluxe) PaintDeluxe(count,coins);
             else
             {
-                _hint.text=_pad?"D-PAD  INSPECT     /     A  PURCHASE     /     B  LEAVE":"ARROWS  INSPECT     /     ENTER  PURCHASE     /     ESC  LEAVE";
+                _hint.text=_pad?"D-PAD  INSPECT     /     A  PURCHASE     /     B  LEAVE":"CLICK / ARROWS  INSPECT     /     ENTER  PURCHASE     /     ESC  LEAVE";
                 for(int i=0;i<Mathf.Max(count,_rows.Count);i++)
                 {
                     var cell=i<_rows.Count?_rows[i]:AddRow(i,_list,_rows);
@@ -432,9 +431,9 @@ namespace Overtime
             glyph.rectTransform.SetParent(parent,false);Place(glyph.rectTransform,x,y,w,h);
             glyph.raycastTarget=false;glyph.enabled=false;return glyph;
         }
-        private static void Pointer(RectTransform rect,System.Action hover,System.Action press)
+        private static void Pointer(RectTransform rect,System.Action press)
         {
-            var hit=rect.gameObject.AddComponent<VendingShopPointer>();hit.Hover=hover;hit.Press=press;
+            var hit=rect.gameObject.AddComponent<VendingShopPointer>();hit.Press=press;
         }
     }
 }

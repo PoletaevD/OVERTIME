@@ -41,7 +41,7 @@ namespace Overtime
             var control = Plate(_deluxeList, name, 801, y, 44, 42, Chassis, true);
             var label = T(control.rectTransform, "Page mark", 1, 0, 42, 42, 21, Power, icon, true);
             label.alignment = TextAlignmentOptions.Center;
-            Pointer(control.rectTransform, null, () =>
+            Pointer(control.rectTransform, () =>
             {
                 if (CanInput && IsDeluxe) SetDeluxeScroll(_deluxeOffset + direction * (DeluxeHeight - 70f));
             });
@@ -64,7 +64,7 @@ namespace Overtime
         {
             _hint.text = _pad
                 ? "D-PAD  INSPECT / SECTION     A  PURCHASE     B  LEAVE"
-                : "↑↓  INSPECT     ←→  SECTION     WHEEL  SCROLL     ENTER  BUY     ESC  LEAVE";
+                : "↑↓ / CLICK  INSPECT     ←→  SECTION     WHEEL  SCROLL     ENTER  BUY     ESC  LEAVE";
 
             _deluxeStock.Clear();
             for (int i = 0; i < count; i++) _deluxeStock.Add(_session.GetRow(i));
