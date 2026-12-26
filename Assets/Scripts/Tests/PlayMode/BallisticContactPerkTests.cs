@@ -296,21 +296,25 @@ namespace Overtime.Tests
             var cases = new[] {
                 ("torso", Bone(HumanBodyBones.Spine), forward, 14),
                 ("head", Bone(HumanBodyBones.Head) + up * .07f, forward, 30),
-                ("left arm", (Bone(HumanBodyBones.LeftUpperArm) + Bone(HumanBodyBones.LeftLowerArm)) * .5f, right, 6),
-                ("right arm", (Bone(HumanBodyBones.RightUpperArm) + Bone(HumanBodyBones.RightLowerArm)) * .5f, -right, 6),
-                ("left leg", (Bone(HumanBodyBones.LeftLowerLeg) + Bone(HumanBodyBones.LeftFoot)) * .5f, forward, 6),
-                ("right leg", (Bone(HumanBodyBones.RightLowerLeg) + Bone(HumanBodyBones.RightFoot)) * .5f, forward, 6)
+                ("left arm", (Bone(HumanBodyBones.LeftUpperArm) + Bone(HumanBodyBones.LeftLowerArm)) * .5f, right, 14),
+                ("right arm", (Bone(HumanBodyBones.RightUpperArm) + Bone(HumanBodyBones.RightLowerArm)) * .5f, -right, 14),
+                ("left leg", (Bone(HumanBodyBones.LeftLowerLeg) + Bone(HumanBodyBones.LeftFoot)) * .5f, forward, 14),
+                ("right leg", (Bone(HumanBodyBones.RightLowerLeg) + Bone(HumanBodyBones.RightFoot)) * .5f, forward, 14)
             };
             foreach (var (zone, point, direction, expected) in cases)
             {
                 var before = count;
                 Assert.That(Fire(enemy, point, direction, 20), Is.EqualTo(expected), zone);
-                Assert.That(region, Is.EqualTo(zone == "head" ? HitRegion.Head : zone == "torso" ? HitRegion.Body :
-                    zone.Contains("arm") ? HitRegion.Arm : HitRegion.Leg));
+                Assert.That(region, Is.EqualTo(zone == "head" ? HitRegion.Head : HitRegion.Body));
                 Assert.That(count - before, Is.EqualTo(1), $"{zone}: a shot must apply once");
+                if (zone == "head")
+                {
+                    Assert.That(System.Array.Exists(Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None),
+                        label => label.name == "Impact Readout" && label.text == "30"), Is.True, "Head hit shows only its damage");
+                }
             }
             Assert.That(System.Array.Exists(Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None),
-                label => label.name == "Impact Readout" && label.text == "HEAD 30"), Is.True, "Visible HUD confirms headshot");
+                label => label.name == "Impact Readout" && label.text == "70"), Is.True, "Torso and limbs share the numeric body readout");
             yield return null;
         }
 
@@ -360,7 +364,7 @@ namespace Overtime.Tests
                 var side = Fire(body, target, body.transform.right, 20);
                 Assert.That(rear, Is.EqualTo(Mathf.RoundToInt(14f * (1f + .25f * rank))), $"rear rank {rank}");
                 Assert.That(front, Is.EqualTo(14), $"front rank {rank}");
-                Assert.That(side, Is.EqualTo(6), $"side rank {rank}: the near arm occludes the torso and gets no rear bonus");
+                Assert.That(side, Is.EqualTo(14), $"side rank {rank}: the near arm takes body damage without a rear bonus");
             }
             yield return null;
         }
@@ -440,7 +444,7 @@ namespace Overtime.Tests
             var rig = target.GetComponentInChildren<Animator>(true);
             var leg = Vector3.Lerp(rig.GetBoneTransform(HumanBodyBones.RightLowerLeg).position,
                 rig.GetBoneTransform(HumanBodyBones.RightFoot).position, .5f);
-            Assert.That(Fire(target, leg, -target.transform.right, 20), Is.EqualTo(6), "Exposed enforcer leg at the side");
+            Assert.That(Fire(target, leg, -target.transform.right, 20), Is.EqualTo(14), "Exposed enforcer leg at the side");
             var core = target.transform.Find("Exposed Rear Power Cell");
             Assert.That(core, Is.Not.Null);
             var rayBack = new Ray(core.position - target.transform.forward * 2.4f, target.transform.forward);

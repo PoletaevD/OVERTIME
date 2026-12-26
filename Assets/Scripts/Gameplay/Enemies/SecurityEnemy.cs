@@ -430,7 +430,6 @@ namespace Overtime
             var regionScale = region switch
             {
                 HitRegion.Head => 1.5f,
-                HitRegion.Arm or HitRegion.Leg => .3f,
                 HitRegion.Body => BodyHitScale,
                 _ => 1f
             };

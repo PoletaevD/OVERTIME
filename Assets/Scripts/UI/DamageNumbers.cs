@@ -70,14 +70,7 @@ namespace Overtime
             var armored = target is ExecutorBossController boss && boss.State.ArmoredHit && !entry.Weak;
             entry.Label.color = entry.Weak ? new Color(1f, 0.81f, 0.37f) : color;
             entry.Label.fontSize = entry.Weak ? 41f : armored ? 21f : 32f;
-            var label = entry.Region switch
-            {
-                HitRegion.Head => "HEAD {0:0}",
-                HitRegion.Body => "BODY {0:0}",
-                HitRegion.Arm => "ARM {0:0}",
-                HitRegion.Leg => "LEG {0:0}",
-                _ => armored ? "{0:0.00}" : "{0:0}"
-            };
+            var label = armored ? "{0:0.00}" : "{0:0}";
             entry.Label.SetText(damage.Killed ? label + "!" : label, entry.Amount);
         }
 

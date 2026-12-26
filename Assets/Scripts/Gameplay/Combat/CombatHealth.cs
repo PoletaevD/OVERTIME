@@ -39,7 +39,7 @@ namespace Overtime
         internal void RestorePrecise(float value) => PreciseCurrent = Mathf.Clamp(value, 0f, Maximum);
     }
 
-    internal enum HitRegion { None, Body, Head, Arm, Leg }
+    internal enum HitRegion { None, Body, Head }
 
     internal readonly struct DamageResult
     {

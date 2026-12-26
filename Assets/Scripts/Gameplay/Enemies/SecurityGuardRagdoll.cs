@@ -48,13 +48,7 @@ namespace Overtime
                 var joint = s_joints[i];
                 var bone = rig.GetBoneTransform(joint.Bone);
                 var tip = joint.Tip != Joint.None ? rig.GetBoneTransform(s_joints[(int)joint.Tip].Bone) : null;
-                var region = (Joint)i switch
-                {
-                    Joint.Head => HitRegion.Head,
-                    Joint.LeftArm or Joint.LeftElbow or Joint.LeftHand or Joint.RightArm or Joint.RightElbow or Joint.RightHand => HitRegion.Arm,
-                    Joint.LeftLeg or Joint.LeftKnee or Joint.LeftFoot or Joint.RightLeg or Joint.RightKnee or Joint.RightFoot => HitRegion.Leg,
-                    _ => HitRegion.Body
-                };
+                var region = i == (int)Joint.Head ? HitRegion.Head : HitRegion.Body;
                 var volume = new GameObject("Shot: " + joint.Bone) { layer = layer };
                 var mount = volume.transform;
                 mount.SetParent(bone, false);
