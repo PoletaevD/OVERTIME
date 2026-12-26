@@ -33,7 +33,8 @@ namespace Overtime.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             SceneManager.SetActiveScene(scene);
             var art = new PlaygroundArt();
-            var title = crawlerTrial ? "WALLCRAWLER  /  LIVE TRIAL" : security ? "SECURITY DIVISION  /  LIVE TRIAL" : "COMBAT EVALUATION";
+            var crossfire = path == CrossfireTrialBuilder.Path;
+            var title = crossfire ? "CROSS INDEX  /  BREAK FOUR EMITTERS" : crawlerTrial ? "WALLCRAWLER  /  LIVE TRIAL" : security ? "SECURITY DIVISION  /  LIVE TRIAL" : "COMBAT EVALUATION";
             var room = art.BuildTemporalRoom(title);
             art.Root.name = security ? "MERIDIAN | Security Evaluation Facility" : "MERIDIAN | Combat Evaluation Facility";
             room.name = security ? "Security Evaluation Chamber" : "Combat Evaluation Chamber";
@@ -44,7 +45,7 @@ namespace Overtime.Editor
             var energy = control.AddComponent<ChronoEnergy>();
             var station = chamber.BuildStation();
             var encounter = security ? new SecurityPlaygroundBuilder(art, room) : null;
-            var actors = security ? encounter.Build(director, crawlerTrial) : new TemporalActor[]
+            var actors = crossfire ? CrossfireTrialBuilder.Build(art, room, chamber, director) : security ? encounter.Build(director, crawlerTrial) : new TemporalActor[]
             {
                 chamber.BuildDummy("Training Dummy 01", 1, new Vector3(0f, 1.52f, 3.3f)),
                 chamber.BuildDummy("Training Dummy 02", 2, new Vector3(-2.65f, 1.52f, 7.4f)),
@@ -53,7 +54,7 @@ namespace Overtime.Editor
                 chamber.BuildEmitter(director)
             };
             PlaygroundSceneBuilder.Wire(director, "_energy", energy, "_rechargeStation", station, "_worldActors", actors);
-            if (!security)
+            if (!security && !crossfire)
             {
                 chamber.BuildRoute();
             }
@@ -78,7 +79,7 @@ namespace Overtime.Editor
                 throw new InvalidOperationException($"Failed to save {path}.");
             }
 
-            RegisterScene(path);
+            if (!crossfire) RegisterScene(path);
         }
 
         internal static PlaygroundPlayer BuildPlayer(Scene scene, TemporalDirector director, Vector3 position)
