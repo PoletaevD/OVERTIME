@@ -15,7 +15,8 @@ MonoBehaviour:
   _id: 4
   _type: 0
   _displayName: ARC-04  /  Micromanagement
-  _description: Continuous three-point pulse fan. Keep shooting in BULLET TIME to stack a wave of short-range energy.
+  _description: Continuous three-point pulse fan. Keep shooting in BULLET TIME to
+    stack a wave of short-range energy.
   _icon: {fileID: 0}
   _viewmodel: {fileID: 0}
   _tuning:
@@ -26,7 +27,7 @@ MonoBehaviour:
     _reserve: 128
     _magazinePerLevel: 6
     _roomReserve: 21
-    _damage: 8
+    _damage: 6
     _reload: 1.26
     _speed: 30
     _radius: 0.042

@@ -451,6 +451,42 @@ namespace Overtime.Tests
             yield return null;
         }
 
+        [TestCase("Settings/Weapons/ARC-01 Compliance", 12, 1, 8, false)]
+        [TestCase("Resources/ARC Armory/ARC-04 Micromanagement", 6, 3, 12, false)]
+        [TestCase("Resources/ARC Armory/ARC-04 Micromanagement", 6, 3, 12, true)]
+        public void CarbineBaseDamageMatchesLiveBodyDamageAndCard(string asset, float perPulse, int pulses, float body, bool ads)
+        {
+            var definition = UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/" + asset + ".asset");
+            var gun = _route.Weapon;
+            gun.DebugEquipInstance(new WeaponInstance(-98434, definition, WeaponRarity.Common));
+            for (var i = 0; i < 32; i++) gun.AdvanceAim(.02f, ads, false);
+            Assert.That(gun.Aiming, Is.EqualTo(ads));
+
+            var target = Enemy("Security Unit", s_origin, Quaternion.identity);
+            target.Present(new TemporalTimeline(.03f), TemporalMode.Normal, false);
+            var torso = target.GetComponentInChildren<Animator>().GetBoneTransform(HumanBodyBones.Spine).position;
+            var pool = _director.PlayerProjectiles;
+            var ammo = gun.Magazine;
+            var hp = target.Health.PreciseCurrent;
+            gun.Simulate(TemporalTimeline.TickDuration, true, false, true, new Ray(torso - Vector3.forward * 1.6f, Vector3.forward),
+                Vector3.up, pool, fireHeld: true);
+
+            Assert.That(gun.Magazine, Is.EqualTo(ammo - 1));
+            Assert.That(pool.ActiveCount, Is.EqualTo(pulses));
+            for (var i = 0; i < pulses; i++)
+            {
+                Assert.That(pool.TryReadProjectile(i, out _, out _, out var damage, out _), Is.True);
+                Assert.That(damage, Is.EqualTo(perPulse));
+            }
+
+            var micro = definition.Id == WeaponId.Micromanagement;
+            for (var i = 0; i < 180 && pool.ActiveCount > 0; i++)
+                if (micro) pool.SimulateArc((float)TemporalTimeline.TickDuration);
+                else pool.Simulate((float)TemporalTimeline.TickDuration);
+            Assert.That(hp - target.Health.PreciseCurrent, Is.EqualTo(body));
+            Assert.That(gun.DisplayDamageFor(gun.ActiveSlot), Is.EqualTo(body));
+        }
+
         [UnityTest]
         public IEnumerator ActualProjectilesUseEveryRankAndTheEnemyWallFrame()
         {
