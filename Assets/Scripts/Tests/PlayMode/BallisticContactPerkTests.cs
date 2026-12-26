@@ -57,6 +57,38 @@ namespace Overtime.Tests
             return target;
         }
 
+        [TestCase(0, .40f, 8)]
+        [TestCase(1, .38f, 10)]
+        [TestCase(2, .35f, 12)]
+        public void ThermicTiersDoubleOnlyTheThreeBurnTicks(int tier, float roll, int damagePerTick)
+        {
+            var target = Enemy("Security Unit", s_origin, Quaternion.identity);
+            target.Present(new TemporalTimeline(.03f), TemporalMode.Normal, false);
+            var start = target.Health.PreciseCurrent;
+            var pool = _director.PlayerProjectiles;
+            var effects = _director.WeaponModEffects;
+            var affix = new WeaponAffix(WeaponModifier.ThermicRounds, roll, (WeaponModTier)tier);
+            var flight = new ProjectileBallistics(WeaponId.Directive, 1, 0, 0f, 0f, 0f, 0f, 0f, 0f,
+                payload: WeaponPayload.Thermic, payloadStrength: affix.Magnitude, payloadTier: affix.Tier);
+            var body = target.GetComponentInChildren<Animator>(true).GetBoneTransform(HumanBodyBones.Spine).position;
+            Assert.That(pool.TryLaunchVolley(new Ray(body - Vector3.forward * 3f, Vector3.forward), Vector3.up,
+                Vector3.zero, 100f, 1f, 90f, .025f, 35f, Physics.DefaultRaycastLayers, false, false,
+                flight, 1, 0f, 0f, 0f), Is.True);
+            var step = (float)TemporalTimeline.TickDuration;
+            for (var index = 0; index < 14; index++) pool.Simulate(step);
+            void TickLedger(int count) { for (var i = 0; i < count; i++) effects.Simulate(step); }
+            var afterHit = target.Health.PreciseCurrent;
+            Assert.That(start - afterHit, Is.EqualTo(21f), "The direct body hit is unchanged.");
+            Assert.That(effects.ThermicRemaining(target), Is.EqualTo(1.02f).Within(.0001f));
+            TickLedger(40);
+            Assert.That(target.Health.PreciseCurrent, Is.EqualTo(afterHit), "No early tick.");
+            TickLedger(1);
+            Assert.That(afterHit - target.Health.PreciseCurrent, Is.EqualTo(damagePerTick));
+            TickLedger(82);
+            Assert.That(afterHit - target.Health.PreciseCurrent, Is.EqualTo(3 * damagePerTick));
+            Assert.That(effects.ThermicRemaining(target), Is.Zero);
+        }
+
         [TestCase("Resources/ARC Armory/ARC-09 Severance", 0, false)]
         [TestCase("Resources/ARC Armory/ARC-09 Severance", 3, true)]
         [TestCase("Settings/Weapons/ARC-01 Compliance", 2, false)]

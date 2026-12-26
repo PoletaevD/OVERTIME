@@ -35,6 +35,7 @@ namespace Overtime
     {
         internal const float ThermicInterval = 0.34f;
         internal const int ThermicTicks = 3;
+        internal const float ThermicDamageMultiplier = 2f;
         internal const float ArcSecondaryFraction = .50f;
         internal const float StasisCooldown = 3.25f;
         internal const float EchoDelay = 0.62f;
@@ -98,7 +99,7 @@ namespace Overtime
             switch (payload)
             {
                 case WeaponPayload.Thermic:
-                    if (target.Health.Alive && Insert(payload, target, collider, origin, Mathf.Min(12f, damage * Mathf.Clamp(magnitude, 0.35f, WeaponModTiers.ByRank(tier,.45f,.57f,.70f)) / ThermicTicks), 0f, ThermicInterval, ThermicTicks))
+                    if (target.Health.Alive && Insert(payload, target, collider, origin, ThermicDamageMultiplier * Mathf.Min(12f, damage * Mathf.Clamp(magnitude, 0.35f, WeaponModTiers.ByRank(tier,.45f,.57f,.70f)) / ThermicTicks), 0f, ThermicInterval, ThermicTicks))
                     {
                         Publish(payload, WeaponModStage.Applied, origin, 0.24f);
                     }

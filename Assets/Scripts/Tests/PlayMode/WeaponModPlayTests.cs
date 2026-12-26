@@ -53,6 +53,19 @@ namespace Overtime.Tests
         }
 
         [Test]
+        public void ThermicAlsoDoublesTheCappedTick()
+        {
+            _first.ConfigureFieldOrder(FieldOrder.Standard);
+            BreakPersonalShield(_first);
+            var start = _first.Health.PreciseCurrent;
+            var body = _first.Body.bounds.center;
+            Effects.Contact(WeaponPayload.Thermic, .70f, _first, _first.Body, body, Vector3.back, Vector3.forward,
+                100f, WeaponModTier.III);
+            TickLedger(41);
+            Assert.That(start - _first.Health.PreciseCurrent, Is.EqualTo(24f));
+        }
+
+        [Test]
         public void RepeatedThermicHitsDoNotStackAndRewardSelectionFreezesWorldTimers()
         {
             BreakPersonalShield(_first);

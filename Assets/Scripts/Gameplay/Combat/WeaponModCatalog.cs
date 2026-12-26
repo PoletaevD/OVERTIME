@@ -234,7 +234,7 @@ namespace Overtime
                 WeaponModifier.GyroscopicStabilizer => $"-{magnitude:0%} lateral recoil",
                 WeaponModifier.PhaseAccelerator => $"Projectile accelerates · +{magnitude:0%}/s",
                 WeaponModifier.OverloadCell => $"Final round ×{magnitude:0.##}",
-                WeaponModifier.ThermicRounds => $"Burn · up to {magnitude:0%} / lower hit",
+                WeaponModifier.ThermicRounds => $"Burn · up to {magnitude * WeaponModEffects.ThermicDamageMultiplier:0%} / lower hit",
                 WeaponModifier.StasisRounds => $"Deep slow · {magnitude:0.0} s / lockout",
                 WeaponModifier.ArcRounds => $"Half-damage chain · {magnitude:0.0} m / +1 Chain link",
                 WeaponModifier.PhaseRounds => $"+{rank} body pass" + (rank>1?"es":"") + " / no cover bypass",
