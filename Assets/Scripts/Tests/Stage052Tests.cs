@@ -101,7 +101,7 @@ namespace Overtime.Tests
                 (UpgradeId.MagazineSize, UpgradeRarity.Common, new[] {1f, 2f}),
                 (UpgradeId.GeneralDamage, UpgradeRarity.Rare, new[] {.10f, .20f, .40f}),
                 (UpgradeId.CoinChance, UpgradeRarity.Common, new[] {.30f, .40f, .60f}),
-                (UpgradeId.RechargeShield, UpgradeRarity.Legendary, new[] {20f, 40f, 60f}),
+                (UpgradeId.RechargeShield, UpgradeRarity.Legendary, new[] {10f, 15f, 25f}),
                 (UpgradeId.FastReload, UpgradeRarity.Rare, new[] {.20f, .30f, .50f}),
                 (UpgradeId.GravityDamage, UpgradeRarity.Common, new[] {.10f, .15f, .20f}),
                 (UpgradeId.OrbMagazine, UpgradeRarity.Common, new[] {1f/3f, .5f, 1f}),

@@ -303,20 +303,20 @@ MonoBehaviour:
     _unit: 0
   - _id: 57
     _title: "EXECUTIVE COVER"
-    _description: "Absorbs damage before health and recharges after 4 seconds without damage."
-    _numbers: "20/40/60 shield HP"
+    _description: "Blocks damage before health. Restores 1.5 shield/s after 10s without damage."
+    _numbers: "10/15/25 shield HP"
     _category: 6
     _rarity: 4
     _maxLevel: 3
-    _magnitude: 20
+    _magnitude: 10
     _seconds: 0
     _radius: 0
     _limit: 0
     _icon: {fileID: 21300000, guid: c9ff7ae2f6c89dd79307dceb0632425f, type: 3}
     _rankValues:
-    - 20
-    - 40
-    - 60
+    - 10
+    - 15
+    - 25
     _unit: 8
   - _id: 58
     _title: "RUSH ORDER"

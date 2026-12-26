@@ -17,7 +17,8 @@ namespace Overtime
         private int _shield, _knifeShield;
         private float _rechargeDelay, _rechargeFraction;
         private bool _reviveShield, _acceleratedAfterRevive;
-        private const float RechargeShieldPointsPerSecond = 3f;
+        private const float RechargeShieldDelaySeconds = 10f;
+        private const float RechargeShieldPointsPerSecond = 1.5f;
         private int RegularShieldCap => Mathf.RoundToInt(_build?.Bonus(UpgradeId.RechargeShield) ?? 0f);
         private int KnifeShieldCap => Mathf.RoundToInt(_build?.Bonus(UpgradeId.KnifeShield) ?? 0f);
         internal int ShieldCurrent => _shield + _knifeShield;
@@ -75,7 +76,7 @@ namespace Overtime
             if (GameOver || !Alive || amount <= 0) return false;
             var incoming = Mathf.Max(0, Mathf.RoundToInt(amount * (_effects?.IncomingDamageMultiplier ?? 1f)));
             if (incoming == 0) return false;
-            _rechargeDelay = _acceleratedAfterRevive ? 3f : 4f;
+            _rechargeDelay = RechargeShieldDelaySeconds - (_acceleratedAfterRevive ? 1f : 0f);
             _rechargeFraction = 0f;
             LastShieldDamage = Mathf.Min(incoming, ShieldCurrent);
             if (LastShieldDamage > 0)
@@ -111,7 +112,7 @@ namespace Overtime
             _shield = Mathf.Max(_shield,60);
             _reviveShield = _shield>RegularShieldCap;
             _acceleratedAfterRevive = _build.Powered(Circuit.ProtectedReturn);
-            _rechargeDelay = _acceleratedAfterRevive ? 3f : 4f;
+            _rechargeDelay = RechargeShieldDelaySeconds - (_acceleratedAfterRevive ? 1f : 0f);
             _rechargeFraction=0f;
             return true;
         }

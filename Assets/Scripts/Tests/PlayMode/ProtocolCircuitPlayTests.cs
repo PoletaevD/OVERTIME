@@ -159,7 +159,7 @@ namespace Overtime.Tests
             Equip(UpgradeId.RechargeShield, UpgradeId.LastResort);
             var combat = _player.Combat;
             combat.ApplyPerk(UpgradeId.RechargeShield);
-            Assert.That(combat.ShieldMaximum, Is.EqualTo(20));
+            Assert.That(combat.ShieldMaximum, Is.EqualTo(10));
             Assert.That(combat.TakeDamage(999), Is.True);
             Assert.That(combat.Alive, Is.False);
             Assert.That(combat.TryLastResort(false), Is.False);
@@ -169,20 +169,21 @@ namespace Overtime.Tests
             Assert.That(combat.ShieldCurrent, Is.EqualTo(60));
             Assert.That(_build.LastResortAvailable, Is.False);
 
-            Assert.That(combat.TakeDamage(50), Is.True);
-            Assert.That(combat.ShieldCurrent, Is.EqualTo(10));
-            combat.SimulateShield(2.99f);
-            Assert.That(combat.ShieldCurrent, Is.EqualTo(10));
+            Assert.That(combat.TakeDamage(55), Is.True);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(5));
+            combat.SimulateShield(8.99f);
+            Assert.That(combat.ShieldRechargePending, Is.True);
             combat.SimulateShield(.20f);
-            Assert.That(combat.ShieldCurrent, Is.EqualTo(10));
-            Assert.That(combat.Capture().ShieldFraction, Is.EqualTo(.57f).Within(.0001f));
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(5));
+            Assert.That(combat.Capture().ShieldFraction, Is.EqualTo(.285f).Within(.0001f));
             combat.SimulateShield(4f);
-            Assert.That(combat.ShieldCurrent, Is.EqualTo(20));
-            Assert.That(combat.TakeDamage(10), Is.True);
-            combat.SimulateShield(3.50f);
             Assert.That(combat.ShieldCurrent, Is.EqualTo(10));
-            combat.SimulateShield(1.20f);
-            Assert.That(combat.ShieldCurrent, Is.EqualTo(12));
+            Assert.That(combat.TakeDamage(5), Is.True);
+            combat.SimulateShield(9.50f);
+            Assert.That(combat.ShieldRechargePending, Is.True);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(5));
+            combat.SimulateShield(2.00f);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(7));
             Assert.That(combat.TakeDamage(999), Is.True);
             Assert.That(combat.TryLastResort(true), Is.False, "No second revive.");
         }

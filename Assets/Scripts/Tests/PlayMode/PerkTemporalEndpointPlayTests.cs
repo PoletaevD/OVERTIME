@@ -94,6 +94,46 @@ namespace Overtime.Tests
             Assert.That(damage, Is.EqualTo(directDamage * fraction).Within(.0001));
         }
 
+        [Test]
+        public void ExecutiveCoverRestartsOnDamageAndReplaysTimedRecharge()
+        {
+            var combat = _player.Combat;
+            foreach (var cap in new[] { 10, 15, 25 })
+            {
+                Grant(UpgradeId.RechargeShield);
+                Assert.That(combat.ShieldMaximum, Is.EqualTo(cap));
+                Assert.That(combat.ShieldCurrent, Is.EqualTo(cap));
+            }
+
+            var hp = combat.Health.Current;
+            Assert.That(_director.DamagePlayer(25), Is.True);
+            Assert.That(combat.Health.Current, Is.EqualTo(hp));
+            Tick(720, TemporalMode.Normal);
+            Assert.That(combat.ShieldCurrent, Is.Zero);
+            Assert.That(_director.DamagePlayer(2), Is.True);
+            Assert.That(combat.Health.Current, Is.EqualTo(hp - 2));
+
+            Tick(1199, TemporalMode.Normal);
+            Assert.That(combat.ShieldRechargePending, Is.True);
+            Assert.That(combat.ShieldCurrent, Is.Zero);
+            Assert.That(_director.DamagePlayer(0), Is.False);
+            Tick(265, TemporalMode.Normal);
+            Assert.That(combat.ShieldRechargePending, Is.False);
+            var recharged = combat.Capture();
+            Assert.That(recharged.Shield, Is.EqualTo(3));
+            Assert.That(recharged.ShieldFraction, Is.EqualTo(.3f).Within(.005f));
+
+            var at = _director.PlayerTimeline.Cursor;
+            Tick(10, TemporalMode.Recall);
+            var replayTicks = (int)(at - _director.PlayerTimeline.Cursor);
+            Assert.That(replayTicks, Is.Positive);
+            Assert.That(combat.Capture().ShieldFraction, Is.Not.EqualTo(recharged.ShieldFraction));
+            _director.Advance(0d, default);
+            Tick(replayTicks, TemporalMode.Normal);
+            Assert.That(combat.ShieldCurrent, Is.EqualTo(recharged.Shield));
+            Assert.That(combat.Capture().ShieldFraction, Is.EqualTo(recharged.ShieldFraction).Within(.0001f));
+        }
+
         [TestCase(1, 30)]
         [TestCase(2, 40)]
         [TestCase(3, 50)]

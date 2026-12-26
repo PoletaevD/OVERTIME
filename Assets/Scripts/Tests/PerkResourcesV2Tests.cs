@@ -37,20 +37,33 @@ namespace Overtime.Tests
         [Test] public void ShieldAbsorbsBeforeHp_OnlyOverflowReachesHealth_RechargesAfterDelay()
         {
             Grant(UpgradeId.RechargeShield);
-            Assert.That(_combat.ShieldCurrent,Is.EqualTo(20));
-            int blue=0; _combat.ShieldDamaged+=n=>blue+=n;
-            _combat.TakeDamage(12); Assert.That(_hp.Current,Is.EqualTo(100));
-            _combat.TakeDamage(15); Assert.That(blue,Is.EqualTo(20));
-            Assert.That(_hp.Current,Is.EqualTo(93)); Assert.That(_combat.ShieldCurrent,Is.Zero);
-            _combat.SimulateShield(3.9f);Assert.That(_combat.ShieldCurrent,Is.Zero);
-            Assert.That(_combat.ShieldRechargePending,Is.True);
-            _combat.SimulateShield(1.11f); Assert.That(_combat.ShieldCurrent,Is.EqualTo(3));
-            Assert.That(_combat.ShieldRechargePending,Is.False);
-            Assert.That(_combat.Capture().ShieldFraction,Is.EqualTo(.03f).Within(.0001f));
-            _combat.SimulateShield(3f); Assert.That(_combat.ShieldCurrent,Is.EqualTo(12));
+            Assert.That(_combat.ShieldCurrent, Is.EqualTo(10));
+            int shieldDamage = 0;
+            _combat.ShieldDamaged += amount => shieldDamage += amount;
+            Assert.That(_combat.TakeDamage(7), Is.True);
+            Assert.That(_hp.Current, Is.EqualTo(100));
+            Assert.That(_combat.TakeDamage(8), Is.True);
+            Assert.That(shieldDamage, Is.EqualTo(10));
+            Assert.That(_hp.Current, Is.EqualTo(95));
+            Assert.That(_combat.ShieldCurrent, Is.Zero);
+
+            _combat.SimulateShield(9.9f);
+            Assert.That(_combat.ShieldRechargePending, Is.True);
+            Assert.That(_combat.ShieldCurrent, Is.Zero);
+            _combat.SimulateShield(2.11f);
+            Assert.That(_combat.ShieldRechargePending, Is.False);
+            Assert.That(_combat.ShieldCurrent, Is.EqualTo(3));
+            Assert.That(_combat.Capture().ShieldFraction, Is.EqualTo(.015f).Within(.0001f));
+
             _combat.TakeDamage(2);
-            Grant(UpgradeId.RechargeShield); Assert.That(_combat.ShieldCurrent,Is.EqualTo(30),"rank-up adds capacity increment, not a free full refill");
-            Assert.That(_combat.ShieldMaximum,Is.EqualTo(40));
+            Grant(UpgradeId.RechargeShield);
+            Assert.That(_combat.ShieldCurrent, Is.EqualTo(6), "Rank-up grants only the capacity increment.");
+            Assert.That(_combat.ShieldMaximum, Is.EqualTo(15));
+            Grant(UpgradeId.RechargeShield);
+            Assert.That(_combat.ShieldCurrent, Is.EqualTo(16));
+            Assert.That(_combat.ShieldMaximum, Is.EqualTo(25));
+            _combat.SimulateShield(60f);
+            Assert.That(_combat.ShieldCurrent, Is.EqualTo(25));
         }
         [Test] public void OneResurrectionOnly_HalfMaximumHP_TransientShieldDoesNotRegenerateOrReturnOnRewind()
         {
@@ -70,9 +83,14 @@ namespace Overtime.Tests
         {
             Grant(UpgradeId.RechargeShield);Grant(UpgradeId.LastResort); _combat.TakeDamage(1000);
             Assert.That(_combat.TryLastResort(true),Is.True);Assert.That(_combat.ShieldCurrent,Is.EqualTo(60));
-            _combat.TakeDamage(60);_combat.SimulateShield(3.5f);Assert.That(_combat.ShieldCurrent,Is.EqualTo(1));
-            _combat.SimulateShield(7f);Assert.That(_combat.ShieldCurrent,Is.EqualTo(20));
-            _combat.TakeDamage(10);_combat.SimulateShield(3.5f);Assert.That(_combat.ShieldCurrent,Is.EqualTo(10));
+            _combat.TakeDamage(60);
+            _combat.SimulateShield(9.75f);
+            Assert.That(_combat.ShieldCurrent, Is.EqualTo(1));
+            _combat.SimulateShield(7f);
+            Assert.That(_combat.ShieldCurrent, Is.EqualTo(10));
+            _combat.TakeDamage(5);
+            _combat.SimulateShield(9.75f);
+            Assert.That(_combat.ShieldCurrent, Is.EqualTo(5), "The first refill spends the cooldown reduction.");
         }
         [Test] public void AllFourCostsFollowExactRanksAndPurchasingCapacityDoesNotAllowInfiniteEnergy()
         {
