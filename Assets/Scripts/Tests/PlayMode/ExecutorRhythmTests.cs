@@ -95,6 +95,32 @@ namespace Overtime.Tests
         }
 
 
+        [Test]
+        public void NonChargeAttacksKeepTheirWarningAndSpendLessTimeInExecution()
+        {
+            Enter(ExecutorPhase.Overdrive);
+            var attacks = new[]
+            {
+                (ExecutorAttack.LaserSweep, .44f, 1.64f), (ExecutorAttack.RadialBarrage, .36f, 2.04f),
+                (ExecutorAttack.GravityShockwave, .40f, 1.42f), (ExecutorAttack.EnergyBombardment, .34f, 1.90f),
+                (ExecutorAttack.MechanicalPursuit, .09f, 1.31f), (ExecutorAttack.CrushingLeap, .48f, .83f),
+                (ExecutorAttack.ChainLeap, .48f, .78f), (ExecutorAttack.OverdriveBarrage, .37f, 2.08f)
+            };
+            foreach (var (attack, tell, originalExecution) in attacks)
+            {
+                _boss.DebugForce(attack);
+                Assert.That(_boss.State.Stage, Is.EqualTo(ExecutorStage.Telegraph), attack.ToString());
+                Assert.That(_boss.State.Duration, Is.EqualTo(tell).Within(.001f));
+                Advance(.05f);
+                if (attack == ExecutorAttack.EnergyBombardment)
+                    Assert.That(_boss.Vfx.transform.Find("Bomb strike indicator").GetComponent<MeshRenderer>().enabled, Is.True);
+                for (var i = 0; i < 180 && _boss.State.Stage != ExecutorStage.Execution; i++)
+                    _director.Advance(Step, default);
+                Assert.That(_boss.State.Stage, Is.EqualTo(ExecutorStage.Execution), attack.ToString());
+                Assert.That(_boss.State.Duration, Is.EqualTo(originalExecution / 1.5f).Within(.005f), attack.ToString());
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void FinalRollProvidesARealCounterWindow(bool twin)

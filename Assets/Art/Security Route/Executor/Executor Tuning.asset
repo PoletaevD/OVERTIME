@@ -38,7 +38,7 @@ MonoBehaviour:
   OverdriveTurnRate: 34
   OverdriveRollSpeed: 20
   LeapHeight: 5.2
-  WalkSpeed: 6.35
+  WalkSpeed: 9.525
   KillEnergy: 35
   MaximumHealth: 4888
   ArmorPlateHealth: 90
@@ -78,7 +78,7 @@ MonoBehaviour:
     Weight: 4
     Telegraph: 0.44
     Windup: 0.67
-    Execution: 1.64
+    Execution: 1.093
     Recovery: 0.12
     Cooldown: 4.8
     Damage: 24
@@ -91,7 +91,7 @@ MonoBehaviour:
     Weight: 5
     Telegraph: 0.36
     Windup: 0.43
-    Execution: 2.04
+    Execution: 1.36
     Recovery: 0.11
     Cooldown: 3.65
     Damage: 14
@@ -104,7 +104,7 @@ MonoBehaviour:
     Weight: 3
     Telegraph: 0.4
     Windup: 0.49
-    Execution: 1.42
+    Execution: 0.947
     Recovery: 0.12
     Cooldown: 4.5
     Damage: 24
@@ -117,7 +117,7 @@ MonoBehaviour:
     Weight: 4
     Telegraph: 0.34
     Windup: 0.54
-    Execution: 1.9
+    Execution: 1.267
     Recovery: 0.12
     Cooldown: 4.3
     Damage: 24
@@ -156,7 +156,7 @@ MonoBehaviour:
     Weight: 4
     Telegraph: 0.09
     Windup: 0.09
-    Execution: 1.31
+    Execution: 0.873
     Recovery: 0.11
     Cooldown: 2.6
     Damage: 0
@@ -169,7 +169,7 @@ MonoBehaviour:
     Weight: 6
     Telegraph: 0.48
     Windup: 0.29
-    Execution: 0.83
+    Execution: 0.553
     Recovery: 0.67
     Cooldown: 4
     Damage: 32
@@ -182,7 +182,7 @@ MonoBehaviour:
     Weight: 5
     Telegraph: 0.48
     Windup: 0.28
-    Execution: 0.78
+    Execution: 0.52
     Recovery: 0.76
     Cooldown: 6.5
     Damage: 27
@@ -208,7 +208,7 @@ MonoBehaviour:
     Weight: 6
     Telegraph: 0.37
     Windup: 0.43
-    Execution: 2.08
+    Execution: 1.387
     Recovery: 0.47
     Cooldown: 4.8
     Damage: 17

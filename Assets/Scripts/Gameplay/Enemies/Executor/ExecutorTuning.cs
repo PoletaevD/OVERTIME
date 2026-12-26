@@ -49,7 +49,7 @@ namespace Overtime
         public float OverdriveTurnRate = 34f;
         public float OverdriveRollSpeed = 20f;
         public float LeapHeight = 5.2f;
-        public float WalkSpeed = 6.35f;
+        public float WalkSpeed = 9.525f;
         public float KillEnergy = 35f;
         public int MaximumHealth = 4888;
         [Min(1f)] public float ArmorPlateHealth = 90f;
@@ -78,17 +78,17 @@ namespace Overtime
 
         public AttackSettings[] Attacks =
         {
-            new(ExecutorAttack.LaserSweep, 0, 4, 0.44f, 0.67f, 1.64f, 0.12f, 4.8f, 24, 0.37f, 0, 0, ExecutorNodes.Core),
-            new(ExecutorAttack.RadialBarrage, 0, 5, 0.36f, 0.43f, 2.04f, 0.11f, 3.65f, 14, 0.21f, 4, 19, ExecutorNodes.Sides),
-            new(ExecutorAttack.GravityShockwave, 0, 3, 0.4f, 0.49f, 1.42f, 0.12f, 4.5f, 24, 0.65f, 1, 25, ExecutorNodes.Lower),
-            new(ExecutorAttack.EnergyBombardment, 0, 4, 0.34f, 0.54f, 1.9f, 0.12f, 4.3f, 24, 2.5f, 5, 0, ExecutorNodes.Upper),
+            new(ExecutorAttack.LaserSweep, 0, 4, 0.44f, 0.67f, 1.093f, 0.12f, 4.8f, 24, 0.37f, 0, 0, ExecutorNodes.Core),
+            new(ExecutorAttack.RadialBarrage, 0, 5, 0.36f, 0.43f, 1.36f, 0.11f, 3.65f, 14, 0.21f, 4, 19, ExecutorNodes.Sides),
+            new(ExecutorAttack.GravityShockwave, 0, 3, 0.4f, 0.49f, 0.947f, 0.12f, 4.5f, 24, 0.65f, 1, 25, ExecutorNodes.Lower),
+            new(ExecutorAttack.EnergyBombardment, 0, 4, 0.34f, 0.54f, 1.267f, 0.12f, 4.3f, 24, 2.5f, 5, 0, ExecutorNodes.Upper),
             new(ExecutorAttack.RollingCharge, 1, 7, 0.23f, 0.14f, 1.6f, 0.65f, 3.8f, 31, 1.8f, 1, 0, ExecutorNodes.Core),
             new(ExecutorAttack.MultiCharge, 1, 5, 0.23f, 0.13f, 1.6f, 0.65f, 5.7f, 28, 1.8f, 2, 0, ExecutorNodes.Core),
-            new(ExecutorAttack.MechanicalPursuit, 1, 4, 0.09f, 0.09f, 1.31f, 0.11f, 2.6f, 0, 0f, 0, 0, ExecutorNodes.None),
-            new(ExecutorAttack.CrushingLeap, 2, 6, 0.48f, 0.29f, 0.83f, 0.67f, 4f, 32, 3.3f, 1, 19, ExecutorNodes.Lower),
-            new(ExecutorAttack.ChainLeap, 2, 5, 0.48f, 0.28f, 0.78f, 0.76f, 6.5f, 27, 3.1f, 3, 18, ExecutorNodes.Lower | ExecutorNodes.Core),
+            new(ExecutorAttack.MechanicalPursuit, 1, 4, 0.09f, 0.09f, 0.873f, 0.11f, 2.6f, 0, 0f, 0, 0, ExecutorNodes.None),
+            new(ExecutorAttack.CrushingLeap, 2, 6, 0.48f, 0.29f, 0.553f, 0.67f, 4f, 32, 3.3f, 1, 19, ExecutorNodes.Lower),
+            new(ExecutorAttack.ChainLeap, 2, 5, 0.48f, 0.28f, 0.52f, 0.76f, 6.5f, 27, 3.1f, 3, 18, ExecutorNodes.Lower | ExecutorNodes.Core),
             new(ExecutorAttack.RollingSlam, 2, 7, 0.24f, 0.14f, 1.45f, 0.72f, 6.5f, 33, 2.1f, 1, 0, ExecutorNodes.Core),
-            new(ExecutorAttack.OverdriveBarrage, 2, 6, 0.37f, 0.43f, 2.08f, 0.47f, 4.8f, 17, 0.22f, 4, 22, ExecutorNodes.Sides | ExecutorNodes.Upper)
+            new(ExecutorAttack.OverdriveBarrage, 2, 6, 0.37f, 0.43f, 1.387f, 0.47f, 4.8f, 17, 0.22f, 4, 22, ExecutorNodes.Sides | ExecutorNodes.Upper)
         };
 
         internal float NominalPhaseHealth(ExecutorPhase phase, float maximum) => maximum * (phase switch
