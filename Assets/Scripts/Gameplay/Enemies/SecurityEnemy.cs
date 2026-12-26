@@ -32,6 +32,8 @@ namespace Overtime
         private FieldOrderBadge _fieldBadge;
         internal FieldOrder Order { get; private set; }
         private const float AimTolerance = 3f;
+        private const float FirearmSpreadHalfAngle = 1.5f;
+        private const float DroneSpreadHalfAngle = 2f;
         private const float DroneAcceleration = 12f;
         private const float DroneLookAhead = 0.28f;
         private const float DroneDetourDuration = 0.48f;
@@ -759,6 +761,7 @@ namespace Overtime
             var tuning = weapon.Tuning;
             var damage = Mathf.Max(1f, (_damage * _activeDamageScale) / tuning.Pellets);
             var lifetime = Mathf.Max(tuning.Lifetime, (aim.magnitude + 1f) / tuning.Speed);
+            shot.direction = OrdinaryShotDirection(shot.direction, FirearmSpreadHalfAngle);
             if (_projectiles.TryLaunchGuard(shot, tuning.Speed, lifetime, tuning.Radius, damage, weapon, transform))
             {
                 _state.State = SecurityEnemyState.Attacking;
@@ -1072,7 +1075,8 @@ namespace Overtime
             var muzzle = origin + _state.Aim * muzzleDistance;
             var damage = (weapon.Type == WeaponType.Scatter ? _damage * 3f / tuning.Pellets : _damage) * _activeDamageScale;
             var radius = weapon.Type == WeaponType.Scatter ? Mathf.Min(_projectileRadius, 0.065f) : _projectileRadius;
-            if (!_projectiles.TryLaunchGuard(new Ray(muzzle, _state.Aim), _projectileSpeed, _projectileLifetime, radius, damage, weapon, transform))
+            var direction = OrdinaryShotDirection(_state.Aim, FirearmSpreadHalfAngle);
+            if (!_projectiles.TryLaunchGuard(new Ray(muzzle, direction), _projectileSpeed, _projectileLifetime, radius, damage, weapon, transform))
             {
                 return;
             }
@@ -1220,7 +1224,9 @@ namespace Overtime
                 return;
             }
 
-            if (_projectiles.TryLaunch(origin, _state.Aim, _projectileSpeed, _projectileLifetime, _projectileRadius, ScaledDamage(_damage), _kind == SecurityEnemyKind.Drone, transform))
+            var drone = _kind == SecurityEnemyKind.Drone;
+            var direction = OrdinaryShotDirection(_state.Aim, drone ? DroneSpreadHalfAngle : FirearmSpreadHalfAngle);
+            if (_projectiles.TryLaunch(origin, direction, _projectileSpeed, _projectileLifetime, _projectileRadius, ScaledDamage(_damage), drone, transform))
             {
                 _state.Attacks++;
                 if (_kind == SecurityEnemyKind.Drone)
@@ -1238,6 +1244,17 @@ namespace Overtime
             {
                 _state.Cooldown = _cooldownSeconds * FieldOrders.CooldownScale(Order);
             }
+        }
+
+        private Vector3 OrdinaryShotDirection(Vector3 aim, float halfAngle)
+        {
+            // Derive spread from the rewindable shot count, independent of AI or loot rolls.
+            var sample = unchecked((uint)RoomRandom.Mix((int)_guardSeed ^ 0x53505244, _rewardId, (int)_state.Attacks));
+            const float unit = 1f / 65536f;
+            var radius = Mathf.Sqrt((sample >> 16) * unit) * Mathf.Tan(halfAngle * Mathf.Deg2Rad);
+            var azimuth = (sample & 0xFFFFu) * (2f * Mathf.PI * unit);
+            var offset = new Vector3(radius * Mathf.Cos(azimuth), radius * Mathf.Sin(azimuth), 1f);
+            return Quaternion.LookRotation(aim, transform.up) * offset.normalized;
         }
 
         private void AdvanceEnforcer(Vector3 toPlayer, float step)

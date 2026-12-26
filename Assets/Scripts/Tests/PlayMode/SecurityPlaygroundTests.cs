@@ -336,6 +336,84 @@ namespace Overtime.Tests
             Assert.That(core.enabled, Is.False);
         }
 
+        [TestCase("Guard")]
+        [TestCase("Drone wall")]
+        [TestCase("Drone ceiling")]
+        [Category("HostileFlightBalance")]
+        public void OrdinaryFireVariesAroundTheAimAndReplaysExactly(string lane)
+        {
+            var enemy = lane == "Guard" ? _guard : _drone;
+            var target = lane == "Guard" ? s_guardLane : lane == "Drone wall"
+                ? new Vector3(-6.11f, 3.91f, 4f) : new Vector3(-0.5f, 6.10f, 7.5f);
+            var up = lane == "Guard" ? Quaternion.identity : lane == "Drone wall"
+                ? Quaternion.FromToRotation(Vector3.up, Vector3.right) : s_ceiling;
+            var maximum = lane == "Guard" ? 1.5f : 2f;
+            var expectedSpeed = lane == "Guard" ? 16f : 13.5f;
+
+            void Begin(uint seed)
+            {
+                SetGuardSeed(enemy, seed);
+                Restart();
+                Isolate(enemy);
+                MovePlayer(target, up);
+            }
+
+            Ray ReadShot()
+            {
+                Assert.That(_pool.TryReadFlight(0, out var flight, out var speed, out _), Is.True);
+                Assert.That(speed, Is.EqualTo(expectedSpeed));
+                return flight;
+            }
+
+            Begin(1u);
+            TickUntil(() => enemy.Attacks == 1, 150);
+            var first = ReadShot();
+            var firstAim = enemy.Aim;
+            _director.Energy.Recharge();
+            Tick(1, TemporalMode.Override);
+            Assert.That(enemy.Attacks, Is.Zero);
+            Assert.That(_pool.Generation, Is.Zero);
+            TickUntil(() => enemy.Attacks == 1, 30);
+            Assert.That(ReadShot().direction, Is.EqualTo(first.direction));
+            Assert.That(ReadShot().origin, Is.EqualTo(first.origin));
+            Assert.That(enemy.Aim, Is.EqualTo(firstAim));
+
+            const int samples = 24;
+            var average = Vector3.zero;
+            var steepest = 0f;
+            for (var index = 1u; index <= samples; index++)
+            {
+                if (index > 1)
+                {
+                    _pool.ClearOwner(enemy.transform);
+                    TickUntil(() => enemy.Attacks == index, 200);
+                }
+
+                var shot = ReadShot();
+                var local = Quaternion.Inverse(Quaternion.LookRotation(enemy.Aim)) * shot.direction;
+                var angle = Vector3.Angle(shot.direction, enemy.Aim);
+                average += local;
+                steepest = Mathf.Max(steepest, angle);
+                Assert.That(angle, Is.LessThanOrEqualTo(maximum + .01f));
+            }
+
+            var mean = Vector3.Angle(average, Vector3.forward);
+            var close = 5f * Mathf.Tan(steepest * Mathf.Deg2Rad);
+            var far = 15f * Mathf.Tan(steepest * Mathf.Deg2Rad);
+            TestContext.WriteLine($"{lane}: {samples} bolts; max {steepest:F2}°, mean offset {mean:F2}°, {close:F2}/{far:F2} m at 5/15 m");
+            Assert.That(steepest, Is.GreaterThan(maximum * .65f), "Live shots must vary instead of following the exact aim.");
+            Assert.That(mean, Is.LessThan(maximum * .35f), "No directional bias in the sample.");
+            Assert.That(close, Is.LessThan(.18f));
+            Assert.That(far, Is.LessThan(.54f));
+
+            Begin(1u);
+            TickUntil(() => enemy.Attacks == 1, 150);
+            Assert.That(ReadShot().direction, Is.EqualTo(first.direction));
+            Begin(4u);
+            TickUntil(() => enemy.Attacks == 1, 150);
+            Assert.That(Vector3.Angle(ReadShot().direction, first.direction), Is.GreaterThan(.05f));
+        }
+
         [Test]
         public void DroneHoldsItsCombatRangeAndEasesIntoANewHeading()
         {
@@ -411,6 +489,7 @@ namespace Overtime.Tests
         }
 
         [Test]
+        [Category("HostileFlightBalance")]
         public void AuditorTelegraphLocksAndAllowsAVisibleDodge()
         {
             StartAuditorAttack();
