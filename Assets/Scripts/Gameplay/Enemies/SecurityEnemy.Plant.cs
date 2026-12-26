@@ -6,12 +6,12 @@ namespace Overtime
     {
         // The socket remains responsible for reward, history, wave timing and health.
         // No second actor, moving trigger or orphan hazard survives a rewind.
-        internal const float PressLead = .84f;
+        internal const float PressLead = .14f;
         internal const float RepairSeconds = 3f;
         internal const float AxleSeat = .92f;
         private const float Stroke = 27.5f;
-        private const float RollSpeed = 17.2f;
-        private const float RamApproachSpeed = 6.65f;
+        private const float RollSpeed = 34.4f;
+        private const float RamApproachSpeed = 9.975f;
         private const float RepairTravel = 7.35f;
         private const float ServiceBudgetReferenceSpeed = 6.7f;
         internal const float ServiceReplanDistance = 1.75f;
@@ -50,6 +50,7 @@ namespace Overtime
             internal bool PressSetup;
             internal float PressTurnBlocked;
             internal float PressSetupTime;
+            internal float BackoffLeft;
             internal int ServiceMisses;
         }
 
@@ -150,7 +151,7 @@ namespace Overtime
             mill.ScanDelay -= step;
             mill.RetryDelay -= step;
             if (!_health.Alive || _state.DispatchLeft > 0f) return true;
-            if (_state.State == SecurityEnemyState.Recovering && _state.PhaseRemaining > 0f) return true;
+            if (!Press && _state.State == SecurityEnemyState.Recovering && _state.PhaseRemaining > 0f) return true;
             if (Press) SimulatePress(target, step);
             else Service(target, step);
             return true;
@@ -159,13 +160,20 @@ namespace Overtime
         private void SimulatePress(Vector3 target, float step)
         {
             ref var mill = ref _state.Mill;
+            if (mill.BackoffLeft > 0f && BackOffPress(step)) return;
             if (_state.State == SecurityEnemyState.Aiming)
             {
-                if (_state.PhaseRemaining > 0f) return;
+                if (_state.PhaseRemaining > 0f)
+                {
+                    // Roll into the visible lane, but don't push the player during the tell.
+                    if ((target - transform.position).sqrMagnitude > 1.8f * 1.8f)
+                        AdvanceRail(Mathf.Min(2f * step, Mathf.Max(0f, mill.Track.Length - mill.Run - 1f)));
+                    return;
+                }
                 _state.Attacks++;
                 _state.State = SecurityEnemyState.Attacking;
                 mill.Motion = AnnexMachineMotion.Committed;
-                _state.PhaseRemaining = mill.Track.Length / RollSpeed;
+                _state.PhaseRemaining = (mill.Track.Length - mill.Run) / RollSpeed;
                 _plant.Cue(1, _director.Mode);
                 return;
             }
@@ -175,12 +183,20 @@ namespace Overtime
                 var p = transform.position;
                 var face = p + transform.forward * .55f - transform.up * .39f;
                 var side = transform.right * .395f;
-                if (TouchesPlayer(face - side, face + side, .205f + RollSpeed * step))
+                // Sweep the bumper forward; faster travel does not make it wider.
+                var sweep = transform.forward * Mathf.Min(RollSpeed * step, mill.Track.Length - mill.Run);
+                if (TouchesPlayer(face - side, face + side, .205f) ||
+                    TouchesPlayer(face - side + sweep, face + side + sweep, .205f))
                 {
                     _director.DamagePlayer(ScaledDamage(16), p);
                     RecoverPlant(3);
+                    BackOffPress(step);
                 }
-                else if (!AdvanceRail(step * RollSpeed)) RecoverPlant(2);
+                else if (!AdvanceRail(step * RollSpeed))
+                {
+                    RecoverPlant(2);
+                    BackOffPress(step);
+                }
                 return;
             }
 
@@ -206,8 +222,16 @@ namespace Overtime
                 }
                 return;
             }
+            // Finish crossing the seam before replacing a banked pursuit lane.
+            if (mill.Track != null && mill.Run > 0f && !_railProbe.Valid(new Pose(transform.position, transform.rotation), false))
+            {
+                if (!AdvanceRail(step * RamApproachSpeed)) RecoverPlant(2);
+                return;
+            }
             if (canStart && _state.GuardReplan <= 0f)
             {
+                mill.Track = null;
+                mill.Run = 0f;
                 var start = transform.rotation;
                 if (FacePlant(heading, step))
                 {
@@ -232,17 +256,55 @@ namespace Overtime
                     BeginPressSetup();
                     return;
                 }
+                // Turning toward a fresh lane isn't a reason to brake.
+                var distance = (Vector3.Dot(transform.forward, heading) < 0f ? -1f : 1f) * RamApproachSpeed * .4f * step;
+                var pose = new Pose(transform.position + transform.forward * distance, transform.rotation);
+                if (_railProbe.Valid(pose, false) && !MovesIntoNeighbor(transform.position, pose.position) &&
+                    (pose.position - target).sqrMagnitude > 1.35f * 1.35f)
+                {
+                    transform.position = pose.position;
+                    _state.StrideDistance += distance;
+                    _state.State = SecurityEnemyState.Moving;
+                    mill.Motion = AnnexMachineMotion.Pursuit;
+                }
+                return;
             }
-            else mill.PressTurnBlocked = 0f;
-            if (!_state.SeesPlayer || to.sqrMagnitude > engage * engage || _state.Cooldown > .38f && to.sqrMagnitude > 4f * 4f ||
-                mill.Track != null && mill.Run > 0f && !_railProbe.Valid(new Pose(transform.position, transform.rotation), false))
-                Approach(target, step);
-            else
+            mill.PressTurnBlocked = 0f;
+            Approach(target, step);
+        }
+
+        // Retrace the checked surface in reverse, nose still facing forward. At
+        // point-blank range there may be no forward distance to retrace yet.
+        private bool BackOffPress(float step)
+        {
+            ref var mill = ref _state.Mill;
+            var distance = Mathf.Min(RamApproachSpeed * step, mill.BackoffLeft);
+            var traced = mill.Track != null && mill.Run > .0001f;
+            if (traced) distance = Mathf.Min(distance, mill.Run);
+            var pose = traced ? mill.Track.At(mill.Run - distance) :
+                new Pose(transform.position - transform.forward * distance, transform.rotation);
+            if (!_railProbe.Valid(pose, traced) || MovesIntoNeighbor(transform.position, pose.position))
             {
-                _state.State = SecurityEnemyState.Idle;
-                mill.Motion = _state.Cooldown > 0f ? AnnexMachineMotion.Recovery : AnnexMachineMotion.Idle;
-                if (!canStart || _state.GuardReplan > 0f) FacePlant(heading, step);
+                mill.BackoffLeft = 0f;
+                mill.Track = null;
+                _state.GuardReplan = 0f;
+                return false;
             }
+            transform.SetPositionAndRotation(pose.position, pose.rotation);
+            _state.Aim = transform.forward;
+            _state.StrideDistance -= distance;
+            if (traced) mill.Run -= distance;
+            mill.BackoffLeft = Mathf.Max(0f, mill.BackoffLeft - distance);
+            // Do not hand over to turning/replanning mid-fillet.
+            if (mill.BackoffLeft < .0001f && traced && mill.Run > .0001f && !_railProbe.Valid(pose, false))
+                mill.BackoffLeft = RamApproachSpeed * step;
+            if (mill.BackoffLeft < .0001f)
+            {
+                mill.BackoffLeft = 0f;
+                mill.Track = null;
+                _state.GuardReplan = 0f;
+            }
+            return true;
         }
 
         private void BeginPressSetup()
@@ -330,7 +392,7 @@ namespace Overtime
             if (!AdvanceRail(step * (Press ? RamApproachSpeed : RepairTravel)))
             {
                 mill.Track = null;
-                if (pressSetup && mill.Run <= 0f) _state.GuardReplan = PressSetupRetry;
+                if (Press) _state.GuardReplan = mill.Run > 0f ? 0f : PressSetupRetry;
             }
         }
 
@@ -867,12 +929,13 @@ namespace Overtime
         {
             _state.DirectionLocked = false;
             _state.Mill.Slot = 0;
-            _state.Mill.Track = null;
+            if (Press) _state.Mill.BackoffLeft = 1.15f;
+            else _state.Mill.Track = null;
             _state.Mill.Motion = AnnexMachineMotion.Recovery;
             _state.Mill.PressSetup = false;
             _state.State = SecurityEnemyState.Recovering;
-            _state.PhaseRemaining = Press ? 1.04f : 1.14f;
-            _state.Cooldown = Press ? 1.62f : 2.45f;
+            _state.PhaseRemaining = Press ? 1.15f / RamApproachSpeed : 1.14f;
+            _state.Cooldown = Press ? 0f : 2.45f;
             _plant.Cue(cue, _director.Mode);
         }
     }

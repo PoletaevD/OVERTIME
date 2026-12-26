@@ -107,7 +107,7 @@ namespace Overtime.Tests
             VerifyBankedPath();
         }
 
-        private void VerifyBankedPath()
+        private Pose VerifyBankedPath()
         {
             // Search the authored room, not mock boxes. No coordinate from the
             // expected route feeds production path selection.
@@ -119,7 +119,7 @@ namespace Overtime.Tests
                 var pose = new Pose(_room.TransformPoint(x, .92f, z), _room.rotation * Quaternion.Euler(0f,90f*dir,0f));
                 if (probe.Scan(pose, 27.5f) < 7f) continue;
                 var track = probe.Keep();
-                if (track[track.Count - 1].Pose.up.y > -.99f) continue;
+                if (track[track.Count - 1].Pose.up.y > -.99f || track.At(3.2f).up.y < .99f) continue;
                 var last = pose;
                 var wall = false;
                 for (var u = 0f; u < track.Length; u += .091f)
@@ -132,9 +132,37 @@ namespace Overtime.Tests
                     last = knot;
                 }
                 Assert.That(wall, Is.True);
-                return;
+                return pose;
             }
             Assert.Fail("No true floor-wall-ceiling route found in " + _route.CurrentNode.Room.Id);
+            return default;
+        }
+
+        [UnityTest]
+        public IEnumerator PressCarriesItsLockedRollFromFloorToWallAndCeiling()
+        {
+            yield return Travel(10, 0, AnnexDuty.Press);
+            var start = VerifyBankedPath();
+            var step = (float)TemporalTimeline.TickDuration;
+            _unit.transform.SetPositionAndRotation(start.position, start.rotation);
+            _unit.Initialize(_director.WorldTimeline.Capacity);
+            _unit.SetEncounterReady(true);
+            _player.PlaceAt(start.position + start.forward * 3.2f, start.rotation);
+            Physics.SyncTransforms();
+            for (var n = 0; n < 350 && !_unit.DirectionLocked; n++) _unit.Simulate(step);
+            Assert.That(_unit.DirectionLocked, Is.True, "The Press must select the lane, not just the independent rail probe.");
+            var lane = _unit.PlantPath;
+            Assert.That(lane.Banked, Is.True);
+            _player.PlaceAt(start.position - start.forward * 1.5f, start.rotation);
+            Physics.SyncTransforms();
+            bool wall = false, ceiling = false;
+            for (var n = 0; n < 240 && _unit.DirectionLocked; n++)
+            {
+                _unit.Simulate(step);
+                wall |= Mathf.Abs(_unit.transform.up.y) < .02f;
+                ceiling |= _unit.transform.up.y < -.98f;
+            }
+            Assert.That(wall && ceiling, Is.True, "The deployed chassis must follow the actual continuous bank through both surfaces.");
         }
 
         [UnityTest]
@@ -168,13 +196,58 @@ namespace Overtime.Tests
             Assert.That(_unit.PhaseRemaining, Is.InRange(left - .11f, left - .0001f));
             for (var n=0; n<155 && _unit.State != SecurityEnemyState.Attacking; ++n) Tick();
             Assert.That(_unit.State, Is.EqualTo(SecurityEnemyState.Attacking));
-            Tick(9);
+            var launch = _unit.transform.position;
+            Tick(2);
+            Assert.That(Vector3.Distance(launch, _unit.transform.position),
+                Is.EqualTo(34.4f * 2f * (float)TemporalTimeline.TickDuration).Within(.012f));
+            Tick(7);
             Assert.That(_unit.PlantPath, Is.SameAs(lane));
             Assert.That(_room.InverseTransformPoint(_unit.transform.position).x, Is.EqualTo(0f).Within(.055f));
             var before = _unit.transform.position;
             Tick(6, TemporalMode.Override);
             Assert.That(Vector3.Distance(before,_unit.transform.position), Is.GreaterThan(.1f));
             Assert.That(_unit.PlantPath, Is.SameAs(lane));
+        }
+
+        [UnityTest]
+        public IEnumerator PressClosesBacksOffAndReengagesWithoutIdleInCrossIndex()
+        {
+            yield return Travel(10, 0, AnnexDuty.Press);
+            var axis = -_room.forward;
+            _unit.transform.SetPositionAndRotation(_room.TransformPoint(0f,.92f,6.70f), Quaternion.LookRotation(axis));
+            _unit.Initialize(_director.WorldTimeline.Capacity);
+            _unit.BeginDispatch();
+            Physics.SyncTransforms();
+            for (var n = 0; n < 300 && !_unit.DirectionLocked; n++) Tick();
+            Assert.That(_unit.DirectionLocked, Is.True, "Production Press must show its lane.");
+            Assert.That(_unit.PhaseRemaining, Is.InRange(.08f, .20f), "Brief readable cue, not the old parked windup.");
+            for (var n = 0; n < 30 && _unit.State != SecurityEnemyState.Attacking; n++) Tick();
+            Assert.That(_unit.State, Is.EqualTo(SecurityEnemyState.Attacking));
+            var attacks = _unit.Attacks;
+            _director.ExecutorTestInvulnerable = false;
+            var impacts = 0;
+            _director.DirectionalDamage += (source, _) =>
+            {
+                if ((source - _unit.transform.position).sqrMagnitude < .0001f) impacts++;
+            };
+            var furthest = Vector3.Dot(_unit.transform.position, axis);
+            var maxBack = 0f;
+            var idleTicks = 0;
+            var before = _unit.transform.position;
+            for (var n = 0; n < 60 && _unit.Attacks == attacks; n++)
+            {
+                Tick();
+                var projected = Vector3.Dot(_unit.transform.position, axis);
+                furthest = Mathf.Max(furthest, projected);
+                maxBack = Mathf.Max(maxBack, furthest - projected);
+                if (_unit.State == SecurityEnemyState.Recovering &&
+                    Vector3.Distance(_unit.transform.position, before) < .001f) idleTicks++;
+                before = _unit.transform.position;
+            }
+            Assert.That(impacts, Is.EqualTo(1), "One hit, not a damage tick on every frame of contact.");
+            Assert.That(maxBack, Is.InRange(.50f, 1.8f), "The chassis reverses visibly, without turning its nose around.");
+            Assert.That(idleTicks, Is.LessThanOrEqualTo(1), "Recovery must be movement, not a parked timer.");
+            Assert.That(_unit.Attacks, Is.EqualTo(attacks + 1), "Re-engages without waiting in place.");
         }
 
         [UnityTest]
