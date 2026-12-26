@@ -45,6 +45,119 @@ namespace Overtime.Tests
             yield return null;
         }
 
+        [UnityTest]
+        public IEnumerator OpeningCredentialPatrolIsSmallerAndUnshielded() => CheckOpeningEncounter(1, 0, 3);
+
+        [UnityTest]
+        public IEnumerator OpeningSecondaryScreeningIsSmallerAndUnshielded() => CheckOpeningEncounter(6, 1, 4);
+
+        private IEnumerator CheckOpeningEncounter(int seed, int branch, int expectedCount)
+        {
+            yield return RestartOpening(seed);
+            var outgoing = _route.ActiveRoom;
+            var room = _route.Current;
+            Assert.That(_route.CurrentNode.Room.Id, Is.EqualTo("checkpoint"));
+            Assert.That(_route.CurrentNode.Variant, Is.EqualTo(branch));
+            Assert.That(room.State, Is.EqualTo(EncounterState.Waiting));
+            WalkTo(outgoing.transform.TransformPoint(0f, .89f, 4.15f));
+            _director.Advance(0d, default);
+            Assert.That(room.State, Is.EqualTo(EncounterState.Active));
+
+            var originalIds = room.Enemies.Select(enemy => ((ICombatDamageable)enemy).RewardId).ToArray();
+            var openingCount = room.Enemies.Length;
+            var shields = room.Enemies.Count(enemy => enemy.EscalationShield > 0f);
+            var enforcers = room.Enemies.Count(enemy => enemy.Kind == SecurityEnemyKind.Enforcer);
+            var active = room.ActiveEnemies;
+            TestContext.WriteLine($"Checkpoint seed {seed}, variant {branch}: {openingCount} total, {active} active, {shields} personal shields.");
+
+            var wounded = room.Enemies.First(enemy => enemy.EncounterReady && enemy.EscalationShield == 0f);
+            Frames(24);
+            var before = wounded.Health.PreciseCurrent;
+            _director.DamageTarget(wounded, wounded.Body, 4f, out _);
+            Assert.That(wounded.Health.PreciseCurrent, Is.LessThan(before));
+            Frames(10);
+            var selection = new TemporalSelection();
+            selection.Press(TemporalMode.Override);
+            _director.Energy.Recharge();
+            var rewind = new TemporalInput(default, default, false, false, false, selection);
+            for (var n = 0; n < 60 && wounded.Health.PreciseCurrent < before; n++)
+                _director.Advance(Tick, rewind);
+            Assert.That(wounded.Health.PreciseCurrent, Is.EqualTo(before).Within(.001f));
+            _director.Advance(0d, default);
+            Assert.That(room.Enemies.Select(enemy => ((ICombatDamageable)enemy).RewardId), Is.EqualTo(originalIds));
+
+            // Clear normal waves using combat damage; don't force release or bypass the gate.
+            for (var wave = 0; wave < 6 && room.State == EncounterState.Active; wave++)
+            {
+                EnemyCombatFixture.DefeatReadyEnemies(_director, room);
+                Frames(120);
+            }
+            Assert.That(room.State, Is.EqualTo(EncounterState.Cleared));
+            Assert.That(room.PendingReinforcements, Is.Zero);
+            Assert.That(_route.EnemiesDefeated, Is.EqualTo(openingCount));
+
+            var passage = _route.Passage;
+            Assert.That(passage, Is.Not.Null);
+            var door = passage.CrossingPoint(branch);
+            var turn = passage.TurnPoint(branch);
+            var destination = passage.DestinationSocket(branch);
+            var exit = outgoing.Exit;
+            Place(exit.position - exit.forward * 1.1f);
+            var throat = new Vector3(exit.position.x, exit.position.y, door.z);
+            WalkTo(throat, stopAtDraft: true);
+            Assert.That(_director.RewardSelection, Is.True);
+            Assert.That(_route.ConfirmUpgrade(0), Is.True);
+            WalkTo(throat);
+            WalkTo(door);
+            WalkTo(turn);
+            Assert.That(passage.Selected, Is.EqualTo(branch));
+            var staged = _route.GetComponentsInChildren<RoomRuntime>().Single(candidate => candidate != outgoing);
+            Assert.That(staged.transform.Find("Architecture/Arrival Door").gameObject.activeSelf, Is.False);
+            WalkTo(destination.position + destination.rotation * new Vector3(0f, .89f, -3f));
+            // The chosen office doors open in LateUpdate, not on simulated world ticks.
+            yield return null;
+            WalkTo(destination.position + destination.rotation * new Vector3(0f, .89f, 4.45f));
+            Assert.That(_route.RoomIndex, Is.EqualTo(1));
+            Assert.That(_route.Current.State, Is.EqualTo(EncounterState.Active));
+
+            var next = _route.CurrentNode;
+            var nextRoster = _route.Current.Enemies;
+            var nextShieldCount = nextRoster.Count(enemy => enemy.EscalationShield > 0f);
+            TestContext.WriteLine($"Next room {next.Room.Id} variant {next.Variant}: {nextRoster.Length} total, {nextShieldCount} personal shields.");
+            Assert.That(nextRoster.Select(enemy => ((ICombatDamageable)enemy).RewardId), Is.EqualTo(
+                next.Room.Variants[next.Variant].Markers.Select(marker => next.Id * 10000 + next.Variant * 100 + marker + 1)));
+            Assert.That(nextShieldCount, Is.GreaterThan(0), "This seed proves the opening shield rule did not spill over.");
+
+            yield return RestartOpening(seed);
+            Assert.That(_route.Current.Enemies.Select(enemy => ((ICombatDamageable)enemy).RewardId), Is.EqualTo(originalIds));
+            Assert.That(openingCount, Is.EqualTo(expectedCount));
+            Assert.That(active, Is.EqualTo(expectedCount));
+            Assert.That(shields, Is.Zero);
+            Assert.That(enforcers, Is.Zero);
+            Assert.That(_route.Current.Enemies.All(enemy => enemy.EscalationShield == 0f));
+        }
+
+        private IEnumerator RestartOpening(int seed)
+        {
+            var previous = _route;
+            previous.Progression.DebugRestartWithSeed(seed);
+            var deadline = Time.realtimeSinceStartup + 15f;
+            while (Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+                _route = Object.FindAnyObjectByType<SectorRoute>();
+                if (_route != null && _route != previous && _route.Progression.Seed == seed) break;
+            }
+            Assert.That(_route, Is.Not.Null);
+            Assert.That(_route, Is.Not.SameAs(previous));
+            Assert.That(_route.Progression.Seed, Is.EqualTo(seed));
+            _director = Object.FindAnyObjectByType<TemporalDirector>();
+            _player = _director.ControlledPlayer;
+            _player.enabled = false;
+            _player.CameraRig.ReducedMotion = true;
+            _director.ExecutorTestInvulnerable = true;
+        }
+
         [Test]
         public void PreparingAStagedEnforcerHidesTheRigUntilDeployment()
         {

@@ -48,12 +48,19 @@ namespace Overtime.Tests
                 {
                     var range = room.Category switch
                     {
-                        RoomCategory.Entry => Is.InRange(5, 7),
+                        RoomCategory.Entry => Is.InRange(3, 4),
                         RoomCategory.Containment => Is.InRange(13, 16),
                         _ => Is.InRange(8, 13)
                     };
                     Assert.That(variant.Markers.Length, range, $"{room.Title}: {variant.Title}");
-                    Assert.That(variant.InitialActive, Is.InRange(5, Mathf.Min(11, variant.Markers.Length)));
+                    if (room.Category == RoomCategory.Entry)
+                    {
+                        Assert.That(variant.InitialActive, Is.EqualTo(variant.Markers.Length));
+                    }
+                    else
+                    {
+                        Assert.That(variant.InitialActive, Is.InRange(5, Mathf.Min(11, variant.Markers.Length)));
+                    }
                     Assert.That(variant.ReinforcementThreshold, Is.LessThan(variant.InitialActive));
                     Assert.That(variant.ReinforcementBatch, Is.InRange(1, 3));
                     Assert.That(variant.Markers.Distinct().Count(), Is.EqualTo(variant.Markers.Length));
@@ -62,6 +69,8 @@ namespace Overtime.Tests
                         Assert.That(index, Is.InRange(0, prefab.Markers.Length - 1));
                         var marker = prefab.Markers[index];
                         Assert.That(marker.Enemy, Is.Not.Null, room.Title);
+                        if (room.Category == RoomCategory.Entry)
+                            Assert.That(marker.Enemy.Kind, Is.Not.EqualTo(SecurityEnemyKind.Enforcer), room.Title);
                         Assert.That(marker.Enemy.Body, Is.Not.Null);
                         Assert.That(marker.Point.IsChildOf(prefab.transform), Is.True);
                         if (marker.Enemy.Kind is SecurityEnemyKind.Auditor or SecurityEnemyKind.WallCrawler)

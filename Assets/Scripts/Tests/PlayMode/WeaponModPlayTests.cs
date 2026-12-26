@@ -288,16 +288,16 @@ namespace Overtime.Tests
         [Test]
         public void PrimaryPayloadIsNotAppliedWhenAnAblativeShieldAbsorbsItsProjectile()
         {
-            var route = Object.FindAnyObjectByType<SectorRoute>();
+            var shieldedRoom = Object.FindAnyObjectByType<SectorRoute>().Plan.At(1)[0];
             var reward = ((ICombatDamageable)_first).RewardId;
             var chosenSeed = 0;
-            while (chosenSeed < 1024 && SecurityEnemy.RollEscalation(chosenSeed, route.CurrentNode.Id, reward, 0xD6E8FEB9u) >= .19f)
+            while (chosenSeed < 1024 && SecurityEnemy.RollEscalation(chosenSeed, shieldedRoom.Id, reward, 0xD6E8FEB9u) >= .19f)
             {
                 chosenSeed++;
             }
 
             Assert.That(chosenSeed, Is.LessThan(1024));
-            _first.ConfigureEscalation(route.CurrentNode, chosenSeed);
+            _first.ConfigureEscalation(shieldedRoom, chosenSeed);
             _first.Initialize(_director.WorldTimeline.Capacity);
             Physics.SyncTransforms();
             var before = _first.Health.PreciseCurrent;

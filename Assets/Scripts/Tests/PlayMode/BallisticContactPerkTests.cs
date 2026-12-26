@@ -365,10 +365,11 @@ namespace Overtime.Tests
 
             var guard = Enemy("Security Unit", s_origin, Quaternion.identity);
             guard.Health.SetMaximumBonus(2000);
+            var shieldedRoom = _route.Plan.At(1)[0];
             var seed = 0;
-            while (SecurityEnemy.RollEscalation(seed, _route.CurrentNode.Id, ((ICombatDamageable)guard).RewardId, 0xD6E8FEB9u) >= .19f)
+            while (SecurityEnemy.RollEscalation(seed, shieldedRoom.Id, ((ICombatDamageable)guard).RewardId, 0xD6E8FEB9u) >= .19f)
                 seed++;
-            guard.ConfigureEscalation(_route.CurrentNode, seed);
+            guard.ConfigureEscalation(shieldedRoom, seed);
             guard.ResetState();
             guard.Present(new TemporalTimeline(.03f), TemporalMode.Normal, false);
             var torso = guard.GetComponentInChildren<Animator>(true).GetBoneTransform(HumanBodyBones.Spine).position;

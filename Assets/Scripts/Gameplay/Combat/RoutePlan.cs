@@ -13,6 +13,7 @@ namespace Overtime
         internal int Variant { get; }
         internal RoomReward Reward { get; }
         internal int Deck { get; }
+        internal bool AllowsEnemyShields => Depth != 1 || Room.Id != "checkpoint";
         internal RiskDoorReward RiskReward { get; }
         // Only a forced transition uses a reward paid along the selected approach.
         internal RoomReward ApproachReward { get; set; }

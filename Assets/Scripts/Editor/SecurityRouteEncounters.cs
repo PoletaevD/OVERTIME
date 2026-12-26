@@ -91,9 +91,9 @@ namespace Overtime.Editor
                     available[kind]--;
                 }
 
-                var count = Mathf.RoundToInt(total * 2f / 3f);
+                var count = id == "checkpoint" ? 3 + index : Mathf.RoundToInt(total * 2f / 3f);
                 var selected = SelectSpawnSlots(assigned, count);
-                var initialActive = Mathf.RoundToInt(initial * 2f / 3f);
+                var initialActive = id == "checkpoint" ? count : Mathf.RoundToInt(initial * 2f / 3f);
                 // Every route opens at the checkpoint. Introduce the crawler in its first wave.
                 var crawlerSlot = id == "checkpoint"
                     ? Array.FindIndex(selected, 0, initialActive, slot => assigned[slot].Kind == SecurityEnemyKind.Guard)
@@ -114,7 +114,7 @@ namespace Overtime.Editor
 
                 var tier = id == "checkpoint" ? 1 : id == "containment" ? 5 : total <= 14 ? 2 + index / 2 : total <= 17 ? 3 + index / 2 : 4 + index / 2;
                 var mask = id is "live-wire" or "lockdown" or "containment" ? index switch { 0 => 5, 1 => 6, _ => 7 } : -1;
-                var threshold = Mathf.RoundToInt(Mathf.Max(2, initial - 3) * 2f / 3f);
+                var threshold = id == "checkpoint" ? count - 1 : Mathf.RoundToInt(Mathf.Max(2, initial - 3) * 2f / 3f);
                 var batch = id == "containment" ? 3 : index == 0 ? 1 : 2;
                 result[index] = new VariantSpec(definition.Title, tier, markers, initialActive, threshold, batch, mask);
             }
