@@ -10,6 +10,7 @@ namespace Overtime
         internal readonly int TargetLimit;
         internal readonly int RicochetLimit;
         internal readonly int PerkRicochets;
+        internal readonly int WeaponSurfaceRicochets;
         internal readonly int AdsPiercings;
         internal readonly float PenetrationRetention;
         internal readonly float RicochetRetention;
@@ -35,12 +36,13 @@ namespace Overtime
         internal ArcKind Arc => ArcProfile.Read(Weapon).Kind;
 
         internal ProjectileBallistics(WeaponId weapon, int targetLimit, int ricochetLimit, float penetrationRetention, float ricochetRetention, float distanceBonus, float distanceBonusLimit, float closeBonus, float closeDistance, float splitDistance = 0f, float explosionRadius = 0f, float chillSeconds = 0f, float acceleration = 0f, bool overload = false, bool melee = false, bool slug = false, WeaponPayload payload = WeaponPayload.None, float payloadStrength = 0f, int perkRicochets = 0, int adsPiercings = 0, bool cornerOffice = false, float magneticGuidance = 0f, WeaponSignature signature = WeaponSignature.None, int signatureInstanceId = 0, bool signatureAimed = false,
-            WeaponModTier payloadTier = WeaponModTier.I, WeaponModTier splitTier = WeaponModTier.I, WeaponModTier magneticTier = WeaponModTier.I)
+            WeaponModTier payloadTier = WeaponModTier.I, WeaponModTier splitTier = WeaponModTier.I, WeaponModTier magneticTier = WeaponModTier.I, int weaponSurfaceRicochets = 0)
         {
             Weapon = weapon;
             TargetLimit = targetLimit;
             RicochetLimit = ricochetLimit;
             PerkRicochets = Mathf.Clamp(perkRicochets, 0, ricochetLimit);
+            WeaponSurfaceRicochets = Mathf.Clamp(weaponSurfaceRicochets, 0, PerkRicochets);
             AdsPiercings = Mathf.Clamp(adsPiercings, 0, Mathf.Max(0, targetLimit - 1));
             PenetrationRetention = penetrationRetention;
             RicochetRetention = ricochetRetention;

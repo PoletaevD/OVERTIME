@@ -16,30 +16,18 @@ namespace Overtime
 
         private void SplitFloorManager(int slot, ref Projectile parent)
         {
-            // Three launch parents; no more than two branches apiece. Extra
-            // lanes share the original damage and cannot inherit contact budgets.
+            // Three launch parents; the two branches per parent share its damage budget.
             var stock = parent.Damage;
             parent.Damage = stock * .38f;
             parent.Radius *= .83f;
             var child = parent;
             child.Damage = stock * .31f * WeaponModTiers.SplitStrength(parent.Ballistics.SplitTier);
             child.Radius *= .74f;
-            child.VisualJoinDistance = 0f;
-            child.VisualMuzzleOffset = Vector3.zero;
-            child.MagneticBend = 0f;
-            child.Lock = default;
-            child.LegendaryWeaponInstanceId = 0;
-            child.PayloadArmed = child.ChillArmed = false;
-            child.Ricochets = child.PerkRicochets = child.Penetrations = 0;
-            child.CornerOfficeSpent = child.BlastSpent = true;
-            child.Split = true;
             var tangent = (parent.Direction+parent.Lock.Curve.Slope(parent.SegmentDistance)).normalized;
             var frame = Quaternion.LookRotation(parent.Lock.Curve.Valid ? tangent : parent.Direction, parent.ArcUp);
             var axis = parent.Ballistics.SignatureAimed ? Vector3.right : Vector3.up;
-            child.Direction = frame * (Quaternion.AngleAxis(-2.2f, axis) * Vector3.forward);
-            TryLaunch(child);
-            child.Direction = frame * (Quaternion.AngleAxis(2.2f, axis) * Vector3.forward);
-            TryLaunch(child);
+            LaunchSplitChild(child, frame * (Quaternion.AngleAxis(-2.2f, axis) * Vector3.forward));
+            LaunchSplitChild(child, frame * (Quaternion.AngleAxis(2.2f, axis) * Vector3.forward));
             Apply(slot, true);
         }
 

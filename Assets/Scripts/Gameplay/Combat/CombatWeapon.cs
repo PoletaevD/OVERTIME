@@ -718,14 +718,15 @@ namespace Overtime
             {
                 // BankLimit caps native disk power, not the extra surface-only bank below it.
                 ArcKind.Disk => Mathf.Min(ArcProfile.BankLimit, ArcProfile.BankBounces + chamberBanks),
-                ArcKind.Fuse => 4 + chamberBanks,
+                ArcKind.Fuse => ArcProfile.FuseBounces + chamberBanks,
                 _ => chamberBanks
             };
             var authoredReflection = arc is not (ArcKind.Disk or ArcKind.Fuse) && chamber > 0f ? chamber : 1f;
             var extraSurfaceBanks = Mathf.Clamp(_upgrades?.Level(UpgradeId.Ricochet) ?? 0, 0, 3);
             // Tier III gets a final surface-only disk bank, never more native
             // power/body bounces. Reserve the existing perk/surface budget.
-            if (arc == ArcKind.Disk && chamberBanks == 3) extraSurfaceBanks++;
+            var weaponSurfaceBanks = arc == ArcKind.Disk && chamberBanks == 3 ? 1 : 0;
+            extraSurfaceBanks += weaponSurfaceBanks;
             // Contact fuses still explode on contact. The ADS perk adds actual enemy
             // passes to direct bolts, and never makes a shot pass a wall or shield.
             var extraPasses = aimed
@@ -748,7 +749,8 @@ namespace Overtime
                 signature: instance?.Signature ?? WeaponSignature.None, signatureInstanceId: instance?.InstanceId ?? 0,
                 signatureAimed: aimed, payloadTier: instance?.PayloadTier ?? WeaponModTier.I,
                 splitTier: instance?.TierOf(WeaponModifier.Splitter) ?? WeaponModTier.I,
-                magneticTier: instance?.TierOf(WeaponModifier.MagneticRounds) ?? WeaponModTier.I);
+                magneticTier: instance?.TierOf(WeaponModifier.MagneticRounds) ?? WeaponModTier.I,
+                weaponSurfaceRicochets: weaponSurfaceBanks);
         }
 
         private float Bonus(UpgradeId id) => _upgrades?.Bonus(id) ?? 0f;

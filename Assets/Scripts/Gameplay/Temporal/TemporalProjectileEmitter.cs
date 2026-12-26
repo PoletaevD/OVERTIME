@@ -509,8 +509,7 @@ namespace Overtime
                 }
 
                 if (arc.Kind != ArcKind.None) projectile.ArcUp = ArcProfile.SafeUp(projectile.Direction, aimUp);
-                // Only the authored, Arc-armed round; don't multiply the bend and chain by
-                // pellet count, twin copies, split children or the delayed OVERTIME echo.
+                // Only the authored round starts an Arc payload. If it later forks, the branches share that charge.
                 projectile.ArcRoundAxis = main && projectile.PayloadArmed && ballistics.Payload == WeaponPayload.Arc
                     ? Vector3.ProjectOnPlane(aimUp, projectile.Direction).normalized : default;
                 AssignBodyLock(ref projectile);
@@ -616,6 +615,7 @@ namespace Overtime
                 return;
             }
 
+            parent.SplitFamily = parent.Generation;
             if (parent.Ballistics.Signature == WeaponSignature.FloorManager)
             {
                 SplitFloorManager(slot, ref parent);
@@ -629,14 +629,6 @@ namespace Overtime
             var tangent = (parent.Direction+parent.Lock.Curve.Slope(parent.SegmentDistance)).normalized;
             var frame = Quaternion.LookRotation(parent.Lock.Curve.Valid ? tangent : parent.Direction);
             var child = parent;
-            child.VisualJoinDistance = 0f;
-            child.ArcRoundAxis = default;
-            child.LegendaryWeaponInstanceId = 0;
-            child.MagneticBend = 0f;
-            child.Lock = default; // Do not seed independent targeting on split children.
-            child.PayloadArmed = child.ChillArmed = false;
-            child.BlastSpent = child.CornerOfficeSpent = child.CommandSpent = true;
-            child.Penetrations = child.Ricochets = child.PerkRicochets = 0;
             var tier = parent.Ballistics.SplitTier;
             child.Damage *= WeaponModTiers.SplitStrength(tier);
             if(fuse)
@@ -648,11 +640,58 @@ namespace Overtime
                 child.Remaining=Mathf.Min(child.Remaining,ArcProfile.FuseDuration*.62f);
             }
             var angle = WeaponModTiers.SplitAngle(tier);
-            child.Direction = frame * (Quaternion.Euler(0f, -angle, 0f) * Vector3.forward);
-            TryLaunch(child);
-            child.Direction = frame * (Quaternion.Euler(0f, angle, 0f) * Vector3.forward);
-            TryLaunch(child);
+            LaunchSplitChild(child, frame * (Quaternion.Euler(0f, -angle, 0f) * Vector3.forward));
+            LaunchSplitChild(child, frame * (Quaternion.Euler(0f, angle, 0f) * Vector3.forward));
             Apply(slot, true);
+        }
+
+        private void LaunchSplitChild(Projectile child, Vector3 direction)
+        {
+            var profile = child.Ballistics;
+            // Keep unspent weapon contacts, not extra passes/banks bought with player perks.
+            var weaponBanks = child.Ricochets - child.PerkRicochets;
+            if (child.FuseSide)
+                weaponBanks = Mathf.Min(weaponBanks, Mathf.Max(0, profile.RicochetLimit - profile.PerkRicochets - ArcProfile.FuseBounces));
+            child.PerkRicochets = Mathf.Max(0, child.PerkRicochets - (profile.PerkRicochets - profile.WeaponSurfaceRicochets));
+            child.Ricochets = weaponBanks + child.PerkRicochets;
+            var phase = profile.Payload == WeaponPayload.Phase;
+            var weaponPasses = profile.PenetrationsFor(phase, allowPerk: false);
+            var perkPasses = profile.PenetrationsFor(phase) - weaponPasses;
+            var circuitPass = profile.CornerOffice && child.CornerOfficeSpent &&
+                (profile.Signature != WeaponSignature.FloorManager || child.LegendaryWeaponInstanceId != 0) ? 1 : 0;
+            child.Penetrations = Mathf.Clamp(child.Penetrations - perkPasses - circuitPass, 0, weaponPasses);
+
+            // A contact fuse folds its Explosive Core into the parent detonation, never into satellite blasts.
+            if (child.FuseSide) child.BlastSpent = true;
+            child.ChillArmed = profile.ChillSeconds > 0f;
+            child.LegendaryBankPending = false;
+            child.CornerOfficeSpent = true;
+            if (!(profile.Arc == ArcKind.Command && profile.Payload == WeaponPayload.Arc && child.PayloadArmed))
+                child.CommandSpent = true;
+            child.LegendaryWeaponInstanceId = 0;
+            child.VisualJoinDistance = child.SegmentDistance = child.MagneticBend = 0f;
+            child.VisualMuzzleOffset = default;
+            child.ArcRoundAxis = Vector3.ProjectOnPlane(child.ArcRoundAxis, direction).normalized;
+            child.Direction = direction;
+            AssignBodyLock(ref child);
+            TryLaunch(child);
+        }
+
+        private void SpendContactCharge(ref Projectile shot, bool blast = false, bool extendedRelay = false)
+        {
+            if (blast) shot.BlastSpent = true;
+            else shot.PayloadArmed = false;
+            if (shot.SplitFamily == 0) return;
+            // The first valid contact pays for the family; no reference to a reusable pool slot or a separate rewind ledger.
+            for (var i = 0; i < _live.Length; i++)
+            {
+                ref var sibling = ref _live[i];
+                if (!sibling.Active || sibling.SplitFamily != shot.SplitFamily || sibling.Generation == shot.Generation) continue;
+                if (blast) sibling.BlastSpent = true;
+                else sibling.PayloadArmed = false;
+                if (extendedRelay) sibling.CommandSpent = true;
+                Apply(i, true);
+            }
         }
 
         private Vector3 PelletDirection(Quaternion frame, int index, int count, float spread)
@@ -923,7 +962,7 @@ namespace Overtime
                     }
                     if (damage.PreciseAmount > 0f && !damage.Absorbed && projectile.PayloadArmed)
                     {
-                        projectile.PayloadArmed = false;
+                        SpendContactCharge(ref projectile, extendedRelay: extendedRelay && target is SecurityEnemy);
                         if (!extendedRelay && !(arc == ArcKind.Chrono && projectile.Ballistics.Payload == WeaponPayload.Stasis))
                         {
                             var payloadDose = projectile.Ballistics.Payload == WeaponPayload.Arc ? stockAmount : amount;
@@ -1018,7 +1057,7 @@ namespace Overtime
 
             if (!shielded && !projectile.BlastSpent && projectile.Ballistics.ExplosionRadius > 0f)
             {
-                projectile.BlastSpent = true;
+                SpendContactCharge(ref projectile, blast: true);
                 Explode(point + normal * 0.045f, projectile.Ballistics.ExplosionRadius, projectile.Damage * projectile.Retention * 0.65f, projectile.Owner, false, directTarget, projectile.Targets, collider);
             }
 
@@ -1239,9 +1278,12 @@ namespace Overtime
                 if(best is SecurityEnemy enemy) enemy.ApplyChill(projectile.Ballistics.ChillSeconds);
                 else if(best is ExecutorBossController boss) boss.ApplyChill(projectile.Ballistics.ChillSeconds);
             }
-            else
+            else if (projectile.PayloadArmed)
+            {
+                SpendContactCharge(ref projectile);
                 _combatDirector.WeaponModEffects?.Contact(payload,projectile.Ballistics.PayloadStrength,
                     best,bestBody,bestPoint,(center-bestPoint).normalized,projectile.Direction,bestDamage,projectile.Ballistics.PayloadTier);
+            }
         }
 
         private void Relay(SecurityEnemy source, Vector3 point, Vector3 incoming, in Projectile projectile, float direct, bool extended)
@@ -1645,6 +1687,7 @@ namespace Overtime
             internal int Ricochets;
             internal int PerkRicochets;
             internal uint Generation;
+            internal uint SplitFamily;
             internal bool Drone;
             internal bool Executor;
             internal bool ExecutorLance;

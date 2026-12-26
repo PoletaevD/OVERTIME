@@ -166,6 +166,26 @@ namespace Overtime.Tests
             Assert.That(_pool.ReadMagneticBend(0), Is.Zero, "A long flight does not extend the 12m capture.");
         }
 
+        [Test]
+        public void SplitterMagneticBranchesAcquireFromTheirOwnLaunchDirections()
+        {
+            var profile = new ProjectileBallistics(WeaponId.Directive, 1, 0, 0, 0, 0, 0, 0, 0,
+                splitDistance: 2f, magneticGuidance: 1f, magneticTier: WeaponModTier.II);
+            var ray = new Ray(_target.Body.bounds.center - Vector3.forward * 10, Vector3.forward);
+            Assert.That(_pool.TryLaunchVolley(ray, Vector3.up, Vector3.zero, 30f, 1f, 20f, .02f, 20f,
+                Physics.DefaultRaycastLayers, false, false, profile, 1, 0, 0, 0), Is.True);
+            Assert.That(_pool.ReadMagneticBend(0), Is.Zero, "Direct shot keeps the original aim.");
+            for (int i = 0; i < 30 && _pool.ActiveCount < 3; ++i) _pool.Simulate(1f / 120f);
+            for (int i = 1; i < 3; ++i)
+            {
+                Assert.That(_pool.ReadMagneticBend(i), Is.Positive, "Each off-axis fork can use its own guidance.");
+                Assert.That(_pool.TryReadProjectile(i, out _, out _, out var damage, out _), Is.True);
+                Assert.That(damage, Is.EqualTo(20f * TemporalProjectileEmitter.SmartAmmoDamage * .55f).Within(.0001f),
+                    "The launch discount is not charged a second time.");
+            }
+        }
+
+
         private void Launch(Ray ray, int pellets = 1, float range = 30f, float guidance = 1f)
         {
             var profile = new ProjectileBallistics(WeaponId.Directive, 1, 0, 0f, 0f, 0f, 0f, 0f, 0f,

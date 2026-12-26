@@ -34,6 +34,7 @@ namespace Overtime
         // Keep the total direct budget exactly 1.30, with most committed to the delayed copy.
         internal const float EchoPrimary = .46f;
         internal const float EchoSecondary = .84f;
+        internal const int FuseBounces = 4;
         internal const float FuseDuration = 1.18f;
         internal const float FuseRadius = 5.25f;
         internal const float FuseGravityScale = 1.65f;

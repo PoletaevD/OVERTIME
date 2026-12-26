@@ -47,6 +47,219 @@ namespace Overtime.Tests
             return enemy;
         }
 
+        private SecurityEnemy PlaceHead(Vector3 point)
+        {
+            var target = Enemy("Security Unit", point, Quaternion.identity);
+            target.Present(new TemporalTimeline(.03f), TemporalMode.Normal, false);
+            var head = target.GetComponentInChildren<Animator>(true).GetBoneTransform(HumanBodyBones.Head);
+            target.transform.position += point - (head.position + Vector3.up * .07f);
+            Physics.SyncTransforms();
+            return target;
+        }
+
+        [TestCase("Resources/ARC Armory/ARC-09 Severance", 0, false)]
+        [TestCase("Resources/ARC Armory/ARC-09 Severance", 3, true)]
+        [TestCase("Settings/Weapons/ARC-01 Compliance", 2, false)]
+        [TestCase("Resources/ARC Armory/ARC-04 Micromanagement", 2, false)]
+        [TestCase("Settings/Weapons/ARC-03 Deadline", 2, false)]
+        [TestCase("Resources/ARC Armory/ARC-06 Restructuring", 2, false)]
+        public void SplitterChildrenKeepUnspentWeaponBanksButNotPlayerPerks(string asset, int chamberRank, bool bankBeforeSplit)
+        {
+            var definition = UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/" + asset + ".asset");
+            var splitter = new WeaponAffix(WeaponModifier.Splitter, 4f, WeaponModTier.II);
+            var affixes = chamberRank == 0 ? new[] { splitter } : new[] { splitter,
+                new WeaponAffix(WeaponModifier.RicochetChamber, .70f, (WeaponModTier)(chamberRank - 1)) };
+            var micro = definition.Id == WeaponId.Micromanagement;
+            var weapon = new WeaponInstance(-98431, definition, micro ? WeaponRarity.Legendary : WeaponRarity.Rare, affixes);
+            var gun = _route.Weapon;
+            var pool = _director.PlayerProjectiles;
+            var perks = _route.Progression.Build;
+            Assert.That(perks.Acquire(perks.CatalogDefinition(UpgradeId.Ricochet)), Is.True);
+            gun.DebugEquipInstance(weapon);
+            var aimed = definition.Id == WeaponId.Deadline;
+            if (aimed)
+            {
+                Assert.That(perks.Acquire(perks.CatalogDefinition(UpgradeId.AdsPierce)), Is.True);
+                for (int i = 0; i < 32; ++i) gun.AdvanceAim(.02f, true, false);
+            }
+            var shot = new Ray(s_origin, Vector3.forward);
+            var wall = new GameObject("Splitter bank plane").AddComponent<BoxCollider>();
+            wall.transform.SetParent(_fixture.transform);
+            wall.transform.position = shot.GetPoint(bankBeforeSplit ? 2 : 8);
+            wall.size = new Vector3(30, 30, .1f);
+            Physics.SyncTransforms();
+            void Tick()
+            {
+                if (ArcProfile.Read(definition.Id).Kind == ArcKind.None) pool.Simulate((float)TemporalTimeline.TickDuration);
+                else pool.SimulateArc((float)TemporalTimeline.TickDuration);
+            }
+
+            var profile = gun.BallisticsFor(gun.ActiveSlot, aimed);
+            var ammo = gun.Magazine;
+            gun.Simulate(definition.Tuning.Charge + TemporalTimeline.TickDuration, true, false, true, shot, Vector3.up, pool, fireHeld: true);
+            int parents = micro ? 3 : 1, total = parents * 3;
+            Assert.That(pool.ActiveCount, Is.EqualTo(parents));
+            for (int i = 0; i < 120 && pool.ActiveCount < total; i++) Tick();
+            Assert.That(pool.ActiveCount, Is.EqualTo(total));
+            int remaining = profile.RicochetLimit - (bankBeforeSplit ? 1 : 0);
+            Assert.That(pool.TryReadProjectile(0, out _, out var mainBanks, out _, out _), Is.True);
+            Assert.That(mainBanks, Is.EqualTo(remaining));
+            int branchBanks = remaining - 1 - (profile.Arc == ArcKind.Fuse ? ArcProfile.FuseBounces : 0);
+            for (var i = parents; i < total; ++i)
+            {
+                Assert.That(pool.TryReadProjectile(i, out var passes, out var childBanks, out _, out _), Is.True);
+                Assert.That(passes, Is.EqualTo(profile.PenetrationsFor(false, allowPerk: false)), "Native piercing only.");
+                Assert.That(childBanks, Is.EqualTo(branchBanks), "Inherit weapon banks, including Tier III's surface bank, not the player's perk.");
+            }
+
+            // In the early-bank case, put a second wall across the return path.
+            if (bankBeforeSplit) wall.transform.position = shot.GetPoint(-5);
+            Physics.SyncTransforms();
+            var sign = bankBeforeSplit ? -1 : 1;
+            pool.Capture(2);
+            void CheckBounce()
+            {
+                int ticks = 0;
+                for (; ticks < 80; ++ticks)
+                {
+                    if (pool.TryReadFlight(total - 1, out var flight, out _, out _) && flight.direction.z * sign < 0) break;
+                    Tick();
+                }
+                Assert.That(ticks, Is.LessThan(80), "The satellite must physically reflect rather than vanish inside a wall.");
+                Assert.That(pool.TryReadProjectile(total - 1, out _, out var banks, out _, out _), Is.True);
+                Assert.That(banks, Is.EqualTo(branchBanks - 1));
+                Assert.That(pool.Generation, Is.EqualTo(total), "Never fork the children.");
+            }
+            CheckBounce();
+            pool.Restore(2);
+            CheckBounce();
+            Assert.That(gun.Magazine, Is.EqualTo(ammo - 1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SplitterKeepsOnlyRemainingPhasePasses(bool hitBeforeSplit)
+        {
+            var definition = UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/Settings/Weapons/ARC-01 Compliance.asset");
+            var gun = _route.Weapon;
+            gun.DebugEquipInstance(new WeaponInstance(-98432, definition, WeaponRarity.Epic,
+                new WeaponAffix(WeaponModifier.Splitter, 4f, WeaponModTier.I),
+                new WeaponAffix(WeaponModifier.PhaseRounds, 1f, WeaponModTier.III)));
+            var ray = new Ray(s_origin, Vector3.forward);
+            if (hitBeforeSplit) PlaceHead(ray.GetPoint(2));
+            var pool = _director.PlayerProjectiles;
+            gun.Simulate(TemporalTimeline.TickDuration, true, false, true, ray, Vector3.up, pool, fireHeld: true);
+            for (int i = 0; pool.ActiveCount == 1 && i < 80; i++) pool.Simulate((float)TemporalTimeline.TickDuration);
+            Assert.That(pool.ActiveCount, Is.EqualTo(3));
+            for (var i = 0; i < 3; i++)
+            {
+                Assert.That(pool.TryReadProjectile(i, out var passes, out _, out _, out _), Is.True);
+                Assert.That(passes, Is.EqualTo(hitBeforeSplit ? 2 : 3), "Inherit the remaining weapon passes, not a fresh Phase load.");
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SplitterChildHitsRenderedHeadAndKeepsCryoTier(bool saw)
+        {
+            var definition = UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>(saw
+                ? "Assets/Resources/ARC Armory/ARC-09 Severance.asset" : "Assets/Settings/Weapons/ARC-01 Compliance.asset");
+            var cryo = new WeaponAffix(WeaponModifier.CryoPayload, 1.25f, WeaponModTier.III);
+            var weapon = new WeaponInstance(-99621, definition, WeaponRarity.Epic, cryo,
+                new WeaponAffix(WeaponModifier.Splitter, 4f, WeaponModTier.II));
+            var gun = _route.Weapon;
+            gun.DebugEquipInstance(weapon);
+            var pool = _director.PlayerProjectiles;
+            gun.Simulate(TemporalTimeline.TickDuration, true, false, true, new Ray(s_origin, Vector3.forward),
+                Vector3.up, pool, fireHeld: true);
+            void Tick()
+            {
+                if (saw) pool.SimulateArc((float)TemporalTimeline.TickDuration);
+                else pool.Simulate((float)TemporalTimeline.TickDuration);
+            }
+            for (int i = 0; pool.ActiveCount == 1 && i < 80; i++) Tick();
+            Assert.That(pool.TryReadFlight(1, out var left, out _, out _), Is.True);
+            Assert.That(pool.TryReadProjectile(1, out _, out _, out var branchDamage, out _), Is.True);
+            var target = PlaceHead(left.GetPoint(7));
+            var before = target.Health.PreciseCurrent;
+            int confirms = 0;
+            _director.DamageConfirmed += (actor, point, damage, weak, tint) =>
+            {
+                if (!ReferenceEquals(actor, target)) return;
+                confirms++;
+                Assert.That(damage.Region, Is.EqualTo(HitRegion.Head));
+            };
+            var ownerGear = new GameObject("Owner collider on the child's path");
+            try
+            {
+                ownerGear.transform.SetParent(_director.PlayerCapsule.transform);
+                ownerGear.transform.position = left.GetPoint(3);
+                ownerGear.AddComponent<BoxCollider>();
+                Physics.SyncTransforms();
+                for (int i = 0; i < 90 && confirms == 0; ++i) Tick();
+            }
+            finally { Object.DestroyImmediate(ownerGear); }
+            Assert.That(confirms, Is.EqualTo(1));
+            if (saw)
+            {
+                Assert.That(pool.TryReadFlight(1, out var reflected, out _, out _), Is.True);
+                Assert.That(Vector3.Dot(reflected.direction, left.direction), Is.LessThan(0f), "Disk child rebounds off an actor.");
+            }
+            Assert.That(before - target.Health.PreciseCurrent, Is.EqualTo(Mathf.RoundToInt(branchDamage * 1.5f)));
+            Assert.That(target.ChillRemaining, Is.EqualTo(cryo.Magnitude).Within(.0001f));
+        }
+
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SplitterFirstBranchCanSpendTheOnlyPayloadAfterRewind(bool explosive)
+        {
+            var definition = UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/Settings/Weapons/ARC-01 Compliance.asset");
+            var gun = _route.Weapon;
+            gun.DebugEquipInstance(new WeaponInstance(-98433, definition, WeaponRarity.Epic,
+                new WeaponAffix(WeaponModifier.Splitter, 4f, WeaponModTier.I),
+                explosive ? new WeaponAffix(WeaponModifier.ExplosiveCore, 1.5f) :
+                    new WeaponAffix(WeaponModifier.ThermicRounds, .4f)));
+            var pool = _director.PlayerProjectiles;
+            gun.Simulate(TemporalTimeline.TickDuration, true, false, true, new Ray(s_origin, Vector3.forward), Vector3.up, pool, fireHeld: true);
+            void Tick() => pool.Simulate((float)TemporalTimeline.TickDuration);
+            for (int i = 0; pool.ActiveCount == 1 && i < 80; i++) Tick();
+            Assert.That(pool.TryReadFlight(1, out var left, out _, out _), Is.True);
+            Assert.That(pool.TryReadFlight(0, out var middle, out _, out _), Is.True);
+            var near = PlaceHead(left.GetPoint(8));
+            var far = PlaceHead(middle.GetPoint(16));
+            var nearHp = near.Health.PreciseCurrent;
+            var farHp = far.Health.PreciseCurrent;
+            var events = 0;
+            Vector3 point = default;
+            _director.WeaponModContact += cue =>
+            {
+                if (!explosive && cue.Payload == WeaponPayload.Thermic && cue.Stage == WeaponModStage.Applied)
+                { events++; point = cue.Point; }
+            };
+            _director.ProjectileHit += hit =>
+            {
+                if (explosive && hit.Explosion && hit.FromPlayer && hit.Damage.Amount == 0)
+                { events++; point = hit.Point; }
+            };
+            pool.Capture(2);
+            _director.WeaponModEffects.Capture(2);
+            for (int replay = 0; replay < 2; replay++)
+            {
+                for (int i = 0; i < 110 && pool.ActiveCount > 0; i++) Tick();
+                Assert.That(near.Health.PreciseCurrent, Is.LessThan(nearHp));
+                Assert.That(far.Health.PreciseCurrent, Is.LessThan(farHp));
+                Assert.That(events, Is.EqualTo(1), "One charge for the entire split family.");
+                Assert.That(Vector3.Distance(point, left.GetPoint(8)), Is.LessThan(.5f), "The first valid contact was the fork, not the parent.");
+                if (replay != 0) break;
+                pool.Restore(2);
+                _director.WeaponModEffects.Restore(2);
+                near.Health.RestorePrecise(nearHp);
+                far.Health.RestorePrecise(farHp);
+                events = 0;
+            }
+        }
+
         private float Fire(SecurityEnemy enemy, Vector3 target, Vector3 incoming, int baseAmount)
         {
             var hits = _director.PlayerProjectiles;
