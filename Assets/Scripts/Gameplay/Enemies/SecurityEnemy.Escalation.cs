@@ -132,7 +132,27 @@ namespace Overtime
             return 1f - 4f * Mathf.Abs(cycle - .5f);
         }
 
-        internal int ScaledDamage(int damage) => Mathf.RoundToInt(damage * _activeDamageScale);
+        private SecurityEnemy[] _commanders;
+        internal void BindCommanders(SecurityEnemy[] commanders)
+        {
+            _commanders = commanders;
+            _health.CommandRecipient = commanders.Length > 0 ? this : null;
+        }
+
+        internal bool UnderCommand
+        {
+            get
+            {
+                if (_commanders == null || !_encounterReady || !isActiveAndEnabled) return false;
+                foreach (var commander in _commanders)
+                    if (commander != null && commander != this && commander._encounterReady && commander.isActiveAndEnabled &&
+                        !commander._deathCommitted && commander._health.Alive) return true;
+                return false;
+            }
+        }
+
+        private float OutgoingDamageScale => _activeDamageScale * (UnderCommand ? 1.4f : 1f);
+        internal int ScaledDamage(int damage) => Mathf.RoundToInt(damage * OutgoingDamageScale);
 
         private bool InterceptEscalationHit(float amount, bool reducedMotion)
         {

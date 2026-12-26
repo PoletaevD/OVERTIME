@@ -9,11 +9,16 @@ namespace Overtime
 
         private int _maximumBonus;
 
-        internal int Maximum => Mathf.Max(1, _maximum + _maximumBonus);
+        internal SecurityEnemy CommandRecipient { private get; set; }
+        internal int BaseMaximum => Mathf.Max(1, _maximum + _maximumBonus);
+        internal int Maximum => CommandRecipient != null && CommandRecipient.UnderCommand
+            ? Mathf.RoundToInt(BaseMaximum * 1.5f) : BaseMaximum;
         internal void SetMaximumBonus(int bonus) => _maximumBonus = Mathf.Max(0, bonus);
         internal int Current => Mathf.CeilToInt(PreciseCurrent);
-        internal float PreciseCurrent { get; private set; }
-        internal bool Alive => PreciseCurrent > 0f;
+        // Store unbuffed HP so losing command preserves the health fraction even when actors rewind in different orders.
+        internal float BaseCurrent { get; private set; }
+        internal float PreciseCurrent => BaseCurrent * ((float)Maximum / BaseMaximum);
+        internal bool Alive => BaseCurrent > 0f;
         internal event Action<DamageResult> Damaged;
 
         internal DamageResult ApplyDamage(int amount) => ApplyFractionalDamage(amount);
@@ -25,8 +30,10 @@ namespace Overtime
                 return default;
             }
 
-            var applied = Mathf.Min(PreciseCurrent, amount);
-            PreciseCurrent -= applied;
+            float scale = (float)Maximum / BaseMaximum;
+            var remaining = BaseCurrent * scale;
+            var applied = Mathf.Min(remaining, amount);
+            BaseCurrent = (remaining - applied) / scale;
             var result = new DamageResult(applied, !Alive);
             Damaged?.Invoke(result);
             return result;
@@ -36,7 +43,8 @@ namespace Overtime
         {
             RestorePrecise(value);
         }
-        internal void RestorePrecise(float value) => PreciseCurrent = Mathf.Clamp(value, 0f, Maximum);
+        internal void RestorePrecise(float value) => RestoreBasePrecise(value * ((float)BaseMaximum / Maximum));
+        internal void RestoreBasePrecise(float value) => BaseCurrent = Mathf.Clamp(value, 0f, BaseMaximum);
     }
 
     internal enum HitRegion { None, Body, Head }

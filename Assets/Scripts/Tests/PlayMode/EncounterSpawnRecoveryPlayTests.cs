@@ -16,6 +16,58 @@ namespace Overtime.Tests
         private PlaygroundPlayer _player;
 
         [UnityTest]
+        public IEnumerator CommanderAuraInLiveRoomSurvivesRewindWithoutStackingOrHealing()
+        {
+            yield return Travel(2, 0, 7);
+            var room = _route.Current;
+            var commander = room.Enemies.SingleOrDefault(e => e.Order == FieldOrder.Commander);
+            Assert.That(commander, Is.Not.Null, $"Commander missing from real room {_route.CurrentNode.Id}, seed 7.");
+            var ally = room.Enemies.First(e => e != commander);
+            int baseHp = ally.Health.Maximum, baseDamage = ally.ScaledDamage(100);
+            Enter(room);
+            ally.SetEncounterReady(true);
+            Assert.That(commander.EncounterReady, Is.True);
+            Assert.That(ally.Health.Maximum, Is.EqualTo(Mathf.RoundToInt(baseHp * 1.5f)));
+            Assert.That(ally.ScaledDamage(100), Is.EqualTo(Mathf.RoundToInt(baseDamage * 1.4f)).Within(1));
+            var halo = commander.GetComponentsInChildren<LineRenderer>().FirstOrDefault(l => l.name == "Command crown");
+            Assert.That(halo && halo.enabled && halo.loop && halo.sharedMaterial, Is.True);
+
+            ally.Health.RestorePrecise(ally.Health.Maximum * .4f);
+            var buffedHp = ally.Health.PreciseCurrent;
+            const int slot = 2;
+            commander.Capture(slot);
+            ally.Capture(slot);
+            commander.SetEncounterReady(false);
+            Assert.That(ally.Health.Maximum, Is.EqualTo(baseHp));
+            Assert.That(ally.Health.PreciseCurrent, Is.EqualTo(baseHp * .4f).Within(.001f));
+            commander.SetEncounterReady(true);
+            Assert.That(ally.Health.PreciseCurrent, Is.EqualTo(buffedHp).Within(.001f));
+            for (int i = 0; i < 5 && commander.Health.Alive; i++)
+                ((ICombatDamageable)commander).Hit(commander.Body, 100000f, true, out _);
+            Assert.That(commander.Health.Alive || halo.gameObject.activeInHierarchy, Is.False);
+            Assert.That(ally.ScaledDamage(100), Is.EqualTo(baseDamage));
+            Assert.That(ally.Health.Maximum, Is.EqualTo(baseHp));
+            ally.Restore(slot); // Rewind the recipient first; actor iteration order must not matter.
+            commander.Restore(slot);
+            Assert.That(halo.gameObject.activeInHierarchy, Is.True);
+            Assert.That(ally.Health.PreciseCurrent, Is.EqualTo(buffedHp).Within(.001f));
+            var donor = _route.ActiveRoom.Markers.Select(m => m.Enemy).First(e => FieldOrders.Eligible(e.Kind));
+            var other = Object.Instantiate(donor, room.transform);
+            try
+            {
+                other.ConfigureFieldOrder(FieldOrder.Commander);
+                other.Health.Restore(other.Health.Maximum);
+                ally.BindCommanders(new[] { commander, other });
+                Assert.That(ally.Health.PreciseCurrent, Is.EqualTo(buffedHp).Within(.001f));
+                commander.SetEncounterReady(false);
+                Assert.That(ally.Health.PreciseCurrent, Is.EqualTo(buffedHp).Within(.001f));
+                other.SetEncounterReady(false);
+                Assert.That(ally.Health.PreciseCurrent, Is.EqualTo(baseHp * .4f).Within(.001f));
+            }
+            finally { Object.Destroy(other.gameObject); }
+        }
+
+        [UnityTest]
         public IEnumerator ShieldGeneratorFeedsLiveRoomWithoutAddingAnEnemy()
         {
             yield return Travel(2, 0, 41); // Debug travel is zero-based; this is campaign depth three.
@@ -102,6 +154,7 @@ namespace Overtime.Tests
         {
             yield return Travel(0, 0, 41);
             Assert.That(_route.CurrentNode.AllowsEnemyShields, Is.False);
+            Assert.That(_route.Current.Enemies.Any(e => e.Order == FieldOrder.Commander), Is.False);
             Assert.That(_route.ActiveRoom.GetComponentInChildren<ShieldGenerator>(true), Is.Null);
             Enter(_route.Current);
             Tick(24);

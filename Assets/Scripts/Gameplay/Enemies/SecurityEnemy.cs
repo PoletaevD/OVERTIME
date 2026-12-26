@@ -292,7 +292,7 @@ namespace Overtime
                 state.Magazine = guard.Weapon(state.Loadout).Tuning.Magazine;
             }
 
-            RestoreState(new Snapshot(_home, _homeRotation, _health.Maximum, state));
+            RestoreState(new Snapshot(_home, _homeRotation, _health.BaseMaximum, state));
         }
 
         internal void BindEncounter(TemporalDirector director, TemporalProjectileEmitter projectiles, int rewardId, Transform[] patrol, Vector3 flightHalfExtents, int seed = 0)
@@ -779,7 +779,7 @@ namespace Overtime
 
             var weapon = _enforcer.Weapon;
             var tuning = weapon.Tuning;
-            var damage = Mathf.Max(1f, (_damage * _activeDamageScale) / tuning.Pellets);
+            var damage = Mathf.Max(1f, (_damage * OutgoingDamageScale) / tuning.Pellets);
             var lifetime = Mathf.Max(tuning.Lifetime, (aim.magnitude + 1f) / tuning.Speed);
             shot.direction = OrdinaryShotDirection(shot.direction, FirearmSpreadHalfAngle);
             if (_projectiles.TryLaunchGuard(shot, tuning.Speed, lifetime, tuning.Radius, damage, weapon, transform))
@@ -1093,7 +1093,7 @@ namespace Overtime
             }
 
             var muzzle = origin + _state.Aim * muzzleDistance;
-            var damage = (weapon.Type == WeaponType.Scatter ? _damage * 3f / tuning.Pellets : _damage) * _activeDamageScale;
+            var damage = (weapon.Type == WeaponType.Scatter ? _damage * 3f / tuning.Pellets : _damage) * OutgoingDamageScale;
             var radius = weapon.Type == WeaponType.Scatter ? Mathf.Min(_projectileRadius, 0.065f) : _projectileRadius;
             var direction = OrdinaryShotDirection(_state.Aim, FirearmSpreadHalfAngle);
             if (!_projectiles.TryLaunchGuard(new Ray(muzzle, direction), _projectileSpeed, _projectileLifetime, radius, damage, weapon, transform))
@@ -1839,7 +1839,7 @@ namespace Overtime
 
         private protected override Snapshot CaptureState()
         {
-            return new Snapshot(transform.position, transform.rotation, _health.PreciseCurrent, _state);
+            return new Snapshot(transform.position, transform.rotation, _health.BaseCurrent, _state);
         }
 
         private protected override void RestoreState(in Snapshot snapshot)
@@ -1852,7 +1852,7 @@ namespace Overtime
             _footTravel = 0f;
             _state = snapshot.Ai;
             transform.SetPositionAndRotation(snapshot.Position, snapshot.Rotation);
-            _health.RestorePrecise(snapshot.HitPoints);
+            _health.RestoreBasePrecise(snapshot.HitPoints);
             SetHitboxes(_encounterReady && _health.Alive);
             _presentation?.ClearHit();
             _presentation?.ClearShot();

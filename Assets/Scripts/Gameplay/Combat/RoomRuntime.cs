@@ -189,7 +189,10 @@ namespace Overtime
                 int initial = Mathf.Min(variant.InitialActive, enemies.Length);
                 for (int index = 0; index < initial; index++)
                     if (enemies[index].Duty == AnnexDuty.None && !enemies[index].IsReturnToSender && FieldOrders.Eligible(enemies[index].Kind)) eligible++;
-                int slot = FieldOrders.Pick(seed, node.Id, node.Deck, eligible, out var order);
+                var order = FieldOrder.Commander;
+                int slot = node.Depth > 1 && !node.Room.IsQuiet && enemies.Length >= 2
+                    ? FieldOrders.PickCommander(seed, node.Id, node.Deck, eligible) : -1;
+                if (slot < 0) slot = FieldOrders.Pick(seed, node.Id, node.Deck, eligible, out order);
                 if (slot >= 0)
                     for (int index = 0; index < initial; index++)
                         if (enemies[index].Duty == AnnexDuty.None && !enemies[index].IsReturnToSender && FieldOrders.Eligible(enemies[index].Kind) && slot-- == 0)

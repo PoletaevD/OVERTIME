@@ -4,6 +4,21 @@ namespace Overtime.Tests
 {
     public sealed class FieldOrderTests
     {
+        [TestCase(1, 80)]
+        [TestCase(2, 320)]
+        public void CommanderRoomChanceScalesByDeck(int deck, int expected)
+        {
+            int rolls = 0;
+            for (int seed = 0; seed < 1000; seed++)
+            {
+                int slot = FieldOrders.PickCommander(seed, 200, deck, 7);
+                Assert.That(slot, Is.InRange(-1, 6));
+                if (slot >= 0) rolls++;
+            }
+            Assert.That(rolls, Is.EqualTo(expected).Within(35));
+            Assert.That(FieldOrders.PickCommander(7, 200, deck, 0), Is.EqualTo(-1));
+        }
+
         [TestCase(1, 270)]
         [TestCase(2, 420)]
         public void ADeckSeedsAtMostOneModifierPerRoomAndAllowsBothOrders(int deck, int expected)

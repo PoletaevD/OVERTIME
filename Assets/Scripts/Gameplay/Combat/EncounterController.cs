@@ -98,8 +98,10 @@ namespace Overtime
 
         internal void Prepare()
         {
+            var commanders = System.Array.FindAll(_enemies, e => e.Order == FieldOrder.Commander);
             foreach (var enemy in _enemies)
             {
+                enemy.BindCommanders(commanders);
                 enemy.SetEncounterReady(false);
                 enemy.SetNeighbors(_enemies, this);
             }

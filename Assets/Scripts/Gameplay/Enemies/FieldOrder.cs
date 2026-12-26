@@ -1,6 +1,6 @@
 namespace Overtime
 {
-    internal enum FieldOrder { Standard, Armored, Rapid, Suppressive, HotSwap, SelfRepair }
+    internal enum FieldOrder { Standard, Armored, Rapid, Suppressive, HotSwap, SelfRepair, Commander }
 
     internal static class FieldOrders
     {
@@ -14,6 +14,14 @@ namespace Overtime
             if (chance % 100u >= (deck == 1 ? 27u : 42u)) return -1;
             order = (Mix(basis ^ 0xb5297a4du) & 1u) == 0 ? FieldOrder.Armored : FieldOrder.Rapid;
             return (int)(Mix(basis ^ 0x68e31da4u) % (uint)eligibleCount);
+        }
+
+        internal static int PickCommander(int seed, int node, int deck, int eligible)
+        {
+            if (deck < 1 || eligible == 0) return -1;
+            uint basis = unchecked((uint)seed ^ (uint)node * 0x9e3779b9u ^ (uint)deck * 0x85ebca6bu);
+            if (Mix(basis ^ 0xcc70a116u) % 100u >= (deck == 1 ? 8u : 32u)) return -1;
+            return (int)(Mix(basis ^ 0xd260ff39u) % (uint)eligible);
         }
 
         // Fill only empty legacy room rolls. Domain separated so no other

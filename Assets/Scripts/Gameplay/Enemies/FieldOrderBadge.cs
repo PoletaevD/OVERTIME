@@ -22,11 +22,13 @@ namespace Overtime
             badge._order = order;
             var stamp = badge._stamp = child.AddComponent<TextMeshPro>();
             stamp.alignment = TextAlignmentOptions.Center;
-            stamp.fontSize = 2.2f;
+            stamp.fontSize = order == FieldOrder.Commander ? 3.4f : 2.2f;
             stamp.fontStyle = FontStyles.Bold;
             stamp.text = Label(order, 0);
+            if (order == FieldOrder.Commander) AddCrown(child.transform);
             stamp.color = order switch
             {
+                FieldOrder.Commander => new Color32(255, 116, 210, 255),
                 FieldOrder.Armored => new Color32(255, 225, 168, 255),
                 FieldOrder.Suppressive => new Color32(255, 154, 122, 255),
                 FieldOrder.HotSwap => new Color32(191, 170, 255, 255),
@@ -42,8 +44,29 @@ namespace Overtime
             return badge;
         }
 
+        private static void AddCrown(Transform badge)
+        {
+            var crown = new GameObject("Command crown").AddComponent<LineRenderer>();
+            crown.transform.SetParent(badge, false);
+            crown.useWorldSpace = false;
+            crown.loop = true;
+            crown.startWidth = crown.endWidth = .10f;
+            crown.numCornerVertices = 2;
+            crown.shadowCastingMode = ShadowCastingMode.Off;
+            crown.receiveShadows = false;
+            crown.sharedMaterial = Resources.Load<Material>("Projectile Forms/Flight Tracer");
+            var ink = new MaterialPropertyBlock();
+            ink.SetVector("_Tint", new Vector4(2.2f, .16f, .92f, 1f));
+            crown.SetPropertyBlock(ink);
+            var points = new[] { new Vector3(-.57f,.22f), new Vector3(-.72f,.73f), new Vector3(-.32f,.48f),
+                new Vector3(0f,.87f), new Vector3(.32f,.48f), new Vector3(.72f,.73f), new Vector3(.57f,.22f) };
+            crown.positionCount = points.Length;
+            crown.SetPositions(points);
+        }
+
         private static string Label(FieldOrder order, int status) => order switch
         {
+            FieldOrder.Commander => "COMMANDER",
             FieldOrder.Armored => "[ ARMOR ]",
             FieldOrder.Rapid => ">> RAPID",
             FieldOrder.Suppressive => ">>> BURST",
