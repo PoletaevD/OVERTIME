@@ -93,6 +93,7 @@ namespace Overtime
         private EnforcerNavigation _guardNavigation;
 
         private Dictionary<Collider, HitRegion> _hitRegions;
+        private Collider _torsoZone;
         internal const float BodyHitScale = .7f;
         internal bool IsBallisticProxy(Collider col) => _hitRegions != null && (col == _body || col == _coverUpper);
         internal bool IsBallisticZone(Collider col) => _hitRegions != null && _hitRegions.ContainsKey(col);
@@ -169,6 +170,17 @@ namespace Overtime
         }
         internal CombatHealth Health => _health;
         internal Collider Body => _body;
+        internal Collider MagneticBody => _torsoZone != null && _torsoZone.enabled ? _torsoZone : _body;
+        internal Vector3 RecentTravelVelocity()
+        {
+            var clock = _director.WorldTimeline;
+            if (clock == null || clock.AtStart || HistoryCapacity != clock.Capacity) return default;
+            var now = Read(clock,clock.Cursor).Position;
+            var travel = now - Read(clock,clock.Cursor-1).Position;
+            // A deployment or teleport is not ordinary motion. Both samples come from the rewindable world.
+            if (travel.sqrMagnitude > .25f*.25f || (transform.position-now).sqrMagnitude > .25f*.25f) return default;
+            return travel * TemporalTimeline.TicksPerSecond;
+        }
         internal Collider SpawnShield => _enforcer != null ? _shield : null;
         internal Transform DeploymentBase => _kind == SecurityEnemyKind.Auditor ? _presentation?.FixedBase : null;
 
@@ -211,7 +223,7 @@ namespace Overtime
             InitializeCoverHitbox();
             if (_hitRegions == null && _plant == null && _machine == null &&
                 (_presentation?.GuardRig != null || _enforcer != null) && GetComponentInChildren<Animator>(true) is { isHuman: true } rig)
-                _hitRegions = SecurityGuardRagdoll.BuildHitRegions(rig, _body.gameObject.layer);
+                _hitRegions = SecurityGuardRagdoll.BuildHitRegions(rig, _body.gameObject.layer, out _torsoZone);
             if (_kind == SecurityEnemyKind.WallCrawler)
             {
                 _crawlerNavigation ??= new WallCrawlerNavigation();

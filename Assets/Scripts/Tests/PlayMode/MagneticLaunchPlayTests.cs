@@ -35,6 +35,10 @@ namespace Overtime.Tests
             _target = route.Current.Enemies.First(enemy => enemy.Kind == SecurityEnemyKind.Guard);
             _target.ConfigureFieldOrder(FieldOrder.Standard);
             _target.SetEncounterReady(true);
+            // Campaign guards may spawn with an ablative shield; these fixtures measure body health.
+            if (_target.EscalationShield>0f)
+                ((ICombatDamageable)_target).Hit(_target.MagneticBody,1000f,true,out _);
+            Assert.That(_target.EscalationShield,Is.Zero);
             foreach (var actor in route.Current.Enemies)
             {
                 if (actor == _target) continue;
@@ -48,122 +52,219 @@ namespace Overtime.Tests
         }
 
         [Test]
-        public void CloseMissGetsOnlyOneBoundedNudgeAndOtherPelletsDoNotTrackOrSwitch()
+        public void EachPelletFollowsAnEarlyContinuousArcAndReplaysIt()
         {
-            Launch(_nearMiss, 3);
-            Assert.That(_pool.TryReadFlight(0, out var aimed, out _, out _), Is.True);
-            Assert.That(_pool.ReadMagneticBend(0), Is.InRange(.09f, 5.01f));
-            Assert.That(aimed.direction.x, Is.Positive);
-            Assert.That(_pool.ReadMagneticBend(1), Is.Zero);
-            Assert.That(_pool.ReadMagneticBend(2), Is.Zero);
+            var ray = new Ray(_nearMiss.origin - Vector3.right * 2f, Vector3.forward);
+            Launch(ray, 3);
+            var start = Position(0);
+            var side = _target.Body.bounds.center.x-start.x;
+            Assert.That(_pool.TryReadFlight(0, out var initial, out _, out _), Is.True);
+            Assert.That(Vector3.Angle(initial.direction,ray.direction), Is.LessThan(.01f), "No instant launch snap.");
+            for (int i=0;i<11;i++) _pool.Simulate(1f/120f);
+            var quarter = Position(0);
+            Assert.That((quarter.x-start.x)/side, Is.InRange(.09f,.24f), $"Actual quarter point: {quarter-start}");
+            for (int slot=1;slot<3;slot++)
+                Assert.That(Vector3.Distance(Position(slot),quarter), Is.LessThan(.001f), "Identical pellet lanes use identical arcs.");
             _pool.Capture(2);
-
-            _target.transform.position += new Vector3(3f, 0f, 0f);
-            Physics.SyncTransforms();
-            _pool.Simulate(1f / 120f);
-            Assert.That(_pool.TryReadFlight(0, out var after, out _, out _), Is.True);
-            Assert.That(Vector3.Angle(aimed.direction, after.direction), Is.LessThan(.001f));
+            for (int i=0;i<11;i++) _pool.Simulate(1f/120f);
+            var middle = Position(0);
+            Assert.That((middle.x-start.x)/side, Is.InRange(.39f,.64f));
+            Assert.That(middle.x-quarter.x, Is.GreaterThan((quarter.x-start.x)*1.3f), "Path is curved, not a straight redirected shot.");
             _pool.Restore(2);
-            Assert.That(_pool.TryReadFlight(0, out var restored, out _, out _), Is.True);
-            Assert.That(Vector3.Angle(aimed.direction, restored.direction), Is.LessThan(.001f));
-            Assert.That(_pool.ReadMagneticBend(0), Is.Positive);
+            for (int i=0;i<11;i++) _pool.Simulate(1f/120f);
+            Assert.That(Vector3.Distance(Position(0),middle), Is.LessThan(.0001f));
+            var hp = _target.Health.PreciseCurrent;
+            for (int i=0;i<28;i++) _pool.Simulate(1f/120f);
+            Assert.That(_target.Health.PreciseCurrent, Is.LessThan(hp), "A physical body contact, not a visual-only bend.");
+        }
+
+        private Vector3 Position(int slot)
+        {
+            Assert.That(_pool.TryReadFlight(slot, out var ray, out _, out _), Is.True);
+            return ray.origin;
         }
 
         [Test]
-        public void ExactIntentionalShotWideMissAndCoverAreNotRedirected()
+        public void DirectAimWideMissOutsideReachAndSolidCoverRetainTheirMeaning()
         {
-            var direct = new Ray(_nearMiss.origin, (_target.Body.bounds.center - _nearMiss.origin).normalized);
+            var body = _target.Body.bounds;
+            var direct = new Ray(_nearMiss.origin, (body.center - _nearMiss.origin).normalized);
             Launch(direct);
-            Assert.That(_pool.ReadMagneticBend(0), Is.Zero);
-            Assert.That(_pool.TryReadFlight(0, out var actual, out _, out _), Is.True);
-            Assert.That(Vector3.Angle(direct.direction, actual.direction), Is.LessThan(.001f));
+            Assert.That(_pool.ReadMagneticBend(0), Is.Zero, "A directly aimed shot retains its actual hit zone.");
             _pool.ClearProjectiles();
-
-            var wide = new Ray(_nearMiss.origin - Vector3.right * 2f, _nearMiss.direction);
-            Launch(wide);
-            Assert.That(_pool.ReadMagneticBend(0), Is.Zero);
+            Launch(new Ray(body.center-new Vector3(6f,0f,4f), Vector3.forward));
+            Assert.That(_pool.ReadMagneticBend(0), Is.Zero, "Far outside any magnetic cone.");
+            _pool.ClearProjectiles();
+            Launch(new Ray(body.center-new Vector3(1f,0f,16f), Vector3.forward));
+            Assert.That(_pool.ReadMagneticBend(0), Is.Zero, "Tier I still has a finite 15m reach.");
+            _pool.ClearProjectiles();
+            Launch(_nearMiss, range:6f);
+            Assert.That(_pool.ReadMagneticBend(0), Is.Zero, "The shot cannot spend range it doesn't have.");
             _pool.ClearProjectiles();
 
             var wall = new GameObject("Magnetic cover witness");
-            wall.transform.position = (_nearMiss.origin + _target.Body.bounds.center) * .5f;
-            wall.AddComponent<BoxCollider>().size = new Vector3(4f, 4f, .22f);
+            wall.transform.position = (_nearMiss.origin + body.center) * .5f;
+            var cover = wall.AddComponent<BoxCollider>();
+            cover.size = new Vector3(5f, 4f, .22f);
             Physics.SyncTransforms();
             try
             {
                 Launch(_nearMiss);
-                Assert.That(_pool.ReadMagneticBend(0), Is.Zero);
+                Assert.That(_pool.ReadMagneticBend(0), Is.Zero, "No attraction through cover.");
+                _pool.ClearProjectiles();
+                cover.enabled = false;
+                Physics.SyncTransforms();
+                Launch(_nearMiss);
+                Assert.That(_pool.ReadMagneticBend(0), Is.Positive);
+                cover.enabled = true;
+                Physics.SyncTransforms();
+                var hp = _target.Health.PreciseCurrent;
+                for (int i=0;i<60;i++) _pool.Simulate(1f/120f);
+                Assert.That(_target.Health.PreciseCurrent, Is.EqualTo(hp), "Late cover blocks the actual curved projectile too.");
             }
             finally { Object.DestroyImmediate(wall); }
         }
 
         [Test]
-        public void ShortFlightDoesNotBendTowardUnreachableBodies()
+        public void TorsoAttractionAndAimedHeadshotUseActualHumanoidZones()
         {
-            Launch(_nearMiss, range: 6f);
-            Assert.That(_pool.ReadMagneticBend(0), Is.Zero);
+            var director=Object.FindAnyObjectByType<TemporalDirector>();
+            var region=HitRegion.None;
+            director.DamageConfirmed+=(actor,_,damage,_,_)=>{ if (ReferenceEquals(actor,_target)) region=damage.Region; };
+            Launch(new Ray(_nearMiss.origin-Vector3.right,Vector3.forward));
+            for(int i=0;i<60;i++) _pool.Simulate(1f/120f);
+            Assert.That(region,Is.EqualTo(HitRegion.Body));
+            _pool.ClearProjectiles();
+            region=HitRegion.None;
+            var head=_target.GetComponentsInChildren<Collider>().Single(c=>c.name=="Shot: Head");
+            var ray=new Ray(head.bounds.center-Vector3.forward*3f,Vector3.forward);
+            Launch(ray);
+            Assert.That(_pool.ReadMagneticBend(0),Is.Zero);
+            for(int i=0;i<20;i++) _pool.Simulate(1f/120f);
+            Assert.That(region,Is.EqualTo(HitRegion.Head),"The modifier doesn't turn an intentional head hit into a body hit.");
+        }
+
+        [TestCase("ARC-00 Directive", 1)]
+        [TestCase("ARC-01 Compliance", 2)]
+        [TestCase("ARC-03 Deadline", 3)]
+        [TestCase("ARC-06 Restructuring", 1)]
+        [TestCase("ARC-07 Chain of Command", 3)]
+        [TestCase("ARC-09 Severance", 2)]
+        [TestCase("ARC-13 Overtime", 3)]
+        [TestCase("Severance MkII", 1)]
+        [TestCase("ARC-02 Termination", 2)]
+        [TestCase("ARC-04 Micromanagement", 3)]
+        public void EquippedWeaponsFireVisibleEarlyBendsWithTheSameDamageTradeoff(string name, int rank)
+        {
+            var def = UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/Settings/Weapons/"+name+".asset") ??
+                UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/Resources/ARC Armory/"+name+".asset");
+            Assert.That(def, Is.Not.Null);
+            var player = Object.FindAnyObjectByType<PlaygroundPlayer>();
+            var gun = player.Combat.Weapon;
+            var item = new WeaponInstance(-909,def,WeaponRarity.Epic,
+                new WeaponAffix(WeaponModifier.MagneticRounds,1f,(WeaponModTier)(rank-1)));
+            gun.DebugEquipInstance(item);
+            var body=_target.Body.bounds;
+            // Deliberately outside the old 20/22.5/25° rim. Do not aim directly at the guard.
+            var ray=new Ray(body.center-new Vector3(5f,0f,8f),Vector3.forward);
+            for (var tick=0;tick<150 && _pool.ActiveCount==0;tick++)
+                gun.Simulate(TemporalTimeline.TickDuration,tick==0,false,true,ray,Vector3.up,_pool,
+                    fireHeld:def.Type==WeaponType.Charged && tick<90,presentation:player.WeaponView);
+            var echo=def.Id==WeaponId.Overtime;
+            Assert.That(_pool.ActiveCount,Is.EqualTo(def.Tuning.Pellets+(echo?1:0)));
+            var start=Position(0);
+            for(int i=0;i<def.Tuning.Pellets;i++)
+            {
+                Assert.That(_pool.ReadMagneticBend(i),Is.Positive,name+" pellet "+i);
+                Assert.That(_pool.TryReadProjectile(i,out _,out _,out var damage,out _),Is.True);
+                Assert.That(damage,Is.EqualTo(gun.DamageFor(gun.ActiveSlot)*.70f*(echo?ArcProfile.EchoPrimary:1f)).Within(.0001f));
+            }
+            Assert.That(_pool.TryReadFlight(0,out _,out var speed,out _),Is.True);
+            _pool.Simulate(2f/speed);
+            _pool.SimulateArc(2f/speed);
+            Assert.That(Position(0).x-start.x,Is.GreaterThan(.3f),"Already curved in the first quarter.");
+            var hp=_target.Health.PreciseCurrent;
+            for(int i=0;i<220;i++) { _pool.Simulate(1f/120f); _pool.SimulateArc(1f/120f); }
+            Assert.That(_target.Health.PreciseCurrent,Is.LessThan(hp));
         }
 
         [Test]
-        public void CloseShoulderUsesThePhysicalRimAndTheActualHitWithoutGuaranteeingWideMisses()
+        public void RenderedTrailBendsBeforeHalfRangeAndTheShootersColliderIsIgnored()
         {
-            var body = _target.Body.bounds;
-            var near = 3.25f;
-            var shoulder = body.extents.x + .112f;
-            var ray = new Ray(body.center - new Vector3(shoulder, 0f, near), Vector3.forward);
-            Assert.That(Vector3.Angle(ray.direction, body.center-ray.origin), Is.GreaterThan(4.5f),
-                "A centre cone excluded this close silhouette before the fix.");
-            var initial = _target.Health.PreciseCurrent;
-            Launch(ray, guidance:0f);
-            for (int i=0;i<20;i++) _pool.Simulate(1f/120f);
-            Assert.That(_target.Health.PreciseCurrent, Is.EqualTo(initial), "Unassisted exact control must miss.");
-            _pool.ClearProjectiles();
-
-            Launch(ray);
-            Assert.That(_pool.ReadMagneticBend(0), Is.InRange(.30f, 5.01f));
-            Assert.That(_pool.TryReadFlight(0, out var corrected, out _, out _), Is.True);
-            Assert.That(corrected.direction.x, Is.Positive);
-            for (int i=0;i<20;i++) _pool.Simulate(1f/120f);
-            Assert.That(_target.Health.PreciseCurrent, Is.LessThan(initial),
-                "Read actual enemy HP from the normal swept collision, not a ballistic guess.");
-
-            _pool.ClearProjectiles();
-            var outside = new Ray(ray.origin - Vector3.right * 1.0f, ray.direction);
-            Launch(outside);
-            Assert.That(_pool.ReadMagneticBend(0), Is.Zero, "A genuine wide miss must not be rescued.");
+            var director=Object.FindAnyObjectByType<TemporalDirector>();
+            var player=director.ControlledPlayer;
+            var ray=new Ray(_nearMiss.origin-Vector3.right*4.85f,Vector3.forward);
+            player.PlaceAt(ray.origin,Quaternion.identity);
+            // Put a second collider belonging to the shooter directly in the physical swept path.
+            var ownerPiece=new GameObject("Owner collider witness");
+            ownerPiece.transform.SetParent(director.PlayerCapsule.transform,false);
+            ownerPiece.transform.position=ray.origin+Vector3.forward;
+            ownerPiece.AddComponent<SphereCollider>().radius=.35f;
+            Physics.SyncTransforms();
+            try
+            {
+                Launch(ray);
+                var start=Position(0);
+                for (int i=0;i<18;i++) _pool.Simulate(1f/120f);
+                _pool.Present(director.WorldTimeline,TemporalMode.Normal,true);
+                var line=_pool.transform.Find("Player Projectile 01").GetComponent<LineRenderer>();
+                Assert.That(line.enabled,Is.True);
+                var trace=new Vector3[line.positionCount];
+                line.GetPositions(trace);
+                Assert.That(trace.Length,Is.GreaterThan(2));
+                var chord=trace[trace.Length-1]-trace[0];
+                var bow=Vector3.Cross(trace[trace.Length/2]-trace[0],chord.normalized).magnitude;
+                Assert.That(bow,Is.GreaterThan(.025f), "Check the visible ribbon, not just the proxy position.");
+                Assert.That(Vector3.Distance(line.transform.position,Position(0)),Is.LessThan(.01f));
+                Assert.That(Position(0).z-start.z,Is.GreaterThan(4f));
+                for (int i=0;i<10;i++) _pool.Simulate(1f/120f);
+                _pool.Present(director.WorldTimeline,TemporalMode.Normal,true);
+                Assert.That(Vector3.Distance(line.GetPosition(0),line.GetPosition(line.positionCount-1)),Is.GreaterThan(5f),
+                    "Keep enough of the long bend visible together, rather than a short straight-looking streak.");
+            }
+            finally { Object.DestroyImmediate(ownerPiece); }
         }
 
         [Test]
-        public void WiderCaptureNudgesASmallBoltOutsideTheOldRimWithoutExtendingReach()
+        public void CloseMissRequiresTheModifierAndARealContact()
         {
-            var body = _target.Body.bounds;
-            const float distance = 3.25f;
-            // This small test bolt starts outside the old rim. Acquisition is not a guaranteed hit.
-            var extra = Mathf.Tan(4.72f * Mathf.Deg2Rad) * distance;
-            var ray = new Ray(body.center - new Vector3(body.extents.x + extra, 0f, distance), Vector3.forward);
-            var edge = _target.Body.ClosestPoint(ray.GetPoint(distance));
-            Assert.That(Vector3.Angle(ray.direction, edge - ray.origin), Is.InRange(4.65f, 4.90f));
-            var hp = _target.Health.PreciseCurrent;
-            Launch(ray, guidance:0f);
-            for (var i = 0; i < 20; i++) _pool.Simulate(1f / 120f);
-            Assert.That(_target.Health.PreciseCurrent, Is.EqualTo(hp), "A physical unmarked control misses.");
+            var body=_target.Body.bounds;
+            var ray=new Ray(body.center-new Vector3(body.extents.x+.112f,0f,3.25f),Vector3.forward);
+            var hp=_target.Health.PreciseCurrent;
+            Launch(ray,guidance:0f);
+            for (int i=0;i<20;i++) _pool.Simulate(1f/120f);
+            Assert.That(_target.Health.PreciseCurrent,Is.EqualTo(hp));
             _pool.ClearProjectiles();
-
             Launch(ray);
-            Assert.That(_pool.ReadMagneticBend(0), Is.InRange(4.73f, 5.01f));
-            Assert.That(_pool.TryReadFlight(0, out var corrected, out _, out _), Is.True);
-            Assert.That(Vector3.Angle(ray.direction, corrected.direction), Is.InRange(4.73f, 5.01f));
-            Assert.That(corrected.direction.x, Is.Positive, "The actual bolt turns toward the exposed rim.");
-            Assert.That(Vector3.Angle(corrected.direction, body.center-ray.origin), Is.GreaterThan(.5f),
-                "It does not snap onto the target centre; whether a borderline small bolt lands belongs to the sweep.");
-            _pool.Simulate(1f / 120f);
-            Assert.That(_pool.TryReadFlight(0, out var after, out _, out _), Is.True);
-            Assert.That(Vector3.Angle(corrected.direction, after.direction), Is.LessThan(.01f),
-                "No second target adjustment after launch.");
-            _pool.ClearProjectiles();
+            Assert.That(_pool.TryReadFlight(0,out var initial,out _,out _),Is.True);
+            Assert.That(Vector3.Angle(ray.direction,initial.direction),Is.LessThan(.01f));
+            for (int i=0;i<20;i++) _pool.Simulate(1f/120f);
+            Assert.That(_target.Health.PreciseCurrent,Is.LessThan(hp));
+        }
 
-            var far = new Ray(body.center - new Vector3(body.extents.x + .26f, 0f, 12.35f), Vector3.forward);
-            Launch(far, range: 30f);
-            Assert.That(_pool.ReadMagneticBend(0), Is.Zero, "A long flight does not extend the 12m capture.");
+        [Test]
+        public void MovingGuardTakesAPhysicalHitFromTheAnticipatedBodyArc()
+        {
+            var clock=Object.FindAnyObjectByType<TemporalDirector>().WorldTimeline;
+            if (clock.AtStart) clock.RecordNext();
+            var home=_target.transform.position;
+            var travel=Vector3.right*.025f;
+            _target.transform.position=home-travel;
+            _target.Capture(clock.Slot(clock.Cursor-1));
+            _target.transform.position=home;
+            _target.Capture(clock.Slot(clock.Cursor));
+            Physics.SyncTransforms();
+            Launch(new Ray(_nearMiss.origin-Vector3.right*1.1f,Vector3.forward));
+            Assert.That(_pool.ReadMagneticBend(0),Is.Positive);
+            var hp=_target.Health.PreciseCurrent;
+            for(int i=0;i<50;i++)
+            {
+                _target.transform.position+=travel;
+                Physics.SyncTransforms();
+                _pool.Simulate(1f/120f);
+            }
+            Assert.That(_target.Health.PreciseCurrent,Is.LessThan(hp),
+                "The guard moved more than a metre after launch; only a physical contact counts.");
         }
 
         [Test]

@@ -6,13 +6,14 @@ namespace Overtime.Tests
     public sealed class MagneticRoundsTests
     {
         [Test]
-        public void BodyLockWaitsThenTurnsLateWithoutHardJump()
+        public void BodyLockStartsAndLandsSmoothlyAndBendsInTheFirstQuarter()
         {
             var c = new TemporalProjectileEmitter.BodyLockCurve(new Vector3(1f, 0f, 0f),Vector3.forward,4f,3f);
             Assert.That(c.Offset(3.9f), Is.EqualTo(Vector3.zero));
             Assert.That(c.Slope(4f), Is.EqualTo(Vector3.zero));
-            Assert.That(c.Offset(5.5f).x, Is.EqualTo(.3125f).Within(.00001f));
-            Assert.That(c.Slope(6f).x, Is.GreaterThan(c.Slope(5f).x));
+            Assert.That(c.Offset(5.5f).x, Is.EqualTo(.5f).Within(.00001f));
+            Assert.That(c.Offset(4.75f).x, Is.InRange(.1f,.2f));
+            Assert.That(c.Slope(5.5f).x, Is.GreaterThan(c.Slope(6.5f).x));
             Assert.That(c.Offset(9f), Is.EqualTo(Vector3.right));
             Assert.That(c.Slope(7f), Is.EqualTo(Vector3.zero));
         }

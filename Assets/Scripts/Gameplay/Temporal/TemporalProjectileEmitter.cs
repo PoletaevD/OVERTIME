@@ -224,9 +224,7 @@ namespace Overtime
                 }
                 if (_combatDirector != null)
                 {
-                    if (projectile.Lock.Active && distance > 0f &&
-                        (projectile.Lock.Target != null ? projectile.SegmentDistance + distance >= projectile.Lock.Trigger
-                            : projectile.SegmentDistance < projectile.Lock.Curve.Start + projectile.Lock.Curve.Span))
+                    if (projectile.Lock.Valid && distance > 0f && projectile.SegmentDistance < projectile.Lock.Start + projectile.Lock.Span)
                         AdvanceBodyLock(ref projectile,distance);
                     else if (projectile.ArcRoundAxis.sqrMagnitude > .5f && distance > 0f &&
                         projectile.SegmentDistance < ArcRoundBowEnd &&
@@ -626,8 +624,8 @@ namespace Overtime
             var fullDamage=parent.Damage;
             parent.Damage *= fuse?.64f:.55f;
             parent.Radius *= fuse?1f:.72f;
-            var tangent = (parent.Direction+parent.Lock.Curve.Slope(parent.SegmentDistance)).normalized;
-            var frame = Quaternion.LookRotation(parent.Lock.Curve.Valid ? tangent : parent.Direction);
+            var tangent = (parent.Direction+parent.Lock.Slope(parent.SegmentDistance)).normalized;
+            var frame = Quaternion.LookRotation(parent.Lock.Valid ? tangent : parent.Direction);
             var child = parent;
             var tier = parent.Ballistics.SplitTier;
             child.Damage *= WeaponModTiers.SplitStrength(tier);
@@ -828,7 +826,7 @@ namespace Overtime
 
                 // A fuse bounce changes its remaining motion budget for this same
                 // fixed step. A disk keeps its speed while retention affects only damage.
-                if (axialScale != 1f && projectile.ArcRoundAxis.sqrMagnitude < .5f && !projectile.Lock.Curve.Valid)
+                if (axialScale != 1f && projectile.ArcRoundAxis.sqrMagnitude < .5f && !projectile.Lock.Valid)
                 {
                     distance *= axialScale;
                     axialScale = 1f;
@@ -881,7 +879,7 @@ namespace Overtime
 
             var incoming = projectile.Direction;
             var bowAxis = projectile.ArcRoundAxis;
-            var magnetic = projectile.Lock.Curve;
+            var magnetic = projectile.Lock;
             var arrivalCenter = projectile.Position;
             var segment = projectile.SegmentDistance;
             var join = projectile.VisualJoinDistance;
@@ -907,7 +905,6 @@ namespace Overtime
                     projectile.FusePassed=true;
                     _combatDirector.PublishImpact(new ProjectileImpact(point,normal,default,false,false,true,
                         piercing:true,incoming:incoming,look:form,payloadInk:payloadInk));
-                    projectile.Lock.Target=null;
                     return true;
                 }
                 RegisterResidue(projectile, collider, point, normal, incoming, segment, join, form, payloadInk, fuseContact, fuseShield, bowAxis: bowAxis, magnetic:magnetic, arrivalCenter:arrivalCenter);
@@ -1541,7 +1538,7 @@ namespace Overtime
                 var clock = arc == ArcKind.Fuse ? current.Remaining / ArcProfile.FuseDuration
                     : current.ArcDelay > 0f ? current.ArcDelay / ArcProfile.EchoDelay : 0f;
                 _visuals[slot].Present(position, current.Direction, segment, current.Speed, view, showTraces, rewind, mode == TemporalMode.BulletTime,
-                    current.VisualMuzzleOffset, current.VisualJoinDistance, current.ArcUp, clock, current.ArcRoundAxis, current.Lock.Curve);
+                    current.VisualMuzzleOffset, current.VisualJoinDistance, current.ArcUp, clock, current.ArcRoundAxis, current.Lock);
             }
         }
 
@@ -1711,7 +1708,7 @@ namespace Overtime
             internal Vector3 ArcRoundAxis;
             internal float ArcDelay;
             internal float MagneticBend;
-            internal BodyLock Lock;
+            internal BodyLockCurve Lock;
             internal int LegendaryWeaponInstanceId;
             internal Vector3 LegendaryBankAim;
             internal bool LegendaryBankPending, LegendaryBankSpent;

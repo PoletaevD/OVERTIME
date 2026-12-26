@@ -241,7 +241,7 @@ namespace Overtime
                 WeaponModifier.EchoRounds => $"Delayed splash · {magnitude:0.0} m / lower hit",
                 WeaponModifier.Detonation => $"Reload: {magnitude:0} DMG / {WeaponModTiers.DetonationRadius(tier):0.00} m",
                 WeaponModifier.Kickback => $"Reload: {magnitude:0.00} m push / {WeaponModTiers.KickbackRadius(tier):0.00} m range",
-                WeaponModifier.MagneticRounds => $"-30% DMG / late torso lock · {WeaponModTiers.MagneticReach(tier):0.#} m",
+                WeaponModifier.MagneticRounds => $"-30% DMG / curves to torso · {WeaponModTiers.MagneticReach(tier):0.#} m",
                 _ when Slot(affix.Kind)==WeaponModSlot.Optic && rank>1 => Summary(affix.Kind)+" / faster ADS",
                 _ => Summary(affix.Kind)
             };
@@ -260,7 +260,7 @@ namespace Overtime
             WeaponModifier.ArcRounds => "One jump: half damage / +1 Chain link",
             WeaponModifier.Detonation => "Completed reload damages nearby enemies",
             WeaponModifier.Kickback => "Completed reload pushes nearby enemies",
-            WeaponModifier.MagneticRounds => "-30% DMG / late torso lock",
+            WeaponModifier.MagneticRounds => "-30% DMG / curves to torso",
             WeaponModifier.PhaseRounds => "Passes one extra body (contact fuse bursts after the pass)",
             WeaponModifier.EchoRounds => "Delayed splash / lower hit",
             WeaponModifier.BurstModule => "0.1 s between rounds; each deals 70% of the previous round",

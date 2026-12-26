@@ -241,7 +241,8 @@ namespace Overtime
             Vector3 arcRoundAxis = default, TemporalProjectileEmitter.BodyLockCurve magnetic=default)
         {
             var bowed = arcRoundAxis.sqrMagnitude > .5f;
-            var smart = magnetic.Valid && segment > magnetic.Start && segment < magnetic.Start+magnetic.Span+4.4f;
+            var smartTrail = magnetic.Valid ? Mathf.Clamp(magnetic.Span*.65f,4.4f,9f) : 0f;
+            var smart = magnetic.Valid && segment > magnetic.Start && segment < magnetic.Start + magnetic.Span + smartTrail;
             var tangent = bowed || smart
                 ? (direction + arcRoundAxis * TemporalProjectileEmitter.ArcRoundBowSlope(segment) + magnetic.Slope(segment)).normalized
                 : direction;
@@ -315,7 +316,8 @@ namespace Overtime
 
             // Keep the curved physical approach visible as one trace. It stays bounded
             // and cannot cross a bank or appear in front of this round.
-            if (bowed || smart) length = Mathf.Max(length, Mathf.Min(4.4f, speed * .15f));
+            if (smart) length = Mathf.Max(length, Mathf.Min(smartTrail, speed * .30f));
+            else if (bowed) length = Mathf.Max(length, Mathf.Min(4.4f, speed * .15f));
             // Segment distance resets at launch and ricochet, including when restored from history.
             var trailLength = Mathf.Min(available - _rear, length);
             _trace.enabled = trailLength > 0.012f;

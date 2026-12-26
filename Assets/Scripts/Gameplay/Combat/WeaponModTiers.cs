@@ -63,7 +63,13 @@ namespace Overtime
         }
 
         internal static float MagneticReach(WeaponModTier tier) => ByRank(tier, 15f, 16.5f, 18f);
-        internal static float MagneticConeCos(WeaponModTier tier) => ByRank(tier, .93969262f, .92387953f, .90630779f);
+        internal const float MagneticSidePull = 2f;
+        internal static float MagneticConeCos(WeaponModTier tier)
+        {
+            // Double sideways reach at the same depth; tier distances and damage stay unchanged.
+            var slope = MagneticSidePull * Mathf.Tan(ByRank(tier,20f,22.5f,25f)*Mathf.Deg2Rad);
+            return 1f/Mathf.Sqrt(1f+slope*slope);
+        }
         // All tiers follow the standard 600 RPM carbine; rank adds rounds, not speed.
         internal const double BurstInterval = .1d;
         internal const float BurstRetention = .7f;

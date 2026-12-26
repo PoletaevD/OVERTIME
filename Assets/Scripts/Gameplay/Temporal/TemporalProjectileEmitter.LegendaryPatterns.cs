@@ -23,8 +23,8 @@ namespace Overtime
             var child = parent;
             child.Damage = stock * .31f * WeaponModTiers.SplitStrength(parent.Ballistics.SplitTier);
             child.Radius *= .74f;
-            var tangent = (parent.Direction+parent.Lock.Curve.Slope(parent.SegmentDistance)).normalized;
-            var frame = Quaternion.LookRotation(parent.Lock.Curve.Valid ? tangent : parent.Direction, parent.ArcUp);
+            var tangent = (parent.Direction+parent.Lock.Slope(parent.SegmentDistance)).normalized;
+            var frame = Quaternion.LookRotation(parent.Lock.Valid ? tangent : parent.Direction, parent.ArcUp);
             var axis = parent.Ballistics.SignatureAimed ? Vector3.right : Vector3.up;
             LaunchSplitChild(child, frame * (Quaternion.AngleAxis(-2.2f, axis) * Vector3.forward));
             LaunchSplitChild(child, frame * (Quaternion.AngleAxis(2.2f, axis) * Vector3.forward));

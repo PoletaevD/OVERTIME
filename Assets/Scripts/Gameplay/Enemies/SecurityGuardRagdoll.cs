@@ -40,8 +40,9 @@ namespace Overtime
         };
 
         // Query-only volumes follow the same animated bones as the visible guard and enforcer.
-        internal static System.Collections.Generic.Dictionary<Collider, HitRegion> BuildHitRegions(Animator rig, int layer)
+        internal static System.Collections.Generic.Dictionary<Collider, HitRegion> BuildHitRegions(Animator rig, int layer, out Collider torso)
         {
+            torso = null;
             var zones = new System.Collections.Generic.Dictionary<Collider, HitRegion>(s_joints.Length);
             for (var i = 0; i < s_joints.Length; i++)
             {
@@ -62,6 +63,7 @@ namespace Overtime
                 collider.height = Mathf.Max(joint.Radius * 2f, axis.magnitude + joint.Radius) / Mathf.Max(.0001f, Mathf.Abs(scale.y));
                 collider.isTrigger = true;
                 zones.Add(collider, region);
+                if (joint.Bone == HumanBodyBones.Spine) torso = collider;
             }
             return zones;
         }
