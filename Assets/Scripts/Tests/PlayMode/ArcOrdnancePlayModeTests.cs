@@ -245,6 +245,66 @@ namespace Overtime.Tests
             Assert.That(guards[1].Health.PreciseCurrent, Is.EqualTo(before[1]));
         }
 
+        [TestCase(true, 18, 72, 33, 30)]
+        [TestCase(false, 30, 180, 12, 12)]
+        public void ChainOfCommandAndComplianceUseTheirOwnAmmoDamageAndTriggerCadence(bool chain, int magazine, int reserve, int damage, int intervalTicks)
+        {
+            var definition = chain
+                ? Resources.Load<WeaponDefinition>("ARC Armory/ARC-07 Chain of Command")
+                : UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/Settings/Weapons/ARC-01 Compliance.asset");
+            Assert.That(definition.Id, Is.EqualTo(chain ? WeaponId.ChainOfCommand : WeaponId.Compliance));
+            var gun = _route.Weapon;
+            gun.StartWithWeapon(definition);
+            var ammo = gun.Magazine;
+            var ray = new Ray(s_range, Vector3.forward);
+            void Trigger(bool fire) => gun.Simulate(Step, fire, false, true, ray, Vector3.up, _pool, fireHeld: fire);
+            Trigger(true);
+            Assert.That(_pool.TryReadProjectile(0, out _, out _, out var firstDamage, out _), Is.True);
+            for (var tick = 1; tick < intervalTicks - 1; tick++) Trigger(false);
+            Trigger(true);
+            Assert.That(gun.Magazine, Is.EqualTo(ammo - 1), "An early trigger cannot spend ammo.");
+            Trigger(true);
+            Assert.That(new[] { ammo, gun.Reserve, firstDamage, gun.Magazine }, Is.EqualTo(new[] { magazine, reserve, (float)damage, magazine - 2 }),
+                "Magazine, reserve, projectile damage and remaining rounds after exactly one interval.");
+        }
+
+        [TestCase(8f, false, true)]
+        [TestCase(8f, true, false)]
+        [TestCase(12f, false, false)]
+        public void ChainOfCommandRelaysAtTheNewReachOnlyWithLineOfSightAndReplaysAfterRestore(float separation, bool occluded, bool relays)
+        {
+            var guards = Guards(2);
+            PlaceBody(guards[0], new Vector3(0f, 0f, 2.4f));
+            PlaceBody(guards[1], new Vector3(separation, 0f, 2.4f));
+            if (occluded) Box(new Vector3(separation * .5f, 0f, 2.4f), new Vector3(.3f, 3f, 3f));
+            var mainHp = guards[0].Health.PreciseCurrent;
+            var relayHp = guards[1].Health.PreciseCurrent;
+            var definition = Resources.Load<WeaponDefinition>("ARC Armory/ARC-07 Chain of Command");
+            var gun = _route.Weapon;
+            gun.StartWithWeapon(definition);
+            var aim = new Ray(s_range, Vector3.forward);
+            gun.Simulate(Step, true, false, true, aim, Vector3.up, _pool, fireHeld: true);
+            Assert.That(_pool.TryReadProjectile(0, out _, out _, out var raw, out _), Is.True);
+            var links = 0;
+            _director.ArcCuePlayed += (cue, _) => { if (cue == ArcCue.CommandLink) links++; };
+            _pool.Capture(2);
+            guards[0].Capture(2);
+            guards[1].Capture(2);
+            for (var replay = 0; replay < 2; replay++)
+            {
+                for (var tick = 0; tick < 30; tick++) _pool.SimulateArc(Tick);
+                Assert.That(mainHp - guards[0].Health.PreciseCurrent, Is.EqualTo(Mathf.RoundToInt(raw * .7f)));
+                Assert.That(relayHp - guards[1].Health.PreciseCurrent, Is.EqualTo(relays ? Mathf.RoundToInt(raw * .62f) : 0), "The secondary hit does not use a body multiplier.");
+                Assert.That(links, Is.EqualTo(relays ? replay + 1 : 0));
+                if (replay != 0) break;
+                _pool.Restore(2);
+                guards[0].Restore(2);
+                guards[1].Restore(2);
+                Assert.That(guards[0].Health.PreciseCurrent, Is.EqualTo(mainHp));
+                Assert.That(guards[1].Health.PreciseCurrent, Is.EqualTo(relayHp));
+            }
+        }
+
         [Test]
         public void FusedSplashHitsOnceAndAnOccludedTargetDoesNotLoseHealth()
         {

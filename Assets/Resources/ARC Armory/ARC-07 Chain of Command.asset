@@ -15,18 +15,19 @@ MonoBehaviour:
   _id: 7
   _type: 3
   _displayName: ARC-07  /  Chain of Command
-  _description: A direct bolt relays up to twice among nearby visible hostiles. Shields and walls break the circuit.
+  _description: A direct bolt relays up to twice among nearby visible hostiles. Shields
+    and walls break the circuit.
   _icon: {fileID: 0}
   _viewmodel: {fileID: 0}
   _tuning:
-    _roundsPerMinute: 210
-    _postShotDelay: 0.286
+    _roundsPerMinute: 240
+    _postShotDelay: 0.25
     _actionCycle: 0
-    _magazine: 12
-    _reserve: 54
+    _magazine: 18
+    _reserve: 72
     _magazinePerLevel: 2
     _roomReserve: 9
-    _damage: 43
+    _damage: 33
     _reload: 1.64
     _speed: 48
     _radius: 0.073

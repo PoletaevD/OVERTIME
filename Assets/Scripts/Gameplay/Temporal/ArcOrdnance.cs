@@ -39,7 +39,7 @@ namespace Overtime
         internal const float FuseRadius = 5.25f;
         internal const float FuseGravityScale = 1.65f;
         internal const float FuseBounceDamping = .79f;
-        internal const float CommandRange = 5.2f;
+        internal const float CommandRange = 10.4f;
         internal const int CommandLinks = 2;
         internal const int BankBounces = 5;
         internal const int BankLimit = 7;
