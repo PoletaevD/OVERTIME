@@ -66,6 +66,14 @@ namespace Overtime
             }
         }
 
+        internal ShieldGenerator MountGenerator(RouteNode node)
+        {
+            if (!node.AllowsEnemyShields || node.Depth < 3 || node.Depth % 3 != 0 || node.Room.IsQuiet ||
+                node.Room.Category is RoomCategory.Entry or RoomCategory.Containment or RoomCategory.Executor ||
+                node.Room.Prefab.Encounter.Boss != null || !_search.TryGeneratorMount(_enemies, out var mount)) return null;
+            return ShieldGenerator.Install(transform, mount, _enemies);
+        }
+
         internal void Begin()
         {
             if (_state.Started) return;

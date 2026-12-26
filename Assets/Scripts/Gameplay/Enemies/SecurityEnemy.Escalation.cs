@@ -23,7 +23,7 @@ namespace Overtime
 
         internal struct EscalationState
         {
-            internal float Shield;
+            internal float Shield, ProjectedShield, ProjectionDelay;
             internal float Readout;
             internal float Impact;
             internal bool Blocked;
@@ -36,9 +36,13 @@ namespace Overtime
             internal float HitVoiceRemaining;
         }
 
+        internal ShieldGenerator Generator { private get; set; }
+        internal void DropProjectedShield() => _state.Escalation.ProjectedShield = 0f;
+        internal float ProjectedShield => Generator != null && Generator.Links(this) ? _state.Escalation.ProjectedShield : 0f;
+
         internal float EscalationShield => _state.Escalation.Shield;
         internal bool CanPassContactFuse => _encounterReady && !_deathCommitted && _health.Alive &&
-            _state.Escalation.Shield<=0f && !(_surety!=null && _surety.Covers(this)) && Kind!=SecurityEnemyKind.Enforcer;
+            _state.Escalation.Shield<=0f && ProjectedShield<=0f && !(_surety!=null && _surety.Covers(this)) && Kind!=SecurityEnemyKind.Enforcer;
         internal float EscalationReadoutRemaining => _state.Escalation.Readout;
         internal bool HasMagneticLocomotion => _magneticLocomotion;
         private bool IsMagneticallyMounted => _magneticLocomotion && Vector3.Dot(transform.up, Vector3.up) < .96f;
@@ -161,6 +165,13 @@ namespace Overtime
         private void TickEscalation(float step)
         {
             ref var state = ref _state.Escalation;
+            if (Generator != null)
+            {
+                state.ProjectionDelay = Mathf.Max(0f, state.ProjectionDelay - step);
+                if (!Generator.Links(this)) state.ProjectedShield = 0f;
+                else if (state.ProjectionDelay <= 0f)
+                    state.ProjectedShield = Mathf.MoveTowards(state.ProjectedShield, ShieldGenerator.Capacity, ShieldGenerator.Recovery * step);
+            }
             state.Readout = Mathf.Max(0f, state.Readout - step);
             state.Impact = Mathf.Max(0f, state.Impact - step);
             state.OldHealth = state.Readout > 0f
@@ -178,7 +189,8 @@ namespace Overtime
             }
 
             var state = _state.Escalation;
-            if (state.Shield <= 0f && state.Readout <= 0f)
+            var projected = ProjectedShield;
+            if (state.Shield + projected <= 0f && state.Readout <= 0f)
             {
                 _combatReadout?.Hide();
                 return;
@@ -186,7 +198,7 @@ namespace Overtime
 
             _combatReadout ??= new EnemyCombatReadout(transform, _body);
             var denominator = Mathf.Max(1, _health.Maximum);
-            var shield = state.Shield / Mathf.Max(1f, _shieldCapacity);
+            var shield = (state.Shield + projected) / Mathf.Max(1f, _shieldCapacity + (projected > 0f ? ShieldGenerator.Capacity : 0f));
             var recent = Mathf.Max(_health.Current, state.OldHealth);
             _combatReadout.Draw(_health.Current / (float)denominator, recent / denominator, shield,
                 Mathf.SmoothStep(0f, 1f, state.Readout / .62f), state.Impact / ShieldImpactTime, state.Blocked, time,

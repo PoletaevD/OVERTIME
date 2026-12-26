@@ -78,6 +78,42 @@ namespace Overtime
 
         private bool TurretSeat(SecurityEnemy actor, Vector3 source, Vector3 ray, float reach, out Pose pose)
         {
+            if (!SurfaceSeat(actor, source, ray, reach, out pose)) return false;
+            var localBase = Quaternion.Inverse(actor.transform.rotation) * (actor.DeploymentBase.position - actor.transform.position);
+            pose.position -= pose.rotation * localBase;
+            return true;
+        }
+
+        // All mount types use the turret's existing stable-wall, doorway and full-footprint checks.
+        internal bool TryGeneratorMount(SecurityEnemy[] enemies, out Pose pose)
+        {
+            pose = default;
+            if (_zone == null) return false;
+            var frame = _room.transform;
+            var salt = Mix(unchecked((uint)_seed ^ 0x97B2A31u));
+            for (int face = 0; face < 3; face++)
+            {
+                var surface = (int)((salt % 3 + face) % 3);
+                foreach (var actor in enemies)
+                for (int side = 0; side < 4; side++)
+                {
+                    var lateral = Quaternion.AngleAxis(90f * side, frame.up) * frame.right;
+                    var ray = surface == 0 ? -frame.up : surface == 1 ? frame.up : lateral;
+                    var source = actor.transform.position + frame.up * 1.4f + lateral * (surface == 2 ? 0f : 2.4f);
+                    if (!SurfaceSeat(actor, source, ray, _zoneSize.magnitude, out var seat)) continue;
+                    var center = seat.position + seat.up * .32f;
+                    if ((actor.transform.position - center).sqrMagnitude > ShieldGenerator.Range * ShieldGenerator.Range ||
+                        Physics.CheckBox(center, new Vector3(.50f, .29f, .50f), seat.rotation, actor.GeometryMask, QueryTriggerInteraction.Ignore) ||
+                        System.Array.Exists(enemies, other => (other.transform.position - center).sqrMagnitude < 2.25f)) continue;
+                    pose = seat;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool SurfaceSeat(SecurityEnemy actor, Vector3 source, Vector3 ray, float reach, out Pose pose)
+        {
             pose = default;
             if (!Physics.Raycast(source, ray, out var hit, reach, actor.GeometryMask, QueryTriggerInteraction.Ignore) ||
                 !MountFace(hit, -ray)) return false;
@@ -97,8 +133,7 @@ namespace Overtime
                 if (!Physics.Raycast(tap, -up, out var edge, .16f, actor.GeometryMask, QueryTriggerInteraction.Ignore) ||
                     Mathf.Abs(edge.distance - .08f) > .025f || !MountFace(edge, up)) return false;
             }
-            var localBase = Quaternion.Inverse(actor.transform.rotation) * (actor.DeploymentBase.position - actor.transform.position);
-            pose = new Pose(point - rotation * localBase, rotation);
+            pose = new Pose(point, rotation);
             return true;
         }
 

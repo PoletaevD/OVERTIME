@@ -16,6 +16,99 @@ namespace Overtime.Tests
         private PlaygroundPlayer _player;
 
         [UnityTest]
+        public IEnumerator ShieldGeneratorFeedsLiveRoomWithoutAddingAnEnemy()
+        {
+            yield return Travel(2, 0, 41); // Debug travel is zero-based; this is campaign depth three.
+            var room = _route.Current;
+            var generator = _route.ActiveRoom.GetComponentInChildren<ShieldGenerator>();
+            Assert.That(generator, Is.Not.Null, $"Expected secondary equipment in {_route.CurrentNode.Room.Id} (depth {_route.CurrentNode.Depth}).");
+            Assert.That(_director.WorldActors, Does.Contain(generator));
+            var roster = room.Enemies.Select(e => ((ICombatDamageable)e).RewardId).ToArray();
+            Assert.That(Physics.Raycast(generator.transform.position + generator.transform.up * .09f, -generator.transform.up,
+                out var mount, .16f, room.Enemies[0].GeometryMask, QueryTriggerInteraction.Ignore), Is.True);
+            Assert.That(mount.transform.IsChildOf(_route.ActiveRoom.transform), Is.True);
+
+            var surfaces = new HashSet<int>();
+            for (int seed = 0; seed < 42 && surfaces.Count < 3; seed++)
+            {
+                var search = new EncounterSpawnSearch(_route.ActiveRoom, seed);
+                if (search.TryGeneratorMount(room.Enemies, out var pose))
+                {
+                    var normal = Vector3.Dot(pose.up, _route.ActiveRoom.transform.up);
+                    surfaces.Add(normal > .9f ? 1 : normal < -.9f ? -1 : 0);
+                }
+            }
+            Assert.That(surfaces.Count, Is.EqualTo(3), "Actual floor, interior wall and ceiling must all support an emitter.");
+
+            Enter(room);
+            Tick(60);
+            var active = room.Enemies.Where(generator.Links).ToArray();
+            Assert.That(active, Is.Not.Empty, "No live room enemy reached by the installed equipment.");
+            var enemy = active[0];
+            float stock = enemy.EscalationShield;
+            Assert.That(enemy.ProjectedShield, Is.GreaterThan(3f));
+            var link = generator.GetComponentsInChildren<LineRenderer>().First(line => line.enabled &&
+                Vector3.Distance(line.GetPosition(1), enemy.Body.bounds.center) < .15f);
+            Assert.That(link.sharedMaterial, Is.Not.Null);
+            Assert.That(link.GetPosition(0), Is.EqualTo(generator.transform.TransformPoint(Vector3.up * .55f)));
+            Assert.That(generator.GetComponentsInChildren<LineRenderer>().Count(line => line.enabled), Is.EqualTo(active.Length));
+
+            var before = enemy.ProjectedShield;
+            var hit = ((ICombatDamageable)enemy).Hit(enemy.Body, 2f, true, out _);
+            Assert.That(hit.Absorbed, Is.True);
+            Assert.That(enemy.ProjectedShield, Is.LessThan(before));
+            Assert.That(enemy.EscalationShield, Is.EqualTo(stock));
+            var hitValue = enemy.ProjectedShield;
+            Tick(20);
+            Assert.That(enemy.ProjectedShield, Is.EqualTo(hitValue).Within(.02f));
+            ((ICombatDamageable)enemy).Hit(enemy.Body, 2f, true, out _);
+            var refreshed = enemy.ProjectedShield;
+            Tick(60);
+            Assert.That(enemy.ProjectedShield, Is.EqualTo(refreshed).Within(.02f));
+            Tick(135);
+            Assert.That(enemy.ProjectedShield, Is.GreaterThan(refreshed));
+
+            var original = enemy.transform.position;
+            enemy.transform.position = generator.transform.position + Vector3.right * (ShieldGenerator.Range + 8f);
+            enemy.Simulate(.016f);
+            generator.Present(_director.WorldTimeline, TemporalMode.Normal, false);
+            Assert.That(link.enabled, Is.False);
+            enemy.transform.position = original;
+            Assert.That(enemy.ProjectedShield, Is.Zero, "A removed shield must not travel back into range.");
+            Tick(12);
+            Assert.That(enemy.ProjectedShield, Is.GreaterThan(0f));
+            var timeline = _director.WorldTimeline;
+            var beforeDeath = timeline.Cursor;
+            var shieldBeforeDeath = enemy.ProjectedShield;
+            Assert.That(generator.Hit(generator.Body, 300f, false, out _).Killed, Is.True);
+            Assert.That(generator.Body.enabled || link.enabled, Is.False);
+            Assert.That(enemy.ProjectedShield, Is.Zero);
+            Tick(24);
+            _director.Energy.Recharge();
+            var selection = new TemporalSelection();
+            selection.Press(TemporalMode.Override);
+            var rewind = new TemporalInput(default, default, false, false, false, selection);
+            _director.Advance(0d, rewind);
+            for (var n = 0; n < 100 && timeline.Cursor > beforeDeath; n++)
+                _director.Advance(TemporalTimeline.TickDuration / timeline.Rate, rewind);
+            Assert.That(timeline.Cursor, Is.EqualTo(beforeDeath));
+            Assert.That(generator.Health.Alive && generator.Body.enabled && link.enabled, Is.True);
+            Assert.That(enemy.ProjectedShield, Is.EqualTo(shieldBeforeDeath).Within(.05f));
+            Assert.That(room.Enemies.Select(e => ((ICombatDamageable)e).RewardId), Is.EqualTo(roster));
+        }
+
+        [UnityTest]
+        public IEnumerator ShieldGeneratorNeverAddsShieldsToTheOpeningCheckpoint()
+        {
+            yield return Travel(0, 0, 41);
+            Assert.That(_route.CurrentNode.AllowsEnemyShields, Is.False);
+            Assert.That(_route.ActiveRoom.GetComponentInChildren<ShieldGenerator>(true), Is.Null);
+            Enter(_route.Current);
+            Tick(24);
+            Assert.That(_route.Current.Enemies.All(e => e.ProjectedShield <= 0f && e.EscalationShield <= 0f), Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator BlockedOpeningUsesAnotherPositionAndRewindRestoresTheUnreleasedActor()
         {
             yield return Travel(10, 0, 41);

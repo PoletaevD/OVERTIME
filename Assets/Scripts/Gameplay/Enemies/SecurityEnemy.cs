@@ -133,6 +133,7 @@ namespace Overtime
                 return;
             }
 
+            if (Generator != null && damage > 0f) _state.Escalation.ProjectionDelay = ShieldGenerator.HitDelay;
             _state.EnforcerShieldDamage += Mathf.Max(0f, damage) * (_director?.EnemyShieldDamageScale ?? 1f);
             if (_state.EnforcerShieldDamage >= _shieldDurability)
             {
@@ -440,6 +441,25 @@ namespace Overtime
                 return default;
             }
 
+            if (Generator != null)
+            {
+                ref var protection = ref _state.Escalation;
+                protection.ProjectionDelay = ShieldGenerator.HitDelay;
+                var scale = Mathf.Max(.001f, shieldDamageScale * (_director?.EnemyShieldDamageScale ?? 1f));
+                var covered = Mathf.Min(amount, ProjectedShield / scale);
+                protection.ProjectedShield = Mathf.Max(0f, ProjectedShield - covered * scale);
+                amount -= covered;
+                if (covered > 0f)
+                {
+                    ShowCombatReadout(reducedMotion, true);
+                    _director?.InvalidateWorldFrame();
+                    if (amount <= .001f)
+                    {
+                        weakPoint = false;
+                        return new DamageResult(0f, false, absorbed: true);
+                    }
+                }
+            }
             var vulnerability = _state.InstabilityRemaining > 0f ? 1f + _state.InstabilityMagnitude : 1f;
             var regionScale = region switch
             {

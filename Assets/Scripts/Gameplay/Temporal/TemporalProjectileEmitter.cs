@@ -1133,7 +1133,7 @@ namespace Overtime
         {
             var actor = collider.GetComponentInParent<ICombatDamageable>();
             var shield = collider.GetComponent<CombatShield>();
-            if (shield != null || actor is SecurityEnemy or ExecutorBossController or MeridianRegistrar or PracticeSeal or CombatTarget)
+            if (shield != null || actor is SecurityEnemy or ExecutorBossController or MeridianRegistrar or PracticeSeal or CombatTarget or ShieldGenerator)
             {
                 // Contact fuses resolve now, not at a stale position behind an advancing
                 // Enforcer 1 second later. Test cover before the shield can shatter.
@@ -1233,6 +1233,7 @@ namespace Overtime
                     MeridianRegistrar registrar when registrar.Health.Alive => NearestBlastSurface(registrar, center),
                     CombatTarget dummy when dummy.Health.Alive => NearestBlastSurface(dummy, center),
                     PracticeSeal practice => NearestBlastSurface(practice, center),
+                    ShieldGenerator bank when bank.Health.Alive => bank.Body,
                     _ => null
                 };
                 if (body == null || actor is not ICombatDamageable target ||

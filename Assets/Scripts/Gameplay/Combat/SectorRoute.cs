@@ -872,7 +872,13 @@ namespace Overtime
                 _vending = null;
             }
 
-            _activeRoom.GetComponent<EncounterReinforcements>()?.MountTurrets();
+            var deployment = _activeRoom.GetComponent<EncounterReinforcements>();
+            deployment?.MountTurrets();
+            if (deployment != null && deployment.MountGenerator(node) is { } generator)
+            {
+                System.Array.Resize(ref actors, actors.Length + 1);
+                actors[^1] = generator;
+            }
             return actors;
         }
 
