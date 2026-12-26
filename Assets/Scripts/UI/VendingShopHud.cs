@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Audio;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using static Overtime.ProtocolInk;
@@ -28,6 +29,9 @@ namespace Overtime
         private Image _bigArt,_buyPlate,_rerollPlate;
         private TMP_Text _rerollLabel;
         private int _quotedReroll;
+        private AudioSource _shopVoice;
+        private AudioClip _selectCue,_purchaseCue,_deniedCue,_rerollCue;
+        private enum ShopCue { Select, Purchase, Denied, Reroll }
         private VendingServiceGlyph _bigService;
         private readonly List<Row> _rows=new(8);
         private ControllerNavigation _nav;
@@ -261,7 +265,7 @@ namespace Overtime
         {
             if(_session==null || _session.Count==0)return;
             int next=Mathf.Clamp(index,0,_session.Count-1);
-            if(next!=_selected){_selected=next;Paint();}
+            if(next!=_selected){_selected=next;PlayCue(ShopCue.Select);Paint();}
             if(follow && IsDeluxe) RevealDeluxeSelection();
         }
 
@@ -269,23 +273,53 @@ namespace Overtime
         {
             if(!CanInput || _lastBuyFrame==Time.frameCount)return;
             _lastBuyFrame=Time.frameCount;
-            _session.TryReroll(_quotedReroll,out var result);
+            bool refreshed=_session.TryReroll(_quotedReroll,out var result);
+            PlayCue(refreshed?ShopCue.Reroll:ShopCue.Denied);
             SetMessage(result);
             Paint();
         }
 
         private void Buy()
         {
-            if(!CanInput || _session.Count<=0 || _lastBuyFrame==Time.frameCount)return;
+            if(!CanInput || _lastBuyFrame==Time.frameCount)return;
             _lastBuyFrame=Time.frameCount;
+            if(_session.Count<=0){PlayCue(ShopCue.Denied);return;}
             var session=_session;var row=session.GetRow(_selected);
             string reason=IsDeluxe ? DeluxeReason(row,session.Coins) : Reason(row,session.Coins);
-            if(reason.Length>0){SetMessage(reason);Paint();return;}
+            if(reason.Length>0){PlayCue(ShopCue.Denied);SetMessage(reason);Paint();return;}
             bool purchased=session.TryBuy(_selected,out var result);
+            PlayCue(purchased?ShopCue.Purchase:ShopCue.Denied);
             if(!ReferenceEquals(session,_session))return;
             if(!session.Opened || session.Player==null){Hide();return;}
             SetMessage(!string.IsNullOrWhiteSpace(result)?result:(purchased?"Purchase confirmed.":"Purchase unavailable."));
             Paint();
+        }
+
+        private void PlayCue(ShopCue cue)
+        {
+            if (_shopVoice == null)
+            {
+                _shopVoice = gameObject.AddComponent<AudioSource>();
+                _shopVoice.playOnAwake = false;
+                _shopVoice.ignoreListenerPause = true;
+                _shopVoice.outputAudioMixerGroup = Resources.Load<AudioMixer>("Meridian SFX").FindMatchingGroups("UI")[0];
+                _selectCue = Resources.Load<AudioClip>("Meridian Score/Select");
+                _purchaseCue = Resources.Load<AudioClip>("Meridian Score/Commit");
+                _deniedCue = Resources.Load<AudioClip>("Vending/MeridianVendorDenied");
+                _rerollCue = Resources.Load<AudioClip>("Meridian Audio/CreditPickup");
+            }
+
+            // Use one 2D voice so rapid actions replace the previous cue rather than stacking it.
+            (var clip, var volume) = cue switch
+            {
+                ShopCue.Select => (_selectCue, .36f),
+                ShopCue.Purchase => (_purchaseCue, .55f),
+                ShopCue.Reroll => (_rerollCue, .36f),
+                _ => (_deniedCue, .45f)
+            };
+            _shopVoice.clip = clip;
+            _shopVoice.volume = volume;
+            _shopVoice.Play();
         }
 
         private void SetMessage(string text){_message=text;_messageUntil=Time.unscaledTime+3f;}

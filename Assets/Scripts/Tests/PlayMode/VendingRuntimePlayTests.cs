@@ -294,8 +294,11 @@ namespace Overtime.Tests
                 Assert.That(details.text, Is.EqualTo(originalDetails));
                 Assert.That(buyLabel.text, Is.EqualTo(originalBuy));
                 Assert.That(build.Coins, Is.EqualTo(80));
+                Assert.That(terminal.GetComponentInParent<VendingShopHud>().GetComponent<AudioSource>(), Is.Null,
+                    "Opening, hover and repaint must not emit item cues.");
 
                 yield return Click(mouse, health);
+                var audio = AssertShopCue(terminal, "Select");
                 Assert.That(product.text, Is.EqualTo(shop.GetRow(3).Title), "A left click must inspect that offer.");
                 Assert.That(shop.GetRow(3).Sold, Is.False);
                 Assert.That(build.Coins, Is.EqualTo(80), "Selecting an offer must not buy it.");
@@ -303,14 +306,21 @@ namespace Overtime.Tests
                 yield return null;
                 Assert.That(product.text, Is.EqualTo(shop.GetRow(3).Title));
                 Assert.That(details.text, Is.EqualTo(shop.GetRow(3).Description));
+                yield return new WaitForSecondsRealtime(.18f);
+                Assert.That(audio.isPlaying, Is.False, "Rendering the selected offer must not replay its cue.");
+                yield return Click(mouse, health);
+                Assert.That(audio.isPlaying, Is.False, "Clicking the already selected offer must not replay the selection cue.");
 
                 yield return Click(mouse, ScreenCentre(buy));
+                AssertShopCue(terminal, "Commit");
+                yield return AssertAudioOutput(audio);
                 Assert.That(shop.GetRow(3).Sold, Is.True, "Purchase acts on the clicked offer, not the last hovered offer.");
                 Assert.That(shop.GetRow(4).Sold, Is.False);
                 Assert.That(build.Coins, Is.EqualTo(40));
                 Assert.That(buyLabel.text, Is.EqualTo("UNAVAILABLE"));
                 yield return Click(mouse, ScreenCentre(buy));
                 Assert.That(build.Coins, Is.EqualTo(40), "A sold offer cannot be bought again.");
+                AssertShopCue(terminal, "MeridianVendorDenied");
                 var flight = FindFlight(_route.ActiveRoom, "HP Sphere");
                 Assert.That(flight, Is.Not.Null);
                 var until = Time.realtimeSinceStartup + 3f;
@@ -327,20 +337,39 @@ namespace Overtime.Tests
                 yield return null;
                 Assert.That(product.text, Is.EqualTo(shop.GetRow(0).Title));
                 Assert.That(build.Coins, Is.EqualTo(40));
-                InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.Enter));
-                yield return null;
-                Assert.That(shop.GetRow(0).Sold, Is.False);
-                Assert.That(build.Coins, Is.EqualTo(40), "Enter cannot purchase an unaffordable offer.");
+                var listenerWasPaused = AudioListener.pause;
+                var timeScale = Time.timeScale;
+                try
+                {
+                    AudioListener.pause = true;
+                    Time.timeScale = 0f;
+                    InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.Enter));
+                    yield return null;
+                    Assert.That(shop.GetRow(0).Sold, Is.False);
+                    Assert.That(build.Coins, Is.EqualTo(40), "Enter cannot purchase an unaffordable offer.");
+                    AssertShopCue(terminal, "MeridianVendorDenied");
+                    yield return AssertAudioOutput(audio);
+                }
+                finally
+                {
+                    Time.timeScale = timeScale;
+                    AudioListener.pause = listenerWasPaused;
+                }
                 InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.DownArrow));
                 yield return null;
                 Assert.That(product.text, Is.EqualTo(shop.GetRow(3).Title));
+                AssertShopCue(terminal, "Select");
+                yield return new WaitForSecondsRealtime(.18f);
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadRight));
                 yield return null;
                 Assert.That(product.text, Is.EqualTo(shop.GetRow(4).Title));
+                Assert.That(AssertShopCue(terminal, "Select").isPlaying, Is.True,
+                    "Changing shelf with the controller must start a fresh click.");
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
                 yield return null;
                 Assert.That(shop.GetRow(4).Sold, Is.True);
                 Assert.That(build.Coins, Is.Zero);
+                AssertShopCue(terminal, "Commit");
             }
             finally
             {
@@ -376,6 +405,7 @@ namespace Overtime.Tests
                 yield return Click(mouse, point);
                 Assert.That(shop.GetRow(0).Weapon, Is.SameAs(first));
                 Assert.That(build.Coins, Is.Zero);
+                AssertShopCue(terminal, "MeridianVendorDenied");
                 var perk = shop.GetRow(2);
                 build.CreditCoinOnce(92L << 32, perk.Price + 50);
                 Assert.That(shop.TryBuy(2, out var receipt), Is.True, receipt);
@@ -386,9 +416,12 @@ namespace Overtime.Tests
                 Assert.That(shop.GetRow(2).Sold, Is.True);
                 Assert.That(shop.GetRow(2).Perk, Is.SameAs(perk.Perk));
                 Assert.That(label.text, Does.Contain("30"));
+                AssertShopCue(terminal, "CreditPickup");
                 Assert.That(terminal.Find("Item detail/Product").GetComponent<TMP_Text>().text, Is.EqualTo(shop.GetRow(0).Title));
                 yield return Click(mouse, point);
                 Assert.That(build.Coins, Is.EqualTo(30), "Accidental double click must not pay twice.");
+                Assert.That(terminal.GetComponentInParent<VendingShopHud>().GetComponent<AudioSource>().clip.name,
+                    Is.EqualTo("CreditPickup"), "An ignored double click must not emit a rejection cue.");
                 shop.Close();
                 OpenAimedShop(shop);
                 yield return null;
@@ -431,18 +464,38 @@ namespace Overtime.Tests
                     var build = _route.Progression.Build;
                     build.CreditCoinOnce(93L << 32, 3000);
                     var bought = shop.GetRow(0).Weapon;
-                    Assert.That(shop.TryBuy(0, out var reason), Is.True, reason);
-                    if (pass == 0) Assert.That(shop.TryReroll(20, out reason), Is.True, reason);
+                    string reason;
+                    if (pass == 0)
+                    {
+                        Assert.That(shop.TryBuy(0, out reason), Is.True, reason);
+                        Assert.That(shop.TryReroll(20, out reason), Is.True, reason);
+                    }
                     else
                     {
                         using var keys = new SyntheticKeyboard();
                         yield return null;
                         yield return null;
+                        var terminal = Object.FindAnyObjectByType<PlaygroundHud>().transform.Find("Vending exchange/Terminal sheet");
+                        InputSystem.QueueStateEvent(keys.Device, new KeyboardState(Key.End));
+                        yield return null;
+                        AssertShopCue(terminal, "Select");
+                        InputSystem.QueueStateEvent(keys.Device, new KeyboardState(Key.Home));
+                        yield return null;
+                        InputSystem.QueueStateEvent(keys.Device, new KeyboardState(Key.Enter));
+                        yield return null;
+                        Assert.That(shop.GetRow(0).Sold, Is.True);
+                        AssertShopCue(terminal, "Commit");
+                        InputSystem.QueueStateEvent(keys.Device, new KeyboardState());
+                        yield return null;
+                        InputSystem.QueueStateEvent(keys.Device, new KeyboardState(Key.Enter));
+                        yield return null;
+                        AssertShopCue(terminal, "MeridianVendorDenied");
                         InputSystem.QueueStateEvent(keys.Device, new KeyboardState(Key.R));
                         yield return null;
                         InputSystem.QueueStateEvent(keys.Device, new KeyboardState());
                         yield return null;
                         Assert.That(shop.RerollCost, Is.EqualTo(30), "R must refresh the real Deluxe screen.");
+                        AssertShopCue(terminal, "CreditPickup");
                     }
                     Assert.That(_director.WorldTimeline.Count, Is.EqualTo(1));
                     Assert.That(_director.PlayerTimeline.Count, Is.EqualTo(1));
@@ -497,6 +550,35 @@ namespace Overtime.Tests
                 System.Environment.SetEnvironmentVariable("OVERTIME_ROOM_CONTRACTS", contracts);
                 System.Environment.SetEnvironmentVariable("OVERTIME_RISK_DOORS", risk);
             }
+        }
+
+        private static AudioSource AssertShopCue(Transform terminal, string expected)
+        {
+            var voices = terminal.GetComponentInParent<VendingShopHud>().GetComponents<AudioSource>();
+            Assert.That(voices, Has.Length.EqualTo(1), "Shop actions must use one reusable UI voice.");
+            var audio = voices[0];
+            Assert.That(audio.clip.name, Is.EqualTo(expected));
+            Assert.That(audio.outputAudioMixerGroup.name, Is.EqualTo("UI"));
+            Assert.That(audio.outputAudioMixerGroup.audioMixer.name, Is.EqualTo("Meridian SFX"));
+            Assert.That(audio.spatialBlend, Is.Zero);
+            Assert.That(audio.pitch, Is.EqualTo(1f));
+            Assert.That(audio.ignoreListenerPause, Is.True);
+            Assert.That(audio.ignoreListenerVolume, Is.False);
+            Assert.That(audio.loop, Is.False);
+            return audio;
+        }
+
+        private static IEnumerator AssertAudioOutput(AudioSource audio)
+        {
+            var samples = new float[256];
+            var deadline = Time.realtimeSinceStartup + .35f;
+            while (Time.realtimeSinceStartup < deadline)
+            {
+                audio.GetOutputData(samples, 0);
+                if (System.Array.Exists(samples, sample => Mathf.Abs(sample) > .0001f)) yield break;
+                yield return null;
+            }
+            Assert.Fail("The active shop cue produced no samples on the Unity audio source.");
         }
 
         private static Vector2 ScreenCentre(Transform target)
