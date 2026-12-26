@@ -197,7 +197,7 @@ namespace Overtime.Tests
         }
 
         [UnityTest]
-        public IEnumerator BothFightsShareOneUnlabelledPhaseBar()
+        public IEnumerator BothFightsShareOneNamedHealthArc()
         {
             var hud = Object.FindAnyObjectByType<ExecutorBossHud>();
             Assert.That(_route.DebugTravelToExecutor(), Is.True);
@@ -207,25 +207,47 @@ namespace Overtime.Tests
             yield return null;
             var path = hud.Panel.transform.parent.Find("Phase health");
             Assert.That(path.gameObject.activeInHierarchy, Is.True);
-            Assert.That(path.GetComponentsInChildren<TMPro.TMP_Text>(true), Is.Empty);
+            Assert.That(path.GetComponentsInChildren<TMPro.TMP_Text>().Select(text => text.text), Is.EqualTo(new[] { "MERIDIAN EXECUTOR / EX-01" }));
             Assert.That(hud.Segments.All(segment => !segment.gameObject.activeInHierarchy), Is.True);
-            var fill = (RectTransform)path.Find("Remaining");
-            Assert.That(fill.anchorMax.x, Is.EqualTo(1f).Within(.0001f));
+            var title = path.GetComponentInChildren<TMPro.TMP_Text>();
+            title.ForceMeshUpdate();
+            Assert.That(title.textInfo.lineCount, Is.EqualTo(1), "The EX-01 designation must not wrap.");
+            var arc = path.GetComponent<BossHealthArc>();
+            Assert.That(arc.Fraction, Is.EqualTo(1f).Within(.0001f));
+            Assert.That(hud.HitType.isActiveAndEnabled || hud.Protocol.isActiveAndEnabled ||
+                hud.Transition.isActiveAndEnabled, Is.False);
+            Assert.That(hud.Panel.transform.Find("EX-01 / cast"), Is.Null);
             boss.DebugHealth((1f + boss.Tuning.PursuitThreshold) * .5f * boss.Health.Maximum);
             yield return null;
-            Assert.That(fill.anchorMax.x, Is.EqualTo(.5f).Within(.001f));
+            Assert.That(arc.Fraction, Is.EqualTo(.5f).Within(.001f));
             boss.DebugPhase(ExecutorPhase.Pursuit);
             yield return null;
-            Assert.That(fill.gameObject.activeSelf, Is.False, "Outgoing phase must visibly empty before refill.");
+            Assert.That(arc.Fraction, Is.Zero, "Outgoing phase must visibly empty before refill.");
             yield return new WaitForSeconds(.47f);
-            Assert.That(fill.anchorMax.x, Is.EqualTo(1f).Within(.0001f));
+            Assert.That(arc.Fraction, Is.EqualTo(1f).Within(.0001f));
             Assert.That(_route.DebugTravelCampaign(_route.RoomCount-1, 0), Is.True);
             while (_route.Transferring) yield return null;
             DeadAirWalkIn.FromRoomEntry(_director, _route, _player);
             yield return null;
             Assert.That(hud.Panel.transform.parent.Find("Phase health"), Is.SameAs(path));
-            Assert.That(path.gameObject.activeInHierarchy && fill.gameObject.activeInHierarchy, Is.True);
-            Assert.That(fill.anchorMax.x, Is.EqualTo(1f).Within(.0001f));
+            Assert.That(path.gameObject.activeInHierarchy, Is.True);
+            Assert.That(path.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("DEAD AIR"));
+            Assert.That(arc.Fraction, Is.EqualTo(1f).Within(.0001f));
+            var air = _route.Current.DeadAir;
+            // Step through the real entrance curtain before checking the second HUD.
+            for (float elapsed = 0f; elapsed < .4f; elapsed += Time.unscaledDeltaTime)
+            {
+                air.SampleQaClock(0d);
+                yield return null;
+            }
+            Assert.That(air.SampleQaClock(0d, shoot: true), Is.True);
+            DeadAirPulseQa.WaitForImpact(air, 0d);
+            yield return null;
+            Assert.That(arc.Fraction, Is.EqualTo(air.PhaseHealth01).Within(.0001f).And.LessThan(1f));
+            Assert.That(_route.DebugTravelCampaign(0, 0), Is.True);
+            while (_route.Transferring) yield return null;
+            yield return null;
+            Assert.That(path.gameObject.activeInHierarchy, Is.False);
         }
 
         [TestCase(1, 1f / 3f)]

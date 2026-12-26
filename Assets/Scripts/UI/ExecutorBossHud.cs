@@ -13,52 +13,46 @@ namespace Overtime
         public TMP_Text Protocol, Transition, HitType, HitMarker;
         private bool _visible;
         private GameObject _panelWarning;
-        private TMP_Text _intent, _aperture;
-        private Image _tell;
-        private static readonly Color s_warning = new(1f, .52f, .23f);
+        private TMP_Text _bossName;
         private static readonly Color s_open = new(1f, .81f, .39f);
         private static readonly Color s_held = new(.41f, .91f, .93f);
         private RectTransform _warningIcon, _warningArrow;
-        private static readonly Color s_active = new(1f, .29f, .19f);
-        private RectTransform _bar, _fill;
-        private SurfaceHeatHud _surfaceHeat;
+        private BossHealthArc _bar;
         private Object _meterOwner;
         private int _meterPhase;
         private float _refillAge;
 
-        private RectTransform Band(string name, Transform parent, Color color)
-        {
-            var image = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image)).GetComponent<Image>();
-            image.raycastTarget = false;
-            image.color = color;
-            image.rectTransform.SetParent(parent, false);
-            return image.rectTransform;
-        }
-
         private void MakeBar()
         {
-            _bar = Band("Phase health", Panel.transform.parent, new Color(.055f,.065f,.085f,.92f));
-            _bar.anchorMin = _bar.anchorMax = new Vector2(.5f, 1f);
-            _bar.pivot = new Vector2(.5f, 1f);
-            _bar.anchoredPosition = new Vector2(0f, -29f);
-            _bar.sizeDelta = new Vector2(628f, 11f);
-            _fill = Band("Remaining", _bar, new Color(1f, .29f, .21f));
-            _fill.anchorMin = Vector2.zero;
-            _fill.offsetMin = new Vector2(2f,2f);
-            _fill.offsetMax = new Vector2(-2f,-2f);
-            // Old scene readouts are serialized: keep all bound references for the
-            // separate danger/hit indications, but never render a second health UI.
+            _bar = new GameObject("Phase health", typeof(RectTransform), typeof(CanvasRenderer))
+                .AddComponent<BossHealthArc>();
+            _bar.raycastTarget = false;
+            var rect = _bar.rectTransform;
+            rect.SetParent(Panel.transform.parent, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(.5f, 1f);
+            rect.pivot = new Vector2(.5f, 1f);
+            rect.anchoredPosition = new Vector2(0f, -21f);
+            rect.sizeDelta = new Vector2(628f, 49f);
+
+            _bossName = Instantiate(Protocol, rect);
+            _bossName.name = "Boss name";
+            _bossName.enabled = true;
+            _bossName.alignment = TextAlignmentOptions.Center;
+            _bossName.fontSize = 21f;
+            _bossName.textWrappingMode = TextWrappingModes.NoWrap;
+            _bossName.fontStyle = FontStyles.Bold;
+            _bossName.color = new Color32(255, 244, 224, 255);
+            _bossName.outlineWidth = .16f;
+            _bossName.raycastTarget = false;
+            _bossName.rectTransform.anchoredPosition = new Vector2(0f, -7f);
+            _bossName.rectTransform.sizeDelta = new Vector2(570f, 32f);
+
+            // Older authored scenes still contain the original boss card.
             foreach (Transform child in Panel.transform)
-            {
-                if (child == HitMarker.transform || child == HitType.transform || child == Protocol.transform ||
-                    child == Transition.transform) continue;
-                child.gameObject.SetActive(false);
-            }
-            Protocol.enabled = false;
-            Transition.enabled = false;
+                if (child != HitMarker.transform) child.gameObject.SetActive(false);
         }
 
-        private void PresentMeter(Object owner, int phase, float ratio)
+        private void PresentMeter(Object owner, string title, int phase, float ratio)
         {
             if (owner == null)
             {
@@ -68,15 +62,13 @@ namespace Overtime
             }
             if (_bar == null) MakeBar();
             if (!_bar.gameObject.activeSelf) _bar.gameObject.SetActive(true);
+            if (owner != _meterOwner) _bossName.text = title;
             if (owner != _meterOwner || phase < _meterPhase) _refillAge = 1f;
             else if (phase > _meterPhase) _refillAge = 0f;
             else _refillAge += Time.deltaTime;
             _meterOwner = owner;
             _meterPhase = phase;
-            var shown = Mathf.Clamp01(ratio) * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.08f,.38f,_refillAge));
-            _fill.gameObject.SetActive(shown > .0001f);
-            _fill.anchorMax = new Vector2(shown, 1f);
-            _fill.offsetMax = new Vector2(Mathf.Lerp(2f, -2f, shown), -2f);
+            _bar.Show(ratio * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.08f, .38f, _refillAge)));
         }
 
         internal static float PhaseRatio(ExecutorTuning t, ExecutorPhase phase, float current, float maximum, float entryHealth)
@@ -94,138 +86,36 @@ namespace Overtime
             var boss = room != null ? room.Boss : null;
             var frame = boss != null ? boss.State : default;
             var visible = boss != null && frame.Started && !boss.VictoryReady;
-            if (visible) PresentMeter(boss, (int)frame.Phase, PhaseRatio(boss.Tuning, frame.Phase, frame.Health, boss.Health.Maximum, frame.PhaseEntryHealth));
+            if (visible) PresentMeter(boss, "MERIDIAN EXECUTOR / EX-01", (int)frame.Phase, PhaseRatio(boss.Tuning, frame.Phase, frame.Health, boss.Health.Maximum, frame.PhaseEntryHealth));
             else if (room != null && room.DeadAir is { Active: true, VictoryReady: false } air)
-                PresentMeter(air, (int)air.Phase, air.PhaseHealth01);
-            else PresentMeter(null, 0, 0f);
+                PresentMeter(air, "DEAD AIR", (int)air.Phase, air.PhaseHealth01);
+            else PresentMeter(null, null, 0, 0f);
             if (visible != _visible || Panel.gameObject.activeSelf != visible)
             {
                 _visible = visible;
                 Panel.gameObject.SetActive(visible);
             }
-            if (!visible)
-            {
-                _surfaceHeat?.Hide();
-                return;
-            }
+            if (!visible) return;
 
-            PresentSurfaceHazard(boss, frame);
-            if (_intent == null) CreateCounterReadout();
-            PresentCounter(boss, frame);
             Panel.alpha = 1f;
             var breach = frame.BreachAge < .46f && !frame.WeakHit;
-            HitType.text = frame.WeakHit ? "WEAK POINT" : breach ? "PLATE BROKEN" : frame.ArmoredHit ? "ARMORED" : "EXPOSED";
             HitMarker.text = frame.ArmoredHit && !breach ? "[ ]" : "X";
             var hitColor = frame.WeakHit ? s_open : breach ? s_held : frame.ArmoredHit ? new Color(.69f, .76f, .80f) : Color.white;
-            HitType.color = HitMarker.color = hitColor;
-            // Keep both marks centred on ultrawide and 4:3 canvases, not only at 1920 x 1080.
+            HitMarker.color = hitColor;
+            // Keep the mark centred on ultrawide and 4:3 canvases, not only at 1920 x 1080.
             var panel = (RectTransform)Panel.transform;
             var center = -((RectTransform)panel.parent).rect.height * .5f - panel.anchoredPosition.y;
-            HitType.rectTransform.anchoredPosition = new Vector2(0f, center + 40f);
             HitMarker.rectTransform.anchoredPosition = new Vector2(0f, center);
-            HitType.alpha = breach ? 1f : Mathf.Clamp01(1f - frame.HitAge * 1.65f);
             HitMarker.alpha = Mathf.Clamp01(1f - frame.HitAge * 3.8f);
             PresentPanelWarning(boss, frame);
-        }
-
-        private void CreateCounterReadout()
-        {
-            Protocol.fontSize = 17f;
-            _intent = Caption("EX-01 / cast", -43f, 236f);
-            _aperture = Caption("EX-01 / aperture", 169f, 171f);
-            _tell = new GameObject("EX-01 / cast time", typeof(RectTransform)).AddComponent<Image>();
-            _tell.raycastTarget = false;
-            var rt = _tell.rectTransform;
-            rt.SetParent(Panel.transform, false);
-            rt.anchorMin = rt.anchorMax = new Vector2(.5f, 1f);
-            rt.pivot = new Vector2(0f, .5f);
-            rt.anchoredPosition = new Vector2(-146f, -79f);
-        }
-
-        private TMP_Text Caption(string title, float x, float width)
-        {
-            var label = Instantiate(Protocol, Panel.transform);
-            label.name = title;
-            label.enabled = true;
-            label.alignment = TextAlignmentOptions.Center;
-            label.characterSpacing = 2f;
-            label.textWrappingMode = TextWrappingModes.NoWrap;
-            label.rectTransform.sizeDelta = new Vector2(width, 22f);
-            label.rectTransform.anchoredPosition = new Vector2(x, -67f);
-            return label;
-        }
-
-        private void PresentCounter(ExecutorBossController boss, in ExecutorBossController.Frame frame)
-        {
-            var warning = frame.Stage is ExecutorStage.Telegraph or ExecutorStage.Windup;
-            var running = frame.Stage == ExecutorStage.Execution;
-            _intent.text = warning || running ? AttackName(frame) : string.Empty;
-            _intent.color = warning ? s_warning : new Color(1f, .69f, .46f);
-            // Use the physical colliders' bitmask, not DesiredNodes or a UI timer.
-            _aperture.text = frame.OpenNodes switch
-            {
-                ExecutorNodes.None => string.Empty,
-                ExecutorNodes.Core => "CORE OPEN",
-                ExecutorNodes.Lower => "LOWER PAIR",
-                ExecutorNodes.Upper => "TOP OPEN",
-                ExecutorNodes.Sides => "SIDES OPEN",
-                _ => "NODES OPEN"
-            };
-            _aperture.color = s_open;
-            _tell.enabled = warning;
-            if (!warning) return;
-            var profile = boss.Tuning.Settings(frame.Attack);
-            var duration = profile.Telegraph + profile.Windup / boss.Tuning.Phases[(int)frame.Phase].WindupSpeed;
-            var age = frame.Age + (frame.Stage == ExecutorStage.Windup ? profile.Telegraph : 0f);
-            _tell.color = frame.Stage == ExecutorStage.Windup ? s_active : s_warning;
-            _tell.rectTransform.sizeDelta = new Vector2(206f * Mathf.Clamp01(age / Mathf.Max(.001f, duration)), 2.5f);
-        }
-
-        private static string AttackName(in ExecutorBossController.Frame frame) => frame.Attack switch
-        {
-            ExecutorAttack.LaserSweep when frame.Phase == ExecutorPhase.Overdrive =>
-                frame.Stage == ExecutorStage.Execution && frame.Progress >= ExecutorAttackController.BeamTurn ? "RETURN SWEEP" : "DOUBLE SWEEP",
-            ExecutorAttack.LaserSweep => "LASER SWEEP",
-            ExecutorAttack.RadialBarrage => "RADIAL BURST",
-            ExecutorAttack.GravityShockwave => "SHOCKWAVE",
-            ExecutorAttack.EnergyBombardment => "BOMBARDMENT",
-            ExecutorAttack.RollingCharge => "CHARGE",
-            ExecutorAttack.MultiCharge => frame.Motion.Part == 0 ? "DOUBLE CHARGE" : "RETURN CHARGE",
-            ExecutorAttack.MechanicalPursuit => "TRACKING",
-            ExecutorAttack.CrushingLeap => "CRUSHING LEAP",
-            ExecutorAttack.ChainLeap => "CHAIN LEAP",
-            ExecutorAttack.RollingSlam => "CHARGE + LEAP",
-            ExecutorAttack.OverdriveBarrage => "OVERLOAD",
-            _ => string.Empty
-        };
-
-        private void PresentSurfaceHazard(ExecutorBossController boss, in ExecutorBossController.Frame frame)
-        {
-            var phase = boss.PurgePhase(frame);
-            if (!boss.Health.Alive || phase == SurfaceHeatPhase.Off) { _surfaceHeat?.Hide(); return; }
-            _surfaceHeat ??= new SurfaceHeatHud(Panel.transform.parent, Protocol.font, topOffset: -146f);
-            var name = frame.PurgeSurface switch
-            {
-                ExecutorSurface.Floor => "FLOOR",
-                ExecutorSurface.Ceiling => "CEILING",
-                _ => "WALL " + (frame.PurgeFacet + 1).ToString("00")
-            };
-            var age = frame.Purge.Age(frame.Clock);
-            var warning = boss.Tuning.PurgeWarning;
-            var hot = boss.Tuning.PurgeBlast + boss.Tuning.PurgeHot;
-            var end = phase == SurfaceHeatPhase.Warning ? warning : phase == SurfaceHeatPhase.Cooling
-                ? warning + hot + boss.Tuning.PurgeSettle : warning + hot;
-            var duration = phase == SurfaceHeatPhase.Warning ? warning : phase == SurfaceHeatPhase.Cooling
-                ? boss.Tuning.PurgeSettle : hot;
-            var remaining = Mathf.Max(0f,end-age);
-            _surfaceHeat.Present(name, phase, remaining, remaining / Mathf.Max(.001f,duration), Camera.main,
-                frame.PurgeSource, -frame.PurgeNormal, boss.InLockedPurgeZone(frame));
         }
 
         private void PresentPanelWarning(ExecutorBossController boss, in ExecutorBossController.Frame frame)
         {
             var source = Vector3.zero;
-            var hasWarning = !frame.Purge.Active && boss.Arena.WallPanels != null &&
+            var hasWarning = boss.PurgePhase(frame) is SurfaceHeatPhase.Warning or SurfaceHeatPhase.Burst or SurfaceHeatPhase.Hot;
+            if (hasWarning) source = frame.PurgeSource;
+            else hasWarning = !frame.Purge.Active && boss.Arena.WallPanels != null &&
                 boss.Arena.WallPanels.TryWarning(frame.WallPanels, boss.Target, out source);
             if (!boss.Health.Alive || !hasWarning || Camera.main is not Camera camera)
             {
@@ -243,7 +133,10 @@ namespace Overtime
             _warningArrow.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg - 90f);
         }
 
-        private void OnDestroy() => _surfaceHeat?.Dispose();
+        private void OnDestroy()
+        {
+            if (_bar != null) Destroy(_bar.gameObject);
+        }
 
         private void CreatePanelWarning()
         {
