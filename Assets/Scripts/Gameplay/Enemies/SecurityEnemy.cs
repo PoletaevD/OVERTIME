@@ -195,7 +195,8 @@ namespace Overtime
             _state.DeploymentPosition = pose.position;
             _state.DeploymentRotation = pose.rotation;
             _state.Aim = pose.rotation * Vector3.forward;
-            _state.HeadYaw = pose.rotation.eulerAngles.y;
+            _state.HeadYaw = 0f;
+            if (_kind == SecurityEnemyKind.Auditor) _state.Pitch = 0f;
             _state.CrawlerUp = pose.rotation * Vector3.up;
             transform.SetPositionAndRotation(pose.position, pose.rotation);
             _crawlerNavigation?.Reset();
@@ -276,7 +277,6 @@ namespace Overtime
             var state = new AiState
             {
                 Aim = _homeRotation * Vector3.forward,
-                HeadYaw = _homeRotation.eulerAngles.y,
                 Cooldown = _stagedEncounter ? 0.10f + (_rewardId * 37 % 19) * 0.048f : 0f,
                 SightRemaining = _stagedEncounter ? (_rewardId * 11 % 7) * 0.009f : 0f,
                 CrawlerUp = _homeRotation * Vector3.up,
@@ -1378,7 +1378,7 @@ namespace Overtime
 
         private void TurnToward(Vector3 direction, float step, bool trackPlayer = false)
         {
-            var up = IsMagneticallyMounted ? transform.up : Vector3.up;
+            var up = _kind == SecurityEnemyKind.Auditor || IsMagneticallyMounted ? transform.up : Vector3.up;
             var horizontal = Vector3.ProjectOnPlane(direction, up);
             var hasHeading = horizontal.sqrMagnitude > 0.0001f;
             var heading = transform.rotation;
@@ -1386,11 +1386,12 @@ namespace Overtime
             {
                 if (hasHeading)
                 {
-                    var targetYaw = Mathf.Atan2(horizontal.x, horizontal.z) * Mathf.Rad2Deg;
+                    var local = transform.InverseTransformDirection(horizontal);
+                    var targetYaw = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
                     _state.HeadYaw = Mathf.MoveTowardsAngle(_state.HeadYaw, targetYaw, _yawSpeed * step);
                 }
 
-                heading = Quaternion.Euler(0f, _state.HeadYaw, 0f);
+                heading = transform.rotation * Quaternion.Euler(0f, _state.HeadYaw, 0f);
             }
             else if (hasHeading)
             {

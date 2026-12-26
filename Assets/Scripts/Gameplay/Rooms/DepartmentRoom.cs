@@ -26,6 +26,25 @@ namespace Overtime
             d.Plan=node.Interior.Plan;d._space=room.transform;d.Bind(room,node);
         }
 
+        internal static bool IsRoomWall(RaycastHit hit,Transform room,DepartmentPlan plan)
+        {
+            var t=hit.collider.transform;
+            if(!t.IsChildOf(room))return false;
+            if(t.name=="Solid department envelope" && plan!=null)
+            {
+                // Props share the wall collider host. Only accept a real cell boundary
+                // with a closed partition or the outside of the department behind it.
+                var front=room.InverseTransformPoint(hit.point+hit.normal*.30f);
+                var rear=room.InverseTransformPoint(hit.point-hit.normal*.30f);
+                var a=plan.At(front.x,front.z);
+                var b=plan.At(rear.x,rear.z);
+                return a!=b && plan.Inside(a) && !plan.IsOpen(a,b);
+            }
+            if(t.name=="Retained load wall")return true;
+            return t.parent!=null && t.parent.parent==room && t.parent.name=="Architecture" &&
+                t.name.IndexOf("wall",System.StringComparison.OrdinalIgnoreCase)>=0;
+        }
+
         internal static Vector2 SideBay(DepartmentPlan p,int side,float t)
         {
             int best=0;float bestScore=float.PositiveInfinity;

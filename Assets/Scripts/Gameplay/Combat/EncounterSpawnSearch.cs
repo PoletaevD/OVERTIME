@@ -40,7 +40,82 @@ namespace Overtime
             (_gridOrder?.Length ?? 0) * (actor.Kind == SecurityEnemyKind.Drone ? 3 : 1);
 
         internal bool OriginalIsClear(SecurityEnemy actor, CapsuleCollider player, out bool physicallyPossible)
-            => Clear(actor, new Pose(actor.transform.position, actor.transform.rotation), player, false, out physicallyPossible);
+        {
+            physicallyPossible = false;
+            if (actor.DeploymentBase is { } mount &&
+                (!TurretSeat(actor, mount.position + actor.transform.up * .08f, -actor.transform.up, .16f, out var seated) ||
+                 (seated.position - actor.transform.position).sqrMagnitude > .025f * .025f)) return false;
+            return Clear(actor, new Pose(actor.transform.position, actor.transform.rotation), player, false, out physicallyPossible);
+        }
+
+        internal bool TryTurretDeployment(SecurityEnemy actor, SecurityEnemy[] slots, int slot, out Pose pose)
+        {
+            pose = default;
+            if (actor.DeploymentBase == null || _zone == null) return false;
+            var frame = _room.transform;
+            var salt = Mix(unchecked((uint)_seed + 0x9E3779B9u * (uint)(slot + 1)));
+            for (var face = 0; face < 3; face++)
+            {
+                var surface = (int)((salt % 3 + face) % 3);
+                for (var k = 0; k < (surface == 2 ? 4 : 1); k++)
+                {
+                    var ray = surface == 0 ? -frame.up : surface == 1 ? frame.up :
+                        Quaternion.AngleAxis(90f * (((int)(salt & 3) + k) % 4), frame.up) * frame.right;
+                    var source = actor.transform.position + frame.up * (surface == 2 ? 1.65f : .45f);
+                    if (!TurretSeat(actor, source, ray, _zoneSize.magnitude, out var candidate) ||
+                        !Inside(candidate.position) || !Clear(actor, candidate, null, false, out _)) continue;
+                    bool clear = true;
+                    foreach (var other in slots)
+                        if (other != actor && (other.transform.position - candidate.position).sqrMagnitude < 1.85f * 1.85f)
+                        { clear = false; break; }
+                    if (!clear) continue;
+                    pose = candidate;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool TurretSeat(SecurityEnemy actor, Vector3 source, Vector3 ray, float reach, out Pose pose)
+        {
+            pose = default;
+            if (!Physics.Raycast(source, ray, out var hit, reach, actor.GeometryMask, QueryTriggerInteraction.Ignore) ||
+                !MountFace(hit, -ray)) return false;
+            var frame = _room.transform;
+            var up = hit.normal;
+            var point = hit.point;
+            if (Vector3.ProjectOnPlane(point - _room.Entry.position, frame.up).sqrMagnitude < 9f ||
+                Vector3.ProjectOnPlane(point - _room.Exit.position, frame.up).sqrMagnitude < 9f) return false;
+            var forward = Vector3.ProjectOnPlane(actor.transform.forward, up);
+            if (forward.sqrMagnitude < .04f) forward = Vector3.ProjectOnPlane(frame.forward, up);
+            if (forward.sqrMagnitude < .04f) forward = Vector3.ProjectOnPlane(frame.right, up);
+            var rotation = Quaternion.LookRotation(forward, up);
+            // The whole plinth needs a continuous plane, not a single rail or the lip of an opening.
+            for (var corner = 0; corner < 4; corner++)
+            {
+                var tap = point + rotation * new Vector3((corner & 1) == 0 ? -.48f : .48f, .08f, (corner & 2) == 0 ? -.48f : .48f);
+                if (!Physics.Raycast(tap, -up, out var edge, .16f, actor.GeometryMask, QueryTriggerInteraction.Ignore) ||
+                    Mathf.Abs(edge.distance - .08f) > .025f || !MountFace(edge, up)) return false;
+            }
+            var localBase = Quaternion.Inverse(actor.transform.rotation) * (actor.DeploymentBase.position - actor.transform.position);
+            pose = new Pose(point - rotation * localBase, rotation);
+            return true;
+        }
+
+        private bool MountFace(RaycastHit hit, Vector3 normal)
+        {
+            var frame = _room.transform;
+            if (Vector3.Dot(hit.normal, normal) < .96f || !hit.transform.IsChildOf(frame) ||
+                !TemporalDestructionRoom.IsStationaryWorld(hit.collider, frame) || hit.rigidbody != null ||
+                hit.collider.GetComponentInParent<TemporalBreakable>() is { Mode: not FractureMode.Decorative }) return false;
+            var vertical = Vector3.Dot(normal, frame.up);
+            var plan = _generatedSpace != null ? _generatedSpace.Plan : null;
+            if (Mathf.Abs(vertical) < .15f) return DepartmentRoom.IsRoomWall(hit, frame, plan);
+            if (hit.transform.name == "Solid department envelope" && plan != null)
+                return Mathf.Abs(frame.InverseTransformPoint(hit.point).y - (vertical < 0f ? plan.Height : 0f)) < .07f;
+            return hit.transform.parent == frame.Find("Architecture") &&
+                hit.transform.name == (vertical < 0f ? "Room Ceiling" : "Room Deck");
+        }
 
         internal bool TryCandidate(SecurityEnemy actor, CapsuleCollider player, int slot, int probe,
             out Pose result, out bool physicallyPossible)
@@ -52,7 +127,7 @@ namespace Overtime
             var anchor = actor.transform;
             var flyer = actor.Kind == SecurityEnemyKind.Drone;
             var up = _room.transform.up;
-            var alongSurface = (actor.Kind == SecurityEnemyKind.WallCrawler || actor.HasMagneticLocomotion) &&
+            var alongSurface = (actor.DeploymentBase != null || actor.Kind == SecurityEnemyKind.WallCrawler || actor.HasMagneticLocomotion) &&
                 Vector3.Dot(anchor.up, up) < .85f;
             Vector3 point;
             if (probe < LocalSamples)
@@ -166,6 +241,8 @@ namespace Overtime
         private bool Seat(SecurityEnemy actor, Vector3 wish, Vector3 up, out Pose pose)
         {
             pose = default;
+            if (actor.DeploymentBase != null)
+                return TurretSeat(actor, wish + up * .42f, -up, _zoneSize.y + 1f, out pose);
             var forward = Vector3.ProjectOnPlane(actor.transform.forward, up);
             if (forward.sqrMagnitude < .04f) forward = Vector3.ProjectOnPlane(_room.transform.forward, up);
             if (forward.sqrMagnitude < .04f || actor.Body is not BoxCollider body) return false;
@@ -173,10 +250,7 @@ namespace Overtime
             var zero = new Pose(Vector3.zero, rotation);
             Shape(actor.transform, body, zero, out var center, out var half, out var boxRotation);
             var seat = ProjectExtent(half, boxRotation, up) - Vector3.Dot(center, up) + .035f;
-            if (actor.DeploymentBase is { } mount)
-                seat = -Vector3.Dot(rotation * (Quaternion.Inverse(actor.transform.rotation) *
-                    (mount.position - actor.transform.position)), up);
-            else if (actor.Kind == SecurityEnemyKind.WallCrawler)
+            if (actor.Kind == SecurityEnemyKind.WallCrawler)
                 seat = Mathf.Max(seat, WallCrawlerNavigation.Clearance);
 
             // Never project through roofs or into an adjacent room. Different
@@ -224,11 +298,11 @@ namespace Overtime
             bool Connect(Vector3 anchor)
             {
                 var offset = anchor - center;
-                if (!flyer) offset = Vector3.ProjectOnPlane(offset, up);
+                if (!flyer && actor.DeploymentBase == null) offset = Vector3.ProjectOnPlane(offset, up);
                 var distance = offset.magnitude;
                 if (distance < .8f) return false;
                 var direction = offset / distance;
-                if (!flyer && actor.Kind != SecurityEnemyKind.WallCrawler)
+                if (!flyer && actor.DeploymentBase == null && actor.Kind != SecurityEnemyKind.WallCrawler)
                 {
                     var r = ProjectExtent(half, rotation, up);
                     var floor = center - up * (r + .02f);

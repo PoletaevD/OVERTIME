@@ -253,7 +253,7 @@ namespace Overtime
                 var origin=floor+right*((corner&1)==0?-Width*.4f:Width*.4f)+
                     frame.up*((corner&2)==0?Height*.28f:Height*.85f);
                 if(!Physics.Raycast(origin,-forward,out var backing,Depth*.5f+.20f,Solid,QueryTriggerInteraction.Ignore) ||
-                    Vector3.Dot(backing.normal,forward)<.85f || !IsRoomWall(backing,frame,node.Interior?.Plan))return false;
+                    Vector3.Dot(backing.normal,forward)<.85f || !DepartmentRoom.IsRoomWall(backing,frame,node.Interior?.Plan))return false;
             }
             if (Physics.CheckBox(floor + frame.up * (Height * .5f + .045f),
                     new Vector3(Width * .5f + .025f, Height * .5f - .035f, Depth * .5f + .02f),
@@ -297,25 +297,6 @@ namespace Overtime
             if (flexible.Length < 4) return false;
             site = new Site(floor, forward, approach, flexible[0], flexible[1], flexible[2], flexible[3], flexible[4..]);
             return true;
-        }
-
-        private static bool IsRoomWall(RaycastHit hit,Transform room,DepartmentPlan plan)
-        {
-            var t=hit.collider.transform;
-            if(!t.IsChildOf(room))return false;
-            if(t.name=="Solid department envelope" && plan!=null)
-            {
-                // Props share the wall collider host. Only accept a real cell boundary
-                // with a closed partition or the outside of the department behind it.
-                var front=room.InverseTransformPoint(hit.point+hit.normal*.30f);
-                var rear=room.InverseTransformPoint(hit.point-hit.normal*.30f);
-                var a=plan.At(front.x,front.z);
-                var b=plan.At(rear.x,rear.z);
-                return a!=b && plan.Inside(a) && !plan.IsOpen(a,b);
-            }
-            if(t.name=="Retained load wall")return true;
-            return t.parent!=null && t.parent.parent==room && t.parent.name=="Architecture" &&
-                t.name.IndexOf("wall",StringComparison.OrdinalIgnoreCase)>=0;
         }
 
         private static bool TryOrdinaryPads(Transform frame, WalkMap graph, Vector3 floor, Quaternion rotation,

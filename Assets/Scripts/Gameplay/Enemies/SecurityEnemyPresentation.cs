@@ -339,7 +339,7 @@ namespace Overtime
                 return Quaternion.FromToRotation(transform.forward, aim) * transform.rotation;
             }
 
-            var right = _kind == SecurityEnemyKind.Auditor ? Quaternion.AngleAxis(headYaw, Vector3.up) * Vector3.right : transform.right;
+            var right = _kind == SecurityEnemyKind.Auditor ? transform.rotation * Quaternion.AngleAxis(headYaw, Vector3.up) * Vector3.right : transform.right;
             return Quaternion.LookRotation(aim, Vector3.Cross(aim, right));
         }
 

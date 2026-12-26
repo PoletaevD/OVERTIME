@@ -255,6 +255,68 @@ namespace Overtime.Tests
             Assert.That(_director.Energy.Current, Is.Zero, "replaying a paid repeated slot cannot pay again");
         }
 
+        [UnityTest]
+        public IEnumerator CampaignAuditorMountsSeatFloorWallAndCeilingBeforeFirstFrame()
+        {
+            var surfaces = new HashSet<int>();
+            var reader = false;
+            foreach (var sample in new[] { (10, 0, 41), (12, 1, 23), (15, 0, 7), (3, 0, 41), (6, 0, 7) })
+            {
+                yield return Travel(sample.Item1, sample.Item2, sample.Item3);
+                var room = _route.ActiveRoom;
+                foreach (var actor in _route.Current.Enemies.Where(e => e.Kind == SecurityEnemyKind.Auditor))
+                {
+                    var normal = actor.transform.up;
+                    var mount = actor.DeploymentBase;
+                    Assert.That(Physics.Raycast(mount.position + normal * .08f, -normal, out var support,
+                        .16f, actor.GeometryMask, QueryTriggerInteraction.Ignore), Is.True,
+                        $"{room.name}: floating {actor.Duty} at {mount.position}, up {normal}");
+                    Assert.That(Vector3.Dot(support.normal, normal), Is.GreaterThan(.95f));
+                    Assert.That(Vector3.Distance(support.point, mount.position), Is.LessThan(.025f));
+                    Assert.That(TemporalDestructionRoom.IsStationaryWorld(support.collider, room.transform), Is.True);
+                    var box = (BoxCollider)actor.Body;
+                    var contacts = Physics.OverlapBox(box.transform.TransformPoint(box.center), Vector3.Scale(box.size, box.transform.lossyScale) * .5f - Vector3.one * .026f,
+                        box.transform.rotation, actor.GeometryMask, QueryTriggerInteraction.Ignore);
+                    Assert.That(contacts, Is.Empty, $"{room.name}: {actor.name}/{actor.Duty} {mount.position} up {normal}, overlaps: {string.Join(", ",contacts.Select(c => c.name))}");
+                    var vertical = Vector3.Dot(normal, room.transform.up);
+                    var face = vertical > .8f ? 1 : vertical < -.8f ? -1 : 0;
+                    surfaces.Add(face);
+                    reader |= actor.Duty == AnnexDuty.Reader && face != 1;
+                    TestContext.WriteLine($"{room.name}: {actor.Duty}, mount {face}, support {support.collider.name}");
+                }
+            }
+            Assert.That(surfaces, Is.EquivalentTo(new[] { -1, 0, 1 }));
+            Assert.That(reader, Is.True, "Archive Readers share the surface placement rules.");
+        }
+
+        [UnityTest]
+        public IEnumerator CampaignAuditorMountsRejectAFreeFloatingOrUnsupportedSocket()
+        {
+            yield return Travel(3, 0, 41);
+            var room = _route.ActiveRoom;
+            var roster = _route.Current.Enemies;
+            var turret = roster.First(e => e.Kind == SecurityEnemyKind.Auditor);
+            var search = new EncounterSpawnSearch(room, 41);
+            var start = turret.transform.position;
+            var providers = room.GetComponentsInChildren<Collider>().Where(c => c.enabled && !c.isTrigger &&
+                (turret.GeometryMask.value & (1 << c.gameObject.layer)) != 0).ToArray();
+            Assert.That(providers, Is.Not.Empty);
+            try
+            {
+                foreach (var provider in providers) provider.enabled = false;
+                Physics.SyncTransforms();
+                Assert.That(search.TryTurretDeployment(turret, roster, 0, out _), Is.False);
+                Assert.That(search.OriginalIsClear(turret, null, out var viable), Is.False);
+                Assert.That(viable, Is.False);
+                Assert.That(turret.transform.position, Is.EqualTo(start));
+            }
+            finally
+            {
+                foreach (var provider in providers) provider.enabled = true;
+                Physics.SyncTransforms();
+            }
+        }
+
         private IEnumerator Travel(int depth, int branch, int seed)
         {
             yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);

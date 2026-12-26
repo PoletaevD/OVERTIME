@@ -513,6 +513,38 @@ namespace Overtime.Tests
             finally { Object.DestroyImmediate(floor); }
         }
 
+        [TestCase(90f)]
+        [TestCase(180f)]
+        public void MountedAuditorHeadAndWarningFollowItsBaseFrame(float roll)
+        {
+            Isolate(_auditor);
+            var room = new Vector3(140f, 20f, 140f);
+            var baseRotation = Quaternion.AngleAxis(roll, Vector3.forward);
+            var up = baseRotation * Vector3.up;
+            var floor = Block(room - Vector3.up * .5f, new Vector3(20f, 1f, 20f));
+            try
+            {
+                _auditor.PlaceDeployment(new Pose(room + Vector3.up * 3f, baseRotation));
+                MovePlayer(room + new Vector3(-2f, .9f, 5f));
+                TickUntil(() => _auditor.DirectionLocked, 160);
+                var head = _auditor.transform.Find("Model/Aim Pivot");
+                Assert.That(Vector3.Angle(head.forward, _auditor.Aim), Is.LessThan(.15f));
+                Assert.That(Vector3.Dot(head.up, up), Is.GreaterThan(.3f), "Head roll must follow the mount, not world up.");
+                var beam = _auditor.GetComponentInChildren<LineRenderer>(true);
+                Assert.That(Vector3.Angle(beam.GetPosition(1) - beam.GetPosition(0), head.forward), Is.LessThan(.15f));
+                var fixedRotation = _auditor.transform.rotation;
+                var fixedAim = _auditor.Aim;
+                var muzzle = beam.GetPosition(0);
+                TickUntil(() => _auditor.Attacks > 0, 100);
+                Assert.That(_pool.TryReadFlight(0, out var shot, out _, out _), Is.True);
+                Assert.That(Vector3.Cross(shot.origin - muzzle, fixedAim).magnitude, Is.LessThan(.02f));
+                Assert.That(Vector3.Angle(shot.direction, fixedAim), Is.LessThan(.05f));
+                Assert.That(_auditor.Aim, Is.EqualTo(fixedAim));
+                Assert.That(_auditor.transform.rotation, Is.EqualTo(fixedRotation));
+            }
+            finally { Object.DestroyImmediate(floor); }
+        }
+
         [Test]
         public void AuditorTurnsItsHeadWhileItsBaseStaysOnTheDeck()
         {

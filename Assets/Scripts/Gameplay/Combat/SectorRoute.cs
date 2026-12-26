@@ -872,6 +872,7 @@ namespace Overtime
                 _vending = null;
             }
 
+            _activeRoom.GetComponent<EncounterReinforcements>()?.MountTurrets();
             return actors;
         }
 

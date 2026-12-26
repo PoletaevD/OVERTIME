@@ -843,7 +843,6 @@ namespace Overtime
             var ai = new AiState
             {
                 Aim = facing * Vector3.forward,
-                HeadYaw = facing.eulerAngles.y,
                 CrawlerUp = facing * Vector3.up,
                 RandomState = ally._state.RandomState,
                 Loadout = ally._state.Loadout,

@@ -49,6 +49,23 @@ namespace Overtime
             }
         }
 
+        // A newly installed gallery or breakable pane can cover a room's original wall.
+        internal void MountTurrets()
+        {
+            Physics.SyncTransforms();
+            for (var i = 0; i < _enemies.Length; i++)
+            {
+                var actor = _enemies[i];
+                if (!_search.TryTurretDeployment(actor, _enemies, i, out var mount)) continue;
+                var previous = actor.transform.position;
+                var turn = mount.rotation * Quaternion.Inverse(actor.transform.rotation);
+                actor.transform.SetPositionAndRotation(mount.position, mount.rotation);
+                if (_signals[i] == null) continue;
+                var signal = _signals[i].transform;
+                signal.SetPositionAndRotation(mount.position + turn * (signal.position - previous), turn * signal.rotation);
+            }
+        }
+
         internal void Begin()
         {
             if (_state.Started) return;
