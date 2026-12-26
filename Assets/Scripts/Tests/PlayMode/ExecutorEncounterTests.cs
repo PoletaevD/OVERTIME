@@ -37,7 +37,7 @@ namespace Overtime.Tests
             _initialPanelShedding = _tuning.EnableArenaPanelShedding;
             Place(_boss.Arena.Center.position - Vector3.forward * 10f + Vector3.up * .89f, Quaternion.identity);
             _director.Advance(0d, default);
-            Advance(_boss.Tuning.ActivationTime + .12f);
+            Advance(.12f);
         }
 
         [TearDown]
@@ -456,7 +456,7 @@ namespace Overtime.Tests
                 _boss.ResetState();
                 _boss.Begin();
                 _director.SealHistory();
-                Advance(_boss.Tuning.ActivationTime + .04f);
+                Advance(.04f);
                 Assert.That(_boss.State.Phase, Is.EqualTo(ExecutorPhase.Lockdown));
                 Assert.That(_boss.Health.Current, Is.EqualTo(_boss.Health.Maximum));
                 Assert.That(_boss.Rig.ModelRoot, Is.SameAs(rig));
@@ -1366,6 +1366,72 @@ namespace Overtime.Tests
             selection.Press(mode);
             var input = new TemporalInput(default, default, false, false, false, selection);
             for (var index = 0; index < Mathf.RoundToInt(seconds / (float)Step); index++) _director.Advance(Step, input);
+        }
+    }
+
+    public sealed class ExecutorEntryTests
+    {
+        [UnityTest]
+        public IEnumerator StartsAtTheArrivalLine() => CheckEntry(3.9f);
+
+        [UnityTest]
+        public IEnumerator StartsOnTheEntryFrameEvenPastTheArrivalZone() => CheckEntry(8f);
+
+        private static IEnumerator CheckEntry(float depth)
+        {
+            yield return EditorSceneManager.LoadSceneAsyncInPlayMode("Assets/Scenes/Boss_Executor_Test.unity", new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            var route = Object.FindAnyObjectByType<SectorRoute>();
+            var director = Object.FindAnyObjectByType<TemporalDirector>();
+            var player = Object.FindAnyObjectByType<PlaygroundPlayer>();
+            player.enabled = false;
+            var encounter = route.Current;
+            var boss = encounter.Boss;
+            var seal = encounter.transform.Find("Architecture/Arrival Door").gameObject;
+
+            Place(3.6f);
+            director.Advance(0d, default);
+            Assert.That(encounter.State, Is.EqualTo(EncounterState.Waiting));
+            Assert.That(boss.State.Started, Is.False);
+            Assert.That(seal.activeSelf, Is.False);
+
+            Place(depth);
+            director.Advance(0d, default);
+            Assert.That(encounter.State, Is.EqualTo(EncounterState.Active));
+            Assert.That(seal.activeSelf, Is.True);
+            Assert.That(boss.State.Stage, Is.EqualTo(ExecutorStage.Telegraph), $"Entry started with {boss.State.Duration:F2}s of {boss.State.Stage}.");
+            Assert.That(boss.State.Attack, Is.EqualTo(ExecutorAttack.LaserSweep));
+            Assert.That(boss.State.Age, Is.Zero);
+            Assert.That(boss.State.Duration, Is.EqualTo(boss.Tuning.Settings(boss.State.Attack).Telegraph));
+            var warning = boss.Vfx.GetComponentsInChildren<MeshRenderer>().Single(renderer => renderer.name == "Beam / plasma mantle");
+            Assert.That(warning.enabled, Is.True);
+            var ray = boss.State.Motion.BeamEnd - boss.State.Motion.BeamStart;
+            Assert.That(ray.magnitude, Is.GreaterThan(.1f));
+            Assert.That(warning.transform.localScale.z, Is.EqualTo(ray.magnitude).Within(.001f),
+                "The entry tell renders its actual segment, including a short sweep clipped by the floor.");
+            Assert.That(boss.State.Motion.BeamLive, Is.False);
+
+            for (var tick = 0; tick < 16; tick++) director.Advance(TemporalTimeline.TickDuration, default);
+            var age = boss.State.Age;
+            Assert.That(age, Is.GreaterThan(.1f));
+            boss.Begin();
+            director.Advance(0d, default);
+            Assert.That(boss.State.Age, Is.EqualTo(age), "Repeated entry must not restart the warning.");
+
+            var rewind = new TemporalSelection();
+            rewind.Press(TemporalMode.Override);
+            var input = new TemporalInput(default, default, false, false, false, rewind);
+            for (var tick = 0; tick < 4; tick++) director.Advance(TemporalTimeline.TickDuration, input);
+            Assert.That(boss.State.Age, Is.LessThan(age));
+            Assert.That(boss.State.Stage, Is.EqualTo(ExecutorStage.Telegraph));
+            Assert.That(seal.activeSelf, Is.True);
+            Assert.That(warning.enabled, Is.True);
+
+            void Place(float z)
+            {
+                player.PlaceAt(encounter.transform.TransformPoint(new Vector3(0f, .89f, z)), encounter.transform.rotation);
+                Physics.SyncTransforms();
+            }
         }
     }
 }

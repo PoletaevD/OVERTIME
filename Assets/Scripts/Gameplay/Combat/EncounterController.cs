@@ -122,7 +122,8 @@ namespace Overtime
             switch (State)
             {
                 case EncounterState.Waiting when director.HasLivingPlayer &&
-                    (DeadAir != null ? DeadAir.CanBegin(player) : _combatZone.bounds.Contains(position)):
+                    (DeadAir != null ? DeadAir.CanBegin(player) :
+                        _combatZone.bounds.Contains(position) || _boss != null && GetComponent<RoomRuntime>().HasEntered(position)):
                     if (_reinforcements != null)
                     {
                         _reinforcements.Begin();

@@ -1,10 +1,11 @@
 using System;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace Overtime
 {
     internal enum ExecutorPhase { Lockdown, Pursuit, Overdrive }
-    internal enum ExecutorStage { Idle, Activation, Transition, Telegraph, Windup, Execution, Recovery, Collapse, Defeated, ServiceTransform, SurfacePurge }
+    internal enum ExecutorStage { Idle, Transition, Telegraph, Windup, Execution, Recovery, Collapse, Defeated, ServiceTransform, SurfacePurge }
     internal enum ExecutorSurface { Floor, Ceiling, Wall }
     internal enum ExecutorAttack { None, LaserSweep, RadialBarrage, GravityShockwave, EnergyBombardment, RollingCharge, MultiCharge, MechanicalPursuit, CrushingLeap, ChainLeap, RollingSlam, OverdriveBarrage }
     internal enum ExecutorCombo { None, ChargeLaser, LeapBarrage, BombardmentPursuit, LeapOverheat, LaserReposition }
@@ -28,7 +29,7 @@ namespace Overtime
         [Range(.1f, 1f)] public float OverdriveBalanceFactor = 2f / 3f;
         [Min(0.001f)] public float ArmorMultiplier = 0.02f;
         [Min(0.001f)] public float ExposedMultiplier = 1.5f;
-        public float ActivationTime = 2.15f;
+        [FormerlySerializedAs("ActivationTime")] public float InitialPurgeGrace = 2.15f;
         public float TransitionTime = 2.1f;
         public float CollapseTime = 3.15f;
         public float Radius = 2.32f;

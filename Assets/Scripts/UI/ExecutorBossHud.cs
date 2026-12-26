@@ -1,4 +1,3 @@
-using DG.Tweening;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -113,7 +112,7 @@ namespace Overtime
             PresentSurfaceHazard(boss, frame);
             if (_intent == null) CreateCounterReadout();
             PresentCounter(boss, frame);
-            Panel.alpha = frame.Stage == ExecutorStage.Activation ? DOVirtual.EasedValue(0f, 1f, frame.Progress, Ease.OutCubic) : 1f;
+            Panel.alpha = 1f;
             var breach = frame.BreachAge < .46f && !frame.WeakHit;
             HitType.text = frame.WeakHit ? "WEAK POINT" : breach ? "PLATE BROKEN" : frame.ArmoredHit ? "ARMORED" : "EXPOSED";
             HitMarker.text = frame.ArmoredHit && !breach ? "[ ]" : "X";

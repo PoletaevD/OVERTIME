@@ -32,7 +32,7 @@ namespace Overtime.Tests
             _director.ExecutorTestInvulnerable = true;
             Place(0f);
             _director.Advance(0d, default);
-            Advance(_boss.Tuning.ActivationTime + .12f);
+            Advance(.12f);
         }
 
         [TearDown]

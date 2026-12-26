@@ -177,7 +177,6 @@ namespace Overtime
             var power = frame.Stage switch
             {
                 ExecutorStage.Idle when !frame.Started => .08f,
-                ExecutorStage.Activation => Mathf.Lerp(.08f, 1.4f, Mathf.Clamp01(frame.Age)),
                 ExecutorStage.Collapse => Mathf.Max(0f, 1f - frame.Progress) * (1.3f + Mathf.Sin(frame.Age * 19f) * .38f),
                 ExecutorStage.Defeated => 0f,
                 _ => frame.Phase == ExecutorPhase.Overdrive ? 1.9f : 1f

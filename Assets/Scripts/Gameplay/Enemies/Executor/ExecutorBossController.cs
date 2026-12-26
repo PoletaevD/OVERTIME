@@ -102,7 +102,7 @@ namespace Overtime
             {
                 Health = Health.Maximum, PhaseEntryHealth = Health.Maximum, Position = _spawn, Heading = _heading, Aim = Quaternion.identity,
                 Roll = Quaternion.identity, SupportNormal = _arena.Center.up, HitAge = 10f, BreachAge = 10f,
-                NextPurge = Tuning.ActivationTime + Tuning.PurgeIntervalMin,
+                NextPurge = Tuning.InitialPurgeGrace + Tuning.PurgeIntervalMin,
                 Schedule = new ExecutorAttackScheduler.State { Random = _seed }
             };
             _locomotion.ResetFeet(ref _frame, Rig);
@@ -113,8 +113,9 @@ namespace Overtime
         {
             if (_frame.Started) return;
             _frame.Started = true;
-            Enter(ExecutorStage.Activation, Tuning.ActivationTime);
             Sound(ExecutorCue.Start, Rig.Center);
+            StartAttack(ExecutorAttack.LaserSweep);
+            _attacks.Telegraph(ref _frame, 0f);
             _director.InvalidateWorldFrame();
         }
 
@@ -128,7 +129,7 @@ namespace Overtime
         public DamageResult Hit(Collider collider, float amount, bool reducedMotion, out bool weakPoint)
         {
             weakPoint = false;
-            if (!_frame.Started || !Health.Alive || _frame.Stage == ExecutorStage.Activation || amount <= 0f) return default;
+            if (!_frame.Started || !Health.Alive || amount <= 0f) return default;
             for (var index = 0; index < Rig.Nodes.Length; index++)
             {
                 if (Rig.Nodes[index] != collider) continue;
@@ -223,7 +224,7 @@ namespace Overtime
             if (frame.Stage != ExecutorStage.Execution) frame.Speed = 0f;
             frame.ExposureLeft = Mathf.Max(0f, frame.ExposureLeft - dt);
             frame.Rotor += dt * (frame.Stage == ExecutorStage.Collapse ? 110f * (1f - frame.Progress) : frame.Phase == ExecutorPhase.Overdrive ? 255f : 105f);
-            if (Health.Alive && frame.Stage is not (ExecutorStage.Activation or ExecutorStage.Transition or ExecutorStage.ServiceTransform))
+            if (Health.Alive && frame.Stage is not (ExecutorStage.Transition or ExecutorStage.ServiceTransform))
             {
                 var wanted = Tuning.PhaseFor(frame.Health / Health.Maximum);
                 if (wanted > frame.Phase) StartTransition(frame.Phase + 1);
@@ -249,16 +250,6 @@ namespace Overtime
 
             switch (frame.Stage)
             {
-                case ExecutorStage.Activation:
-                    frame.Leap = .20f * Mathf.Sin(frame.Progress * Mathf.PI);
-                    if (frame.Progress >= 1f)
-                    {
-                        Sound(ExecutorCue.Protocol, Rig.Center);
-                        frame.Leap = 0f;
-                        frame.Queued = ExecutorAttack.LaserSweep;
-                        Enter(ExecutorStage.Idle, .28f);
-                    }
-                    break;
                 case ExecutorStage.Transition:
                     Transition(dt);
                     break;
