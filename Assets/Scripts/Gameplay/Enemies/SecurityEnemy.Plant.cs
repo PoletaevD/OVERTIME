@@ -81,7 +81,8 @@ namespace Overtime
             Physics.SyncTransforms();
             // Reserve the first guard for Ward and prefer a later wave. Never
             // fall back to a floating socket or a malformed ground placement.
-            for (var i = sockets.Length - 1; i >= 0; --i)
+            var originalCount = node.Room.Variants[node.Variant].OriginalCount;
+            for (var i = originalCount - 1; i >= 0; --i)
             {
                 var actor = sockets[i];
                 if (actor.Kind != SecurityEnemyKind.Guard || actor.Duty != AnnexDuty.None ||

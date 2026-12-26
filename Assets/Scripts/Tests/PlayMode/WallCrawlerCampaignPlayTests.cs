@@ -101,9 +101,12 @@ namespace Overtime.Tests
             if (identity is "annex-spool" or "annex-vault")
                 Assert.That(active.Count(e => e.Duty == AnnexDuty.Ward), Is.EqualTo(1));
             Assert.That(active.Length,Is.EqualTo(variant.Markers.Length),"A substitution must not add bodies or alter wave size.");
+            Assert.That(active.Skip(variant.OriginalCount).All(e => e.Duty == AnnexDuty.None && !e.IsReturnToSender),
+                "Extra bodies must not create new specialist assignments.");
             var crawler=active.Single(e=>e.Kind==SecurityEnemyKind.WallCrawler);
             Assert.That(crawler.Duty,Is.EqualTo(AnnexDuty.None));
-            var expectedIds = variant.Markers.Select(marker => nodeNow.Id * 10000 + nodeNow.Variant * 100 + marker + 1);
+            var expectedIds = variant.Markers.Select((marker, index) => nodeNow.Id * 10000 + nodeNow.Variant * 100 +
+                (index < variant.OriginalCount ? marker : nodeNow.Room.Prefab.Markers.Length + index - variant.OriginalCount) + 1);
             Assert.That(active.Select(e => ((ICombatDamageable)e).RewardId), Is.EqualTo(expectedIds),
                 "A spider changes its species, not which authored socket was paid or deployed.");
             Assert.That(crawler.HasClearDeployment(player.transform.position),Is.True,"The instantiated spider must have an unobstructed ground deployment.");

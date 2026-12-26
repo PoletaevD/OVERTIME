@@ -154,7 +154,10 @@ namespace Overtime
                 var enemy = Instantiate(isCrawlerSlot ? crawler : marker.Enemy,
                     isCrawlerSlot ? crawlerPose.position : marker.Point.position,
                     isCrawlerSlot ? crawlerPose.rotation : marker.Point.rotation, transform);
-                var rewardId = node.Id * 10000 + node.Variant * 100 + markerIndex + 1;
+                // Keep the original marker IDs; extra slots use the remaining two-digit target mask space.
+                var repeated = index >= variant.OriginalCount;
+                var rewardSlot = repeated ? _markers.Length + index - variant.OriginalCount : markerIndex;
+                var rewardId = node.Id * 10000 + node.Variant * 100 + rewardSlot + 1;
                 enemy.BindEncounter(director, pool, rewardId, isCrawlerSlot ? Array.Empty<Transform>() : marker.Patrol,
                     isCrawlerSlot ? Vector3.zero : marker.FlightHalfExtents, seed);
                 if (isCrawlerSlot && marker.Warning != null && marker.Warning.transform != marker.Point)
@@ -170,7 +173,9 @@ namespace Overtime
                     ward = false;
                 }
                 enemies[index] = enemy;
-                signals[index] = marker.Warning;
+                signals[index] = repeated && marker.Warning != null
+                    ? Instantiate(marker.Warning, marker.Point.position, marker.Warning.transform.rotation, marker.Warning.transform.parent)
+                    : marker.Warning;
                 actors[2 + _worldActors.Length + index] = enemy;
             }
 

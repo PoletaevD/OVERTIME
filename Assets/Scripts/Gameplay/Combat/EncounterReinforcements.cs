@@ -14,6 +14,7 @@ namespace Overtime
         private int _initial;
         private int _threshold;
         private int _batchSize;
+        private int _liveLimit;
         private Snapshot _state;
         private TemporalDirector _director;
         private EncounterSpawnSearch _search;
@@ -31,6 +32,7 @@ namespace Overtime
             _initial = Mathf.Min(variant.InitialActive, enemies.Length);
             _threshold = variant.ReinforcementThreshold;
             _batchSize = variant.ReinforcementBatch;
+            _liveLimit = variant.OriginalCount < enemies.Length ? _initial : int.MaxValue;
             _search = new EncounterSpawnSearch(room, seed);
         }
 
@@ -89,6 +91,12 @@ namespace Overtime
                 {
                     var index = _state.Released;
                     var enemy = _enemies[index];
+                    // Reclaim can reanimate a body after a wave has already been announced.
+                    if (index >= _initial && enemy.Health.Alive && _liveLimit != int.MaxValue && LivingReleased() >= _liveLimit)
+                    {
+                        _state.Timer = .24f;
+                        return;
+                    }
                     if (!enemy.Health.Alive)
                     {
                         Release(index, false, false);
@@ -147,11 +155,7 @@ namespace Overtime
                 return;
             }
 
-            var living = 0;
-            for (var index = 0; index < _state.Released; index++)
-                living += _enemies[index].EncounterReady && _enemies[index].Health.Alive ? 1 : 0;
-
-            if (living <= _threshold)
+            if (LivingReleased() <= _threshold)
             {
                 _state.Warning = Mathf.Min(_batchSize, available);
                 _state.Timer = WarningTime;
@@ -164,6 +168,14 @@ namespace Overtime
             }
         }
 
+        private int LivingReleased()
+        {
+            var living = 0;
+            for (var index = 0; index < _state.Released; index++)
+                if (_enemies[index].EncounterReady && _enemies[index].Health.Alive) living++;
+            return living;
+        }
+
         private void Release(int index, bool sound, bool relocated)
         {
             var enemy = _enemies[index];
@@ -173,7 +185,7 @@ namespace Overtime
             if (available && enemy.Health.Alive)
             {
                 enemy.BeginDispatch();
-                if (relocated) Physics.SyncTransforms();
+                if (relocated || index >= _initial) Physics.SyncTransforms();
                 if (sound) _director.Sound(FieldCue.Dispatch, enemy.transform.position);
             }
             _state.Released++;

@@ -55,7 +55,9 @@ namespace Overtime
 
         internal string Title => _title;
         internal int Difficulty => _difficulty;
+        private int _originalCount;
         internal int[] Markers => _markers;
+        internal int OriginalCount => _originalCount > 0 ? _originalCount : _markers.Length;
         internal int InitialActive => _initialActive > 0 ? _initialActive : _markers.Length;
         internal int ReinforcementThreshold => _reinforcementThreshold;
         internal int ReinforcementBatch => _reinforcementBatch;
@@ -103,6 +105,20 @@ namespace Overtime
                 _hazardMask = _hazardMask, _initialActive = Mathf.Max(1, chosen.Count - reserve),
                 _reinforcementThreshold = 3, _reinforcementBatch = 2
             };
+        }
+
+        internal void ExpandAnnex(int count)
+        {
+            if (_markers.Length >= count) return;
+            var formation = _markers;
+            _originalCount = formation.Length;
+            _initialActive = InitialActive;
+            _markers = new int[count];
+            for (var index = 0; index < count; index++)
+                _markers[index] = formation[index % formation.Length];
+
+            // Keep the previous maximum live population; refill as slots free up.
+            _reinforcementThreshold = Mathf.Max(0, _initialActive - _reinforcementBatch);
         }
 
 #if UNITY_EDITOR
@@ -171,6 +187,12 @@ namespace Overtime
                     room._variants[i] = _variants[i].AnnexCut(_prefab.Markers, id, i);
             }
             return room;
+        }
+
+        internal void ExpandAnnex(int count)
+        {
+            if (IsQuiet) return;
+            foreach (var variant in _variants) variant.ExpandAnnex(count);
         }
 
 #if UNITY_EDITOR

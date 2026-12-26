@@ -56,6 +56,7 @@ namespace Overtime
             if (crawler == null || crawler.Body is not BoxCollider body || !Roll(node,seed)) return false;
             var variant = node.Room.Variants[node.Variant];
             var slots = variant.Markers;
+            if (variant.OriginalCount < slots.Length) Array.Resize(ref slots, variant.OriginalCount);
             var reader = -1;
             var ward = -1;
             var flyer = -1;

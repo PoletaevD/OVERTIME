@@ -90,9 +90,9 @@ namespace Overtime
             LegacyRegistrar = Annex("atrium", "registrar", "Office of the Registrar", "An Annex keeper bound to the record clock.", true);
             levels.Add(new[] { Issue("atrium", "dead-air", "DEAD AIR", "Follow the broadcast into a sphere. Bring its signal back on-beat.", RoomReward.None, quiet: true) });
             var plan = new RoutePlan(levels.ConvertAll(level => new List<RouteNode>(level).ToArray()).ToArray());
-            if (!contracts) return plan;
+            if (!contracts) return ExpandAnnex(plan);
             var alternateRng = new System.Random(unchecked(seed ^ 0x42595053));
-            return RoomRewardChoices.Build(plan, seed, (original, index) =>
+            var contracted = RoomRewardChoices.Build(plan, seed, (original, index) =>
             {
                 // Surprise side room, not a reskin of the same approach. Keep the same
                 // authored opening size and a valid depth (Act II has its own identity pool).
@@ -117,6 +117,36 @@ namespace Overtime
                     "Annex / "+template.Title,template.Description) : template;
                 return new RouteNode(original.Id+100000, original.Depth, side,variant,RoomReward.None, original.Deck);
             });
+            return ExpandAnnex(contracted);
+        }
+
+        private static RoutePlan ExpandAnnex(RoutePlan plan)
+        {
+            // Door choices are equally weighted before the player selects one.
+            float firstBudget = 0f;
+            int annexRooms = 0;
+            for (var depth = 0; depth < plan.Count; depth++)
+            {
+                var options = plan.At(depth);
+                if (depth < SecurityLength)
+                {
+                    foreach (var node in options)
+                        firstBudget += (float)node.Room.Variants[node.Variant].Markers.Length / options.Count;
+                }
+                else if (!options[0].Room.IsQuiet) annexRooms++;
+            }
+
+            var target = Mathf.RoundToInt(firstBudget * 2f);
+            var roomIndex = 0;
+            for (var depth = SecurityLength; depth < plan.Count; depth++)
+            {
+                var options = plan.At(depth);
+                if (options[0].Room.IsQuiet) continue;
+                var count = target * (roomIndex + 1) / annexRooms - target * roomIndex / annexRooms;
+                foreach (var node in options) node.Room.ExpandAnnex(count);
+                roomIndex++;
+            }
+            return plan;
         }
 
         public void Dispose()

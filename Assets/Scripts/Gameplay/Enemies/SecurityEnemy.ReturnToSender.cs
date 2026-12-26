@@ -39,8 +39,10 @@ namespace Overtime
             // Keep the first authored ordinary chassis available to a Reclaim
             // technician. A capsule's spent hull deliberately cannot be serviced.
             var reserveServiceDrone = System.Array.Exists(enemies, actor => actor.Duty == AnnexDuty.Reclaim);
-            foreach (var actor in enemies)
+            var originalCount = node.Room.Variants[node.Variant].OriginalCount;
+            for (var index = 0; index < originalCount; index++)
             {
+                var actor = enemies[index];
                 if (actor.Kind != SecurityEnemyKind.Drone || actor.Duty != AnnexDuty.None) continue;
                 if (reserveServiceDrone)
                 {

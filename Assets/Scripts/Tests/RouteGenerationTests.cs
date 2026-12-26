@@ -227,6 +227,50 @@ namespace Overtime.Tests
             Assert.That(catalog.RarityWeight(UpgradeRarity.Rare), Is.EqualTo(rare));
         }
 
+        [Test]
+        public void AnnexHasTwiceTheExpectedFirstDeckCombatBudgetAcrossBranches()
+        {
+            var executor = AssetDatabase.FindAssets("t:RoomDefinition", new[] { "Assets/Prefabs/Security Route/Rooms" })
+                .Select(guid => AssetDatabase.LoadAssetAtPath<RoomDefinition>(AssetDatabase.GUIDToAssetPath(guid)))
+                .Single(room => room.Category == RoomCategory.Executor);
+            foreach (var contracts in new[] { false, true })
+            foreach (var seed in new[] { 0, 7, 23, 42, -41 })
+            {
+                var campaign = new MeridianCampaign();
+                var plan = campaign.Compose(new RouteGenerator(seed, _library, executor).Generate(), _library, seed, contracts);
+                var first = Enumerable.Range(0, MeridianCampaign.SecurityLength).Select(plan.At).ToArray();
+                var second = Enumerable.Range(MeridianCampaign.SecurityLength, MeridianCampaign.AnnexLength).Select(plan.At).ToArray();
+                int Count(RouteNode node) => node.Room.Variants[node.Variant].Markers.Length;
+                try
+                {
+                    var expected = first.Sum(options => options.Average(Count)) * 2;
+                    Assert.That(second.Sum(options => options.Average(Count)), Is.EqualTo(expected).Within(1), $"{seed}/{contracts}");
+                    Assert.That(second.Sum(options => options.Min(Count)), Is.EqualTo(second.Sum(options => options.Max(Count))));
+                    foreach (var node in second.SelectMany(options => options))
+                    {
+                        var variant = node.Room.Variants[node.Variant];
+                        if (node.Room.IsQuiet)
+                        {
+                            Assert.That(variant.Markers, Is.Empty, node.Room.Id);
+                            continue;
+                        }
+                        Assert.That(variant.Markers.Length, Is.InRange(20, 32), node.Room.Id);
+                        Assert.That(variant.InitialActive, Is.InRange(1, 8), node.Room.Id);
+                        Assert.That(node.Room.Prefab.Markers.Length + variant.Markers.Length - variant.OriginalCount,
+                            Is.LessThan(100), "room target mask capacity");
+                        Assert.That(variant.Markers.Length, Is.LessThanOrEqualTo(64), "unavailable slot mask capacity");
+                        Assert.That(variant.ReinforcementThreshold + variant.ReinforcementBatch, Is.LessThanOrEqualTo(Mathf.Max(5, variant.InitialActive)), node.Room.Id);
+                    }
+                }
+                finally
+                {
+                    foreach (var room in second.SelectMany(options => options).Select(node => node.Room).Distinct())
+                        Object.DestroyImmediate(room);
+                    Object.DestroyImmediate(campaign.LegacyRegistrar);
+                }
+            }
+        }
+
         private string[] Signature(RoutePlan plan)
         {
             return Enumerable.Range(0, plan.Count).SelectMany(index => plan.At(index)).Select(node => $"{node.Id}/{node.Room.Id}/{node.Variant}/{node.Reward}").ToArray();

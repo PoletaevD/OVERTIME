@@ -111,7 +111,7 @@ namespace Overtime.Tests
             Physics.SyncTransforms();
             for (var n = 0; n < 500 && !later.EncounterReady; n++) Tick(1);
             Assert.That(later.EncounterReady && ClearOfGeometry(later), Is.True);
-            for (var pass = 0; pass < 9 && room.State == EncounterState.Active; pass++)
+            for (var pass = 0; pass < room.Enemies.Length && room.State == EncounterState.Active; pass++)
             {
                 EnemyCombatFixture.DefeatReadyEnemies(_director, room);
                 Tick(125);
@@ -142,6 +142,117 @@ namespace Overtime.Tests
             Assert.That(room.Enemies.Length, Is.EqualTo(expected));
             Assert.That(room.ActiveEnemies + room.PendingReinforcements, Is.EqualTo(expected));
             Object.Destroy(blocker);
+        }
+
+        [UnityTest]
+        public IEnumerator ExpandedAnnexQueuesAllBodiesAndOnlyReleasesClearPositions()
+        {
+            foreach (var sample in new[] { (10, 0, 41), (12, 1, 23), (15, 0, 7) })
+            {
+                yield return Travel(sample.Item1, sample.Item2, sample.Item3);
+                var room = _route.Current;
+                var wave = _route.CurrentNode.Room.Variants[_route.CurrentNode.Variant];
+                var roster = room.Enemies;
+                int[] ids = roster.Select(actor => ((ICombatDamageable)actor).RewardId).ToArray();
+                var credited = _route.EnemiesDefeated;
+                Assert.That(roster.Length, Is.EqualTo(wave.Markers.Length));
+                Assert.That(roster.Length, Is.GreaterThanOrEqualTo(20));
+                Assert.That(ids.Distinct().Count(), Is.EqualTo(roster.Length));
+                var mask = new RoomTargetMask();
+                foreach (var id in ids)
+                {
+                    Assert.That(mask.Contains(id), Is.False, "each deployed identity needs its own projectile target bit");
+                    mask.Add(id);
+                }
+                var reached = new HashSet<SecurityEnemy>();
+                Enter(room);
+                var player = _director.PlayerCapsule;
+                var peak = room.ActiveEnemies;
+                // Keep one actual pawn in a repeated socket; the pending actor has to use the normal recovery search.
+                var anchor = roster[wave.OriginalCount].transform.position;
+                _player.PlaceAt(anchor, _route.ActiveRoom.transform.rotation);
+                Physics.SyncTransforms();
+                for (var n = 0; n < roster.Length * 240 && room.State == EncounterState.Active; n++)
+                {
+                    var newlyReady = roster.Where(a => a.EncounterReady && a.Health.Alive && reached.Add(a)).ToArray();
+                    foreach (var actor in newlyReady)
+                    {
+                        if (n > 0)
+                        {
+                            Assert.That(Vector3.Distance(actor.transform.position, player.transform.TransformPoint(player.center)),
+                                Is.GreaterThanOrEqualTo(2.2f), "arrival on player");
+                            Assert.That(ClearOfGeometry(actor), Is.True, actor.Kind.ToString());
+                        }
+                        foreach (var other in newlyReady)
+                            if (other != actor && actor.Body.enabled && other.Body.enabled)
+                                Assert.That(Physics.ComputePenetration(actor.Body, actor.Body.transform.position, actor.Body.transform.rotation,
+                                        other.Body, other.Body.transform.position, other.Body.transform.rotation, out _, out var overlap)
+                                    && overlap > .06f, Is.False, "two actors deployed into one another");
+                    }
+                    peak = Mathf.Max(peak, room.ActiveEnemies);
+                    EnemyCombatFixture.DefeatReadyEnemies(_director, room);
+                    Tick(1);
+                    if (n % 120 == 0) yield return null;
+                }
+                Assert.That(reached.Count, Is.EqualTo(roster.Length), "every slot must really deploy");
+                Assert.That(room.PendingReinforcements, Is.Zero);
+                Assert.That(room.ActiveEnemies, Is.Zero);
+                Assert.That(peak, Is.LessThanOrEqualTo(Mathf.Max(wave.InitialActive, 5)));
+                Assert.That(room.State, Is.Not.EqualTo(EncounterState.Active));
+                Assert.That(_route.EnemiesDefeated - credited, Is.EqualTo(roster.Length));
+                Assert.That(roster.Select(actor => ((ICombatDamageable)actor).RewardId), Is.EqualTo(ids));
+                Assert.That(_route.Passage, Is.Not.Null, "normal next-room route constructed");
+                TestContext.WriteLine($"{sample}: {_route.CurrentNode.Room.Id}: {reached.Count} unique deployments; peak {peak}");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RepeatedSocketRewindsAsTheSameUnpaidOrAlreadyPaidTemporalActor()
+        {
+            yield return Travel(10, 0, 41);
+            var room = _route.Current;
+            var wave = _route.CurrentNode.Room.Variants[_route.CurrentNode.Variant];
+            var repeated = room.Enemies[wave.OriginalCount];
+            var id = ((ICombatDamageable)repeated).RewardId;
+            Enter(room);
+            var timeline = _director.WorldTimeline;
+            var beforeRelease = timeline.Cursor;
+            var beforePending = room.PendingReinforcements;
+            for (var n = 0; n < 1800 && !repeated.EncounterReady; n++)
+            {
+                EnemyCombatFixture.DefeatReadyEnemies(_director, room);
+                beforeRelease = timeline.Cursor;
+                beforePending = room.PendingReinforcements;
+                Tick(1);
+            }
+            Assert.That(repeated.EncounterReady, Is.True);
+            Assert.That(timeline.Cursor, Is.GreaterThan(beforeRelease));
+            _director.Energy.Spend(_director.Energy.Maximum);
+            if (repeated.EscalationShield > 0f)
+                _director.DamageTarget(repeated, repeated.Body, repeated.EscalationShield, out _);
+            Assert.That(_director.DamageTarget(repeated, repeated.Body, 100000f, out _).Killed, Is.True);
+            Assert.That(_director.Energy.Current, Is.GreaterThan(0f), "the new identity pays its first reward");
+            Tick(10);
+            _director.Energy.Recharge();
+
+            var selection = new TemporalSelection();
+            selection.Press(TemporalMode.Override);
+            var rewind = new TemporalInput(default, default, false, false, false, selection);
+            for (var n = 0; n < 120 && timeline.Cursor > beforeRelease; n++)
+                _director.Advance(TemporalTimeline.TickDuration / timeline.Rate, rewind);
+            Assert.That(timeline.Cursor, Is.EqualTo(beforeRelease));
+            Assert.That(repeated.EncounterReady, Is.False);
+            Assert.That(repeated.Health.Alive, Is.True);
+            Assert.That(room.PendingReinforcements, Is.EqualTo(beforePending));
+
+            for (var n = 0; n < 360 && !repeated.EncounterReady; n++) Tick(1);
+            Assert.That(repeated.EncounterReady, Is.True);
+            Assert.That(((ICombatDamageable)repeated).RewardId, Is.EqualTo(id));
+            _director.Energy.Spend(_director.Energy.Maximum);
+            if (repeated.EscalationShield > 0f)
+                _director.DamageTarget(repeated, repeated.Body, repeated.EscalationShield, out _);
+            Assert.That(_director.DamageTarget(repeated, repeated.Body, 100000f, out _).Killed, Is.True);
+            Assert.That(_director.Energy.Current, Is.Zero, "replaying a paid repeated slot cannot pay again");
         }
 
         private IEnumerator Travel(int depth, int branch, int seed)
