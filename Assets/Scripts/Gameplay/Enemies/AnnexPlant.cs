@@ -178,7 +178,7 @@ namespace Overtime
             if (gameObject.activeSelf != ready) gameObject.SetActive(ready);
         }
 
-        internal void Draw(in SecurityEnemy.AiState ai, float clock, bool quiet, SecurityEnemy ally)
+        internal void Draw(in SecurityEnemy.AiState ai, float clock, bool quiet, SecurityEnemy ally, SecurityEnemy[] neighbors)
         {
             var down = ai.State == SecurityEnemyState.Dead;
             var tell = ai.State == SecurityEnemyState.Aiming;
@@ -213,6 +213,21 @@ namespace Overtime
             foreach (var mark in _marks) mark.enabled = lane || weld;
             if (lane) DrawLane(ai.Mill.Track, ai.Mill.Run, f);
             if (weld) DrawWeld(ally.ServicePoint, f, quiet ? 0f : clock);
+            if (!_press && !down && !weld && neighbors != null && ai.Mill.HealingSlots != Vector3Int.zero)
+            {
+                _paint.SetColor(s_base, new Color(.3f, 1.65f, .29f));
+                for (var i = 0; i < 3; i++)
+                {
+                    int slot = ai.Mill.HealingSlots[i];
+                    if (slot == 0 || !neighbors[slot - 1].Health.Alive || !neighbors[slot - 1].EncounterReady) continue;
+                    var line = _marks[i];
+                    line.enabled = true;
+                    line.positionCount = 2;
+                    line.widthMultiplier = quiet ? .065f : .065f + .012f * Mathf.Sin(clock * 8f);
+                    line.SetPosition(0, _forks[i & 1].Point);
+                    line.SetPosition(1, neighbors[slot - 1].ServicePoint);
+                }
+            }
         }
 
         private void DrawLane(AnnexRail path, float run, float f)

@@ -1798,7 +1798,7 @@ namespace Overtime
             if (PresentWreck()) return;
             if (_plant != null)
             {
-                _plant.Draw(_state, time, _director.ReducedMotion, ServiceTarget);
+                _plant.Draw(_state, time, _director.ReducedMotion, ServiceTarget, _neighbors);
                 return;
             }
             if (_crawler != null)
@@ -1839,7 +1839,7 @@ namespace Overtime
 
         private protected override Snapshot CaptureState()
         {
-            return new Snapshot(transform.position, transform.rotation, _health.Current, _state);
+            return new Snapshot(transform.position, transform.rotation, _health.PreciseCurrent, _state);
         }
 
         private protected override void RestoreState(in Snapshot snapshot)
@@ -1852,7 +1852,7 @@ namespace Overtime
             _footTravel = 0f;
             _state = snapshot.Ai;
             transform.SetPositionAndRotation(snapshot.Position, snapshot.Rotation);
-            _health.Restore(snapshot.HitPoints);
+            _health.RestorePrecise(snapshot.HitPoints);
             SetHitboxes(_encounterReady && _health.Alive);
             _presentation?.ClearHit();
             _presentation?.ClearShot();
@@ -1896,10 +1896,10 @@ namespace Overtime
         {
             internal readonly Vector3 Position;
             internal readonly Quaternion Rotation;
-            internal readonly int HitPoints;
+            internal readonly float HitPoints;
             internal readonly AiState Ai;
 
-            internal Snapshot(Vector3 position, Quaternion rotation, int hitPoints, in AiState ai)
+            internal Snapshot(Vector3 position, Quaternion rotation, float hitPoints, in AiState ai)
             {
                 Position = position;
                 Rotation = rotation;

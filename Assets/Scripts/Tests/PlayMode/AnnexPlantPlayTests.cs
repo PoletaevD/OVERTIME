@@ -250,26 +250,109 @@ namespace Overtime.Tests
             Assert.That(_unit.Attacks, Is.EqualTo(attacks + 1), "Re-engages without waiting in place.");
         }
 
-        [UnityTest]
-        public IEnumerator AuditRaisedReaderCanBeRepairedFromItsClearFloorAisle()
+        [UnityTest, Category("ReclaimService")]
+        public IEnumerator ReclaimLinksThreeLivingCasualtiesAndKeepsItsResurrection()
+        {
+            yield return Travel(12, 0, AnnexDuty.Reclaim);
+            _route.Current.DebugReleaseAll();
+            Tick(90);
+            var casualties = _route.Current.Enemies.Where(e => e != _unit && e.Health.Alive).Take(4).ToArray();
+            Assert.That(casualties.Length, Is.EqualTo(4));
+            _unit.transform.SetPositionAndRotation(_room.TransformPoint(1.32f,.92f,5.25f), _room.rotation);
+            _player.PlaceAt(_room.TransformPoint(0f,.89f,18f), _room.rotation);
+            for (var i = 0; i < casualties.Length; ++i)
+            {
+                var ally = casualties[i];
+                ally.transform.position = _room.TransformPoint(-1.6f + i * 1.2f, 1.25f, 7.3f);
+                ally.Health.RestorePrecise(ally.Health.Maximum - 12f);
+            }
+            Physics.SyncTransforms();
+            var before = casualties.Select(a => a.Health.PreciseCurrent).ToArray();
+            var start = _unit.transform.position;
+            // Real encounter actors and their live visual rig; advance only the technician
+            // so that no target can accidentally walk out of this fixed line-of-sight fixture.
+            void ServiceTicks(int frames)
+            {
+                for (int i = 0; i < frames; ++i) _unit.Simulate((float)TemporalTimeline.TickDuration);
+                _unit.Present(_director.WorldTimeline, TemporalMode.Normal, true);
+            }
+            ServiceTicks(18);
+            var treated = casualties.Where((a,i) => a.Health.PreciseCurrent > before[i]).ToArray();
+            Assert.That(treated.Length, Is.EqualTo(3), "Three living allies treated in the same interval; never a fourth.");
+            var lines = _unit.GetComponentsInChildren<LineRenderer>().Where(l => l.enabled && l.name == "Reclaim / service seal").ToArray();
+            Assert.That(lines.Length, Is.EqualTo(3));
+            foreach (var ally in treated)
+                Assert.That(lines.Any(l => Vector3.Distance(l.GetPosition(l.positionCount - 1), ally.ServicePoint) < .15f), Is.True);
+            Assert.That(Vector3.Distance(start, _unit.transform.position), Is.LessThan(.05f), "Hold the service position.");
+            Assert.That(_unit.ServicePaid, Is.False, "Healing never spends the single resurrection.");
+            int slot = _director.WorldTimeline.Capacity - 1;
+            _unit.Capture(slot);
+            foreach (var actor in casualties) actor.Capture(slot);
+            var restoredHealth = casualties.Select(a => a.Health.PreciseCurrent).ToArray();
+            var lost = treated[0];
+            lost.transform.position = _room.TransformPoint(35f, 2f, 45f);
+            var farHealth = lost.Health.PreciseCurrent;
+            Physics.SyncTransforms();
+            ServiceTicks(12);
+            Assert.That(lost.Health.PreciseCurrent, Is.EqualTo(farHealth));
+            foreach (var actor in casualties) actor.Restore(slot);
+            _unit.Restore(slot);
+            _unit.Present(_director.WorldTimeline, TemporalMode.Override, true);
+            Physics.SyncTransforms();
+            CollectionAssert.AreEqual(restoredHealth, casualties.Select(a => a.Health.PreciseCurrent).ToArray());
+            Assert.That(lines.All(l => l.enabled && treated.Any(a => Vector3.Distance(l.GetPosition(1), a.ServicePoint) < .15f)), Is.True);
+
+            var barrier = new GameObject("Opaque service bulkhead");
+            try
+            {
+                barrier.layer = Enumerable.Range(0, 32).First(i => (_unit.GeometryMask & (1 << i)) != 0);
+                barrier.transform.SetPositionAndRotation(_room.TransformPoint(0f,1.3f,6.35f), _room.rotation);
+                barrier.AddComponent<BoxCollider>().size = new Vector3(12f,4f,.12f);
+                Physics.SyncTransforms();
+                ServiceTicks(1);
+                Assert.That(lines.Any(l => l.enabled), Is.False, "No line or healing through solid cover.");
+                CollectionAssert.AreEqual(restoredHealth, casualties.Select(a => a.Health.PreciseCurrent).ToArray());
+            }
+            finally { Object.DestroyImmediate(barrier); }
+            Physics.SyncTransforms();
+            ServiceTicks(15);
+            BreakPersonalShield(_unit);
+            _director.DamageTarget(_unit, _unit.Body, 11, out _);
+            Tick();
+            Assert.That(_unit.GetComponentsInChildren<LineRenderer>().Any(l => l.enabled && l.name == "Reclaim / service seal"), Is.False);
+        }
+
+        [UnityTest, Category("ReclaimService")]
+        public IEnumerator AuditMountedReaderCanBeRepairedAcrossAnExtendedWeldGap()
         {
             yield return Travel(12, 0, AnnexDuty.Reclaim);
             var reader = _route.Current.Enemies.Single(e => e.Duty == AnnexDuty.Reader);
-            var point = _room.TransformPoint(-4.20f, .92f, 24.65f);
-            var facing = Vector3.ProjectOnPlane(reader.transform.position - point, _room.up).normalized;
-            _unit.transform.SetPositionAndRotation(point, Quaternion.LookRotation(facing, _room.up));
-            _unit.Initialize(_director.WorldTimeline.Capacity);
-            _unit.BeginDispatch();
-            Physics.SyncTransforms();
-
             var id = ((ICombatDamageable)reader).RewardId;
             var mount = reader.transform.position;
             BreakPersonalShield(reader);
             Assert.That(_director.DamageTarget(reader, reader.Body, 999, out _).Killed, Is.True);
             Assert.That(reader.Body.enabled, Is.False);
-            for (var n = 0; n < 180 && _unit.State != SecurityEnemyState.Aiming; ++n) Tick();
+            for (var n = 0; n < 180 && !reader.WreckSettled; ++n) Tick();
+            Assert.That(reader.WreckSettled, Is.True, "The original Reader model remains fixed to its mount.");
 
-            Assert.That(reader.WreckSettled, Is.True, "The original Reader model remains fixed to the pedestal.");
+            // Keep the real campaign mount. Place the technician on the same supported
+            // plane just beyond ordinary weld reach, rather than assuming a floor aisle.
+            var up = reader.transform.up;
+            var seat = reader.DeploymentBase.position;
+            // On this seed the Reader is wall-mounted. The rightward tangent stays on
+            // that wall, over four metres away; both the support and beam must be clear.
+            var station = seat + Vector3.ProjectOnPlane(_room.right, up).normalized * 4.25f + up * 1.5f;
+            Assert.That(Physics.Raycast(station, -up, out var support, 2.5f, _unit.GeometryMask,
+                QueryTriggerInteraction.Ignore), Is.True);
+            Assert.That(Vector3.Dot(support.normal, up), Is.GreaterThan(.98f));
+            var position = support.point + up * SecurityEnemy.AxleSeat;
+            _unit.transform.SetPositionAndRotation(position,
+                Quaternion.LookRotation(Vector3.ProjectOnPlane(reader.ServicePoint - position, up), up));
+            _player.PlaceAt(_unit.transform.position - _unit.transform.forward * 10f, _room.rotation);
+            _unit.Initialize(_director.WorldTimeline.Capacity);
+            _unit.BeginDispatch();
+            Physics.SyncTransforms();
+            for (var n = 0; n < 180 && _unit.State != SecurityEnemyState.Aiming; ++n) Tick();
             Assert.That(Vector3.Distance(_unit.AttackOrigin, reader.ServicePoint), Is.InRange(3.81f, 4.45f));
             Assert.That(Physics.Linecast(_unit.AttackOrigin, reader.ServicePoint, _unit.GeometryMask,
                 QueryTriggerInteraction.Ignore), Is.False);
@@ -284,13 +367,21 @@ namespace Overtime.Tests
             Assert.That(((ICombatDamageable)reader).RewardId, Is.EqualTo(id));
         }
 
-        [UnityTest]
+        [UnityTest, Category("ReclaimService")]
         public IEnumerator VaultTechnicianGoesAroundOccludingBulkheadToRestoreTheSameDrone()
         {
             yield return Travel(12, 1, AnnexDuty.Reclaim);
-            var drone = _route.Current.Enemies.Single(e => e.Kind == SecurityEnemyKind.Drone &&
+            var drone = _route.Current.Enemies.First(e => e.Kind == SecurityEnemyKind.Drone &&
                 e.Duty == AnnexDuty.None && e.Order == FieldOrder.Standard);
-            drone.transform.SetPositionAndRotation(_room.TransformPoint(-3.75f, 3.2f, 20.97f), _room.rotation);
+            var technicianPoint = _room.TransformPoint(-8.622f, .92f, 22.883f);
+            // The doubled roster has several drones; the old drop is inside the
+            // GardenIsland prop. This floor patch is clear but still behind the bulkhead.
+            var floor = _room.TransformPoint(-2.430f, 0f, 24.157f);
+            var hull = (BoxCollider)drone.Body;
+            var restored = floor + _room.up * AnnexWreckMotion.ServiceLift + _room.rotation * hull.center;
+            Assert.That(Physics.CheckBox(restored, hull.size * .5f + new Vector3(.48f,0f,.48f), _room.rotation,
+                _unit.GeometryMask, QueryTriggerInteraction.Ignore), Is.False);
+            drone.transform.SetPositionAndRotation(floor + _room.up * 3.2f, _room.rotation);
             drone.Initialize(_director.WorldTimeline.Capacity);
             Physics.SyncTransforms();
             var id = ((ICombatDamageable)drone).RewardId;
@@ -298,16 +389,23 @@ namespace Overtime.Tests
             Assert.That(_director.DamageTarget(drone, drone.Body, 999, out _).Killed, Is.True);
             for (var n = 0; n < 320 && !drone.WreckSettled; ++n) Tick();
             Assert.That(drone.WreckSettled, Is.True);
+            // The doubled roster changes the technician's initial slot. Anchor this
+            // fixture across the same bulkhead, rather than relying on spawn order.
+            var toward = Vector3.ProjectOnPlane(drone.ServicePoint - technicianPoint, _room.up);
+            _unit.transform.SetPositionAndRotation(technicianPoint, Quaternion.LookRotation(toward, _room.up));
+            _unit.Initialize(_director.WorldTimeline.Capacity);
+            _unit.BeginDispatch();
+            Physics.SyncTransforms();
             Assert.That(Physics.Linecast(_unit.AttackOrigin, drone.ServicePoint, _unit.GeometryMask,
                 QueryTriggerInteraction.Ignore), Is.True, "The direct route starts behind the bulkhead.");
             for (var n = 0; n < 1700 && !_unit.ServicePaid; ++n) Tick();
-            Assert.That(_unit.ServicePaid, Is.True, "A blocked direct line must not trap the technician on the wall.");
+            Assert.That(_unit.ServicePaid, Is.True, $"A blocked direct line must not trap the technician on the wall. Technician {_room.InverseTransformPoint(_unit.transform.position)}, state {_unit.State}, target {_unit.ServiceTarget}, wreck {_room.InverseTransformPoint(drone.ServicePoint)}, ready {drone.WreckSettled}.");
             Assert.That(drone.Health.Current, Is.EqualTo(Mathf.CeilToInt(drone.Health.Maximum * .5f)));
             Assert.That(drone.Body.enabled, Is.True);
             Assert.That(((ICombatDamageable)drone).RewardId, Is.EqualTo(id));
         }
 
-        [UnityTest]
+        [UnityTest, Category("ReclaimService")]
         public IEnumerator AuditRepairCanBeInterruptedThenRaisesTheSameDroneOnlyOnce()
         {
             yield return Travel(12, 0, AnnexDuty.Reclaim);

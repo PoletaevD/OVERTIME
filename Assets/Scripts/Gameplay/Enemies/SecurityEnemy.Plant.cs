@@ -17,6 +17,8 @@ namespace Overtime
         internal const float ServiceReplanDistance = 1.75f;
         internal const float ServiceShortRetry = .23f;
         internal const float PressSetupRetry = .24f;
+        private const float HealingReach = 8f;
+        private const float HealingPerSecond = 5f;
         private const float ServiceReach = 3.8f;
         private const float MountedWeldReach = 4.45f;
         private AnnexPlant _plant;
@@ -43,8 +45,9 @@ namespace Overtime
             internal int DeferredSlot;
             internal float RetryDelay;
             internal uint Weave;
+            internal Vector3Int HealingSlots; // stable encounter slots, one-based, included in rewind
+            internal float HealingScan;
             internal bool Spent;
-            internal bool Rebuild;
             internal AnnexMachineMotion Motion;
             internal Vector3 ServicePlanPoint;
             internal bool PressSetup;
@@ -430,23 +433,31 @@ namespace Overtime
             return false;
         }
 
+        private bool WoundedAlly(SecurityEnemy ally) =>
+            ally != null && ally != this && ally._encounter == _encounter && ally._encounterReady &&
+            !ally._deathCommitted && ally.Health.Alive && ally.Health.PreciseCurrent < ally.Health.Maximum;
+
         private bool EligibleService(SecurityEnemy other)
         {
-            if (other == null || other == this || !other._encounterReady || other._deathCommitted ||
+            if (WoundedAlly(other)) return true;
+            if (other == null || other == this || other._encounter != _encounter || !other._encounterReady || other._deathCommitted ||
                 other._plant != null || other.IsReturnToSender || other.Order != FieldOrder.Standard ||
                 other.Duty is not (AnnexDuty.None or AnnexDuty.Reader) ||
                 other.Kind is not (SecurityEnemyKind.Guard or SecurityEnemyKind.Drone or SecurityEnemyKind.Auditor))
                 return false;
-            if (other.Health.Alive) return other.Health.Current <= other.Health.Maximum * .4f;
-            return other.Kind == SecurityEnemyKind.Guard ? other._state.DeathTime >= .48f : other.WreckSettled;
+            if (other.Health.Alive) return false;
+            if (other.Kind == SecurityEnemyKind.Guard) return other._state.DeathTime >= .48f;
+            // A small wreck can fit where its rebuilt chassis cannot. Do not ignore
+            // living patients for an impossible weld; check again if scenery changes.
+            return other.WreckSettled && other.RecommissionVolumeClear(other.ServiceOrigin, other.ServiceRotation);
         }
 
         private int FindServiceTarget()
         {
             var wreck = -1;
-            var repair = -1;
+            var patient = -1;
             var nearestWreck = float.PositiveInfinity;
-            var nearestRepair = float.PositiveInfinity;
+            var nearestPatient = float.PositiveInfinity;
             for (var j = 0; j < _neighbors.Length; ++j)
             {
                 var ally = _neighbors[j];
@@ -455,18 +466,18 @@ namespace Overtime
                 // Keep all physical support/weld checks in the approach and channel.
                 var gap = Vector3.Distance(ally.ServicePoint, transform.position);
                 var cost = gap + (ally.Kind == SecurityEnemyKind.Guard ? 4f : 0f);
-                if (!ally.Health.Alive && cost < nearestWreck)
+                if (!ally.Health.Alive && !_state.Mill.Spent && cost < nearestWreck)
                 {
                     nearestWreck = cost;
                     wreck = j;
                 }
-                else if (ally.Health.Alive && cost < nearestRepair)
+                else if (ally.Health.Alive && cost < nearestPatient)
                 {
-                    nearestRepair = cost;
-                    repair = j;
+                    nearestPatient = cost;
+                    patient = j;
                 }
             }
-            return wreck >= 0 ? wreck : repair;
+            return wreck >= 0 ? wreck : patient;
         }
 
         private bool ClearRepair(SecurityEnemy ally) => ClearRepair(ally, AttackOrigin);
@@ -477,9 +488,56 @@ namespace Overtime
             // Fixed pedestals do not move to meet the technician. Let the weld bridge
             // the platform lip while still requiring the same unobstructed line for
             // preview, channel and completion as a floor wreck.
-            var reach = ally.Kind == SecurityEnemyKind.Auditor && !ally.Health.Alive ? MountedWeldReach : ServiceReach;
+            var reach = ally.Health.Alive ? HealingReach : ally.Kind == SecurityEnemyKind.Auditor ? MountedWeldReach : ServiceReach;
             return (at - origin).sqrMagnitude <= reach * reach &&
                 !Physics.Linecast(origin, at, _geometry, QueryTriggerInteraction.Ignore);
+        }
+
+        private bool CanHeal(SecurityEnemy ally)
+        {
+            return WoundedAlly(ally) && ClearRepair(ally);
+        }
+
+        private bool HealNearby(float step)
+        {
+            ref var mill = ref _state.Mill;
+            if (_neighbors == null || !_director.CanDamageWorld || _state.Cooldown > 0f) return false;
+            ref var slots = ref mill.HealingSlots;
+            for (var i = 0; i < 3; i++)
+                if (slots[i] != 0 && !CanHeal(_neighbors[slots[i] - 1])) slots[i] = 0;
+
+            mill.HealingScan -= step;
+            if (mill.HealingScan <= 0f)
+            {
+                mill.HealingScan = .16f;
+                for (var i = 0; i < 3; ++i)
+                {
+                    if (slots[i] != 0) continue;
+                    var nearest = float.PositiveInfinity;
+                    for (int j = 0; j < _neighbors.Length; ++j)
+                    {
+                        var id = j + 1;
+                        if (slots.x == id || slots.y == id || slots.z == id || !CanHeal(_neighbors[j])) continue;
+                        var distance = (_neighbors[j].ServicePoint - AttackOrigin).sqrMagnitude;
+                        if (distance >= nearest) continue;
+                        nearest = distance;
+                        slots[i] = id;
+                    }
+                    if (slots[i] == 0) break;
+                }
+            }
+
+            if (slots == Vector3Int.zero) return false;
+            for (var i = 0; i < 3; ++i)
+            {
+                if (slots[i] == 0) continue;
+                var hp = _neighbors[slots[i] - 1].Health;
+                hp.RestorePrecise(hp.PreciseCurrent + HealingPerSecond * step);
+            }
+            mill.Track = null;
+            mill.Motion = AnnexMachineMotion.Committed;
+            _state.State = SecurityEnemyState.Idle;
+            return true;
         }
 
         private void Service(Vector3 player, float step)
@@ -488,7 +546,7 @@ namespace Overtime
             var ally = ServiceTarget;
             if (_state.State == SecurityEnemyState.Aiming)
             {
-                if (!EligibleService(ally) || !ClearRepair(ally) || ally.Health.Alive == mill.Rebuild)
+                if (!EligibleService(ally) || ally.Health.Alive || !ClearRepair(ally))
                 {
                     RecoverPlant(2);
                     return;
@@ -508,7 +566,7 @@ namespace Overtime
                 return;
             }
 
-            if (mill.Spent || _state.Cooldown > 0f || _neighbors == null || !EligibleService(ally))
+            if (_state.Cooldown > 0f || _neighbors == null || !EligibleService(ally) || mill.Spent && !ally.Health.Alive)
             {
                 // Do not let Standby inherit a chase rail after a moving
                 // ally leaves service eligibility or is still falling.
@@ -529,15 +587,18 @@ namespace Overtime
                     return;
                 }
 
-                if (mill.Spent || _state.Cooldown > 0f || _neighbors == null || mill.ScanDelay > 0f)
+                // A settled wreck retains its old one-shot priority; living links never spend it.
+                if (_state.Cooldown <= 0f && _neighbors != null && mill.ScanDelay <= 0f)
                 {
-                    Standby(player, step);
+                    mill.ScanDelay = .15f;
+                    mill.Slot = FindServiceTarget() + 1;
+                }
+                if (mill.Slot == 0)
+                {
+                    if (!HealNearby(step)) Standby(player, step);
                     return;
                 }
-                mill.ScanDelay = .15f;
-                mill.Slot = FindServiceTarget() + 1;
                 ally = ServiceTarget;
-                if (ally == null) { Standby(player, step); return; }
                 mill.Track = null;
                 mill.SearchTime = 0f;
                 // This is a pathing watchdog, not a detection radius. A distant
@@ -545,6 +606,14 @@ namespace Overtime
                 mill.ServiceMisses = 0;
                 mill.SearchBudget = 11f + 2.4f * Vector3.Distance(transform.position, ally.ServicePoint) / ServiceBudgetReferenceSpeed;
                 _state.GuardReplan = 0f;
+            }
+
+            if (!ally.Health.Alive) mill.HealingSlots = default;
+            else if (HealNearby(step))
+            {
+                // Keep a useful nearby station, not the rail to a moving actor.
+                mill.SearchTime = 0f;
+                return;
             }
 
             mill.SearchTime += step;
@@ -561,13 +630,13 @@ namespace Overtime
                 DriveToService(ally, step);
                 return;
             }
+            if (ally.Health.Alive) return; // rescan imminent, already in service range
             var heading = Vector3.ProjectOnPlane(point - transform.position, transform.up);
             if (!FacePlant(heading, step) || !ClearRepair(ally)) return;
             _state.State = SecurityEnemyState.Aiming;
             _state.DirectionLocked = false;
             _state.PhaseRemaining = RepairSeconds;
             mill.Motion = AnnexMachineMotion.Windup;
-            mill.Rebuild = !ally.Health.Alive;
             _plant.Cue(0, _director.Mode);
             _plant.Mark(point, _director.Mode);
         }
@@ -763,27 +832,15 @@ namespace Overtime
         private void Standby(Vector3 player, float step)
         {
             _state.Mill.Motion = AnnexMachineMotion.Idle;
-            if (_director.HasLivingPlayer && (_state.SeesPlayer || (player - transform.position).sqrMagnitude < 9f * 9f))
+            if (_director.HasLivingPlayer && (player - transform.position).sqrMagnitude < 6f * 6f)
             {
                 FleePlayer(player, step);
                 return;
             }
 
-            if (_patrol.Length == 0)
-            {
-                _state.State = SecurityEnemyState.Idle;
-                return;
-            }
-
-            var stop = _patrol[_state.Waypoint].position;
-            if ((stop - transform.position).sqrMagnitude <= 5.3f && _state.Mill.Track == null)
-            {
-                _state.Waypoint = (_state.Waypoint + 1) % _patrol.Length;
-                _state.State = SecurityEnemyState.Idle;
-                return;
-            }
-
-            Approach(stop, step * .63f);
+            // On station: move for a service target or immediate pressure, not an idle patrol.
+            _state.Mill.Track = null;
+            _state.State = SecurityEnemyState.Idle;
         }
 
         private void FleePlayer(Vector3 player, float step)
@@ -878,25 +935,25 @@ namespace Overtime
             return (end - ally.ServicePoint).sqrMagnitude < delta.sqrMagnitude - 2f && ClearServiceRail(lane) ? lane : null;
         }
 
+        private bool RecommissionVolumeClear(Vector3 at, Quaternion facing)
+        {
+            if (Kind == SecurityEnemyKind.Auditor) return true; // original fixed pedestal
+            var body = (BoxCollider)_body;
+            return !Physics.CheckBox(at + facing * body.center, body.size * .5f - Vector3.one * .029f,
+                facing, _geometry, QueryTriggerInteraction.Ignore);
+        }
+
         private bool Recommission(SecurityEnemy ally)
         {
-            if (!_director.CanDamageWorld || _deathCommitted || !_health.Alive || !EligibleService(ally)) return false;
+            if (!_director.CanDamageWorld || _deathCommitted || !_health.Alive || !EligibleService(ally) || ally.Health.Alive) return false;
             var restored = Mathf.CeilToInt(ally.Health.Maximum * .5f);
-            if (ally.Health.Alive)
-            {
-                ally.Health.Restore(restored);
-                return true;
-            }
             // Same actor, same reward id, same health, same Supply.Source.
             // Never reopen the wave, roll another pickup or credit another kill.
             var at = ally.ServiceOrigin;
             var facing = ally.ServiceRotation;
             var body = (BoxCollider)ally._body;
             var center = at + facing * body.center;
-            // Auditor pedestals are authored into their mounting plane. Only
-            // recheck seats which can move; the mounted support was verified.
-            if ((ally.Kind != SecurityEnemyKind.Auditor && Physics.CheckBox(center, body.size * .5f - Vector3.one * .029f, facing,
-                    _geometry, QueryTriggerInteraction.Ignore)) ||
+            if (!ally.RecommissionVolumeClear(at, facing) ||
                 Vector3.Distance(_director.PlayerCapsule.ClosestPoint(center), center) < 1.12f) return false;
             foreach (var entity in _neighbors)
                 if (entity != ally && entity._encounterReady && entity.Health.Alive &&
@@ -921,7 +978,7 @@ namespace Overtime
         {
             _state.Mill.Flash = 1f;
             if (!_health.Alive) { _plant.Silence(); return; }
-            if (_state.State == SecurityEnemyState.Aiming && (weakPoint || !Press && damage >= 9))
+            if ((_state.State == SecurityEnemyState.Aiming || _state.Mill.HealingSlots != Vector3Int.zero) && (weakPoint || !Press && damage >= 9))
                 RecoverPlant(2);
         }
 
@@ -929,6 +986,7 @@ namespace Overtime
         {
             _state.DirectionLocked = false;
             _state.Mill.Slot = 0;
+            _state.Mill.HealingSlots = default;
             if (Press) _state.Mill.BackoffLeft = 1.15f;
             else _state.Mill.Track = null;
             _state.Mill.Motion = AnnexMachineMotion.Recovery;
