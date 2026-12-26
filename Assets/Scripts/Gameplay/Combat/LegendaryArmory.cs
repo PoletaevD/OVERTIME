@@ -34,7 +34,7 @@ namespace Overtime
             return source switch
             {
                 LegendaryAcquisition.FieldWeaponReward => !node.Room.IsQuiet && node.Reward != RoomReward.PremiumWeapon,
-                LegendaryAcquisition.VendingOffer => true, // VendingShop.Place separately proves a real valid site.
+                LegendaryAcquisition.VendingOffer => true, // VendingShop.Reserve separately proves a real valid site.
                 _ => false
             };
         }

@@ -88,11 +88,11 @@ namespace Overtime
         private static bool VendorRoom(RouteNode node,RoomRuntime room) =>
             node != null && node.Deck > 0 && node.Room != null &&
             node.Room.Category is not (RoomCategory.Entry or RoomCategory.Executor) &&
-            room != null && room.Encounter != null && room.Encounter.Boss == null &&
+            room != null && room.Encounter != null && node.Room.Id is not (DeadAirArena.RoomId or "annex-registrar") && room.Encounter.Boss == null &&
             room.Encounter.Registrar == null && room.Encounter.DeadAir == null;
 
         internal static bool Eligible(RouteNode node, RoomRuntime room, bool mandatory) =>
-            VendorRoom(node,room) && (mandatory || !node.Room.IsQuiet && room.Encounter.Enemies is { Length: > 0 });
+            VendorRoom(node,room) && (mandatory || !node.Room.IsQuiet && node.Room.Variants[node.Variant].Markers is { Length: > 0 });
 
         internal static bool EligibleDeluxePreview(RouteNode node,RoomRuntime room)
         {
@@ -160,8 +160,8 @@ namespace Overtime
             return shop;
         }
 
-        internal static VendingShop Place(RoomRuntime room, RouteNode node, SectorRoute route, TemporalDirector director,
-            EncounterLoot loot, WeaponDefinition[] weapons, bool mandatory)
+        internal static VendingShop Reserve(RoomRuntime room, RouteNode node, SectorRoute route, TemporalDirector director,
+            WeaponDefinition[] weapons, bool mandatory)
         {
             if (!Eligible(node,room,mandatory)) return null;
             if (node.Reward==RoomReward.DeluxeVending)
@@ -197,7 +197,7 @@ namespace Overtime
             }
             var shop=BuildCabinet(room,node,model,normalizeFront,site,false);
             shop.Stock(node,route.Progression,prices,stockSeed,guns,perk);
-            return shop.AttachRoom(room,node,route,director,loot);
+            return shop;
         }
 
         private static VendingShop BuildCabinet(RoomRuntime room,RouteNode node,GameObject model,Quaternion normalizeFront,

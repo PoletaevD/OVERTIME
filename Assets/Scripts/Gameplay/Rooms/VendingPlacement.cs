@@ -118,40 +118,22 @@ namespace Overtime
             var sideStart = rng.Next(2);
             if (mandatory)
             {
-                // Both authored preceding halls have a standard arrival lane.
-                // Reserve its shoulder before the ordinary optional wall scan.
-                // Later points are deterministic alternates when that shoulder
-                // already contains real cover, a run prop or a spawn.
-                for (var depth = 0; depth < 11; depth++)
-                for (var sideIndex = 0; sideIndex < 2; sideIndex++)
-                {
-                    var sign = ((sideIndex + sideStart) & 1) == 0 ? -1f : 1f;
-                    var z = arrival.z + 1.65f + depth * .53f;
-                    if (z >= exitLocal.z - 3.4f) continue;
-                    var clearance = room.SocketOpening.x * .5f + Width * .5f + .38f;
-                    for (var setback = 0; setback < 4; setback++)
-                    {
-                        var shoulder = frame.TransformPoint(new Vector3(arrival.x + sign * (clearance + setback * .62f), 0f, z));
-                        if (Fit(room, node, graph, shoulder, frame.right * -sign, dispenseOffset, interactionOffset,
-                                standingEye, out site, deluxe)) return true;
-                    }
-                    if (NearWall(room, graph, node, limit, sign, z, dispenseOffset, interactionOffset, standingEye,
-                            out site, deluxe)) return true;
-                }
-                // Same near-entry band, same approved aperture and physical cabinet.
-                // Change only facing and the legal shape of its four fall zones.
-                graph = new WalkMap(frame, proof, entry, exit, certifyEndpoints:true,body:proofBody);
-                return graph.Ready && SearchMandatoryShoulder(room,node,graph,limit,arrival,exitLocal,
-                    sideStart,dispenseOffset,interactionOffset,standingEye,deluxe,out site);
+                // Preserve the guaranteed entrance-side location, but only on a real wall.
+                var start = arrival.z + 1.65f;
+                var end = Mathf.Min(exitLocal.z - 3.4f, arrival.z + 6.95f);
+                if (SearchWalls(room, node, graph, limit, start, end, sideStart,
+                    dispenseOffset, interactionOffset, standingEye, deluxe, out site)) return true;
+                // A furnished entrance can be entirely occupied. Preserve the mandatory
+                // shop by proving a wall further into the same room, not by using the aisle.
+                graph=new WalkMap(frame,proof,entry,exit,certifyEndpoints:true,body:proofBody);
+                return graph.Ready && SearchWalls(room,node,graph,limit,start,exitLocal.z-1.85f,sideStart,
+                    dispenseOffset,interactionOffset,standingEye,deluxe,out site);
             }
 
-            if (last - first < 3f)
-                return deluxe && SearchDeluxeAlcove(room, node, graph, limit, arrival, exitLocal, sideStart,
-                    dispenseOffset, interactionOffset, standingEye, out site);
             var sampleStart = rng.Next(7);
             var foundOpen = false;
             var open = default(Site);
-            for (var index = 0; index < 14; index++)
+            for (var index = 0; index < 14 && last - first >= 3f; index++)
             {
                 var sign = ((index + sideStart) & 1) == 0 ? -1f : 1f;
                 var z = Mathf.Lerp(first, last, (((sampleStart + index / 2 * 3) % 7) + .5f) / 7f);
@@ -175,39 +157,9 @@ namespace Overtime
                 site = open;
                 return true;
             }
-            return deluxe && SearchDeluxeAlcove(room, node, graph, limit, arrival, exitLocal, sideStart,
-                dispenseOffset, interactionOffset, standingEye, out site);
-        }
-
-        private static bool SearchMandatoryShoulder(RoomRuntime room,RouteNode node,WalkMap graph,Bounds bounds,
-            Vector3 arrival,Vector3 exit,int sideStart,Vector3 dispense,Vector3 interaction,float eye,
-            bool deluxe,out Site site)
-        {
-            site=default;
-            var frame=room.transform;
-            // Do not widen the user-visible maximum from the previous authored
-            // shoulder scan; candidates stay within the last room and beside
-            // the entry, not somewhere in a corridor or a later room.
-            var clearance=room.SocketOpening.x*.5f+Width*.5f+.38f;
-            var end=Mathf.Min(exit.z-3.4f,arrival.z+6.95f);
-            for (var depth=arrival.z+1.65f;depth<=end;depth+=.44f)
-            for (var side=0;side<2;side++)
-            {
-                var sign=((side+sideStart)&1)==0?-1f:1f;
-                for (var i=0;i<6;i++)
-                {
-                    var x=arrival.x+sign*(clearance+i*.47f);
-                    if (x<bounds.min.x+.50f || x>bounds.max.x-.50f) continue;
-                    var point=frame.TransformPoint(new Vector3(x,0f,depth));
-                    // Face into the certified side bay or along it. Reserve
-                    // exit and intake aperture at the same stock widths.
-                    if (Fit(room,node,graph,point,-sign*frame.right,dispense,interaction,eye,out site,deluxe,true) ||
-                        Fit(room,node,graph,point,frame.forward,dispense,interaction,eye,out site,deluxe,true) ||
-                        Fit(room,node,graph,point,-frame.forward,dispense,interaction,eye,out site,deluxe,true))
-                        return true;
-                }
-            }
-            return false;
+            return SearchWalls(room,node,graph,limit,Mathf.Max(limit.min.z + .42f, arrival.z + 1.65f),
+                Mathf.Min(limit.max.z - .48f, exitLocal.z - 1.85f),sideStart,
+                dispenseOffset,interactionOffset,standingEye,deluxe,out site);
         }
 
         // Re-run the exact same support, standing, LOS, route and launch checks after
@@ -231,46 +183,41 @@ namespace Overtime
                 interaction,body.Eye,out site,deluxe,true);
         }
 
-        private static bool SearchDeluxeAlcove(RoomRuntime room, RouteNode node, WalkMap graph, Bounds bounds,
-            Vector3 arrival, Vector3 exit, int sideStart, Vector3 offset, Vector3 interactionOffset, float standingEye, out Site site)
+        private static bool SearchWalls(RoomRuntime room,RouteNode node,WalkMap graph,Bounds bounds,
+            float start,float end,int sideStart,Vector3 dispense,Vector3 interaction,float eye,bool deluxe,out Site site)
         {
-            site = default;
-            var frame = room.transform;
-            // Department interiors can have unusually short wall runs or
-            // open plan furniture bays. Try the inward-facing perimeter,
-            // then real freestanding side shoulders. Never sweep into a
-            // doorway or relax collision, spawn, support and route proof.
-            var start = Mathf.Max(bounds.min.z + .42f, arrival.z + 1.65f);
-            var end = Mathf.Min(bounds.max.z - .48f, exit.z - 1.85f);
-            if (end < start) return false;
-            for (var z = start; z <= end; z += .58f)
-            for (var index = 0; index < 2; index++)
+            site=default;
+            for(var z=start;z<=end;z+=.52f)
+            for(var index=0;index<2;index++)
             {
-                var sign = ((index + sideStart) & 1) == 0 ? -1f : 1f;
-                if (NearWall(room, graph, node, bounds, sign, z, offset, interactionOffset, standingEye, out site, true)) return true;
+                var sign=((index+sideStart)&1)==0?-1f:1f;
+                if(NearWall(room,graph,node,bounds,sign,z,dispense,interaction,eye,out site,deluxe,true))return true;
             }
-
-            var xMin = bounds.min.x + .50f;
-            var xMax = bounds.max.x - .50f;
-            var lanes = Mathf.Clamp(Mathf.CeilToInt((xMax - xMin) / .64f), 1, 21);
-            for (var z = start; z <= end; z += .69f)
-            for (var x = 0; x <= lanes; x++)
+            // A department footprint can recess from the rectangular combat-zone bounds.
+            // Sample its actual walls, including those perpendicular to the entrance.
+            var f=room.transform;
+            for(var z=start;z<=end;z+=.66f)
+            for(var x=bounds.min.x+.5f;x<bounds.max.x;x+=.78f)
             {
-                var localX = Mathf.Lerp(xMin, xMax, (sideStart == 0 ? x : lanes - x) / (float)lanes);
-                var doorShoulder = room.SocketOpening.x * .5f + Width * .5f + .23f;
-                if ((z < arrival.z + 3.6f && Mathf.Abs(localX - arrival.x) < doorShoulder) ||
-                    (z > exit.z - 3.6f && Mathf.Abs(localX - exit.x) < doorShoulder)) continue;
-                var freestanding = frame.TransformPoint(new Vector3(localX, 0f, z));
-                var facing = localX < bounds.center.x ? frame.right : -frame.right;
-                if (Fit(room, node, graph, freestanding, facing, offset, interactionOffset, standingEye, out site, true) ||
-                    Fit(room, node, graph, freestanding, frame.forward, offset, interactionOffset, standingEye, out site, true) ||
-                    Fit(room, node, graph, freestanding, -frame.forward, offset, interactionOffset, standingEye, out site, true)) return true;
+                var from=f.TransformPoint(new Vector3(x,.97f,z));
+                for(var axis=0;axis<4;axis++)
+                {
+                    var side=axis<2 ? f.right : f.forward;
+                    if(((axis+sideStart)&1)!=0)side=-side;
+                    if(!Physics.Raycast(from,side,out var hit,1.8f,Solid,QueryTriggerInteraction.Ignore) ||
+                        Vector3.Dot(-side,hit.normal)<.85f)continue;
+                    var point=hit.point+hit.normal*(Depth*.5f+.094f);
+                    var depth=f.InverseTransformPoint(point).z;
+                    if(depth<start-.15f || depth>end+.15f)continue;
+                    if(Fit(room,node,graph,point,Vector3.ProjectOnPlane(hit.normal,f.up).normalized,
+                        dispense,interaction,eye,out site,deluxe,true))return true;
+                }
             }
             return false;
         }
 
         private static bool NearWall(RoomRuntime room, WalkMap graph, RouteNode node, Bounds bounds,
-            float sign, float depth, Vector3 dispenseOffset, Vector3 interactionOffset, float standingEye, out Site site, bool deluxe)
+            float sign, float depth, Vector3 dispenseOffset, Vector3 interactionOffset, float standingEye, out Site site, bool deluxe, bool flexibleBay=false)
         {
             site = default;
             var frame = room.transform;
@@ -283,7 +230,7 @@ namespace Overtime
             var point = panel.point + forward * (Depth * .5f + .094f);
             if (Mathf.Abs(frame.InverseTransformPoint(point).x - bounds.center.x) < Mathf.Max(2.4f, bounds.extents.x * .60f))
                 return false;
-            return Fit(room, node, graph, point, forward, dispenseOffset, interactionOffset, standingEye, out site, deluxe);
+            return Fit(room, node, graph, point, forward, dispenseOffset, interactionOffset, standingEye, out site, deluxe, flexibleBay);
         }
 
         private static bool Fit(RoomRuntime room, RouteNode node, WalkMap graph, Vector3 point, Vector3 forward,
@@ -292,8 +239,22 @@ namespace Overtime
             site = default;
             var frame = room.transform;
             if (!TryFloor(frame, point, out var floor)) return false;
+            var shoulder=room.SocketOpening.x*.5f+Width*.5f+.23f;
+            var intake=frame.InverseTransformVector(floor-room.Entry.position);
+            var exit=frame.InverseTransformVector(floor-room.Exit.position);
+            if ((intake.z<3.6f && Mathf.Abs(intake.x)<shoulder) ||
+                (exit.z>-3.6f && Mathf.Abs(exit.x)<shoulder)) return false;
             var rotation = Quaternion.LookRotation(forward, frame.up);
             var right = rotation * Vector3.right;
+            // Check both rear edges at two heights: a desk, narrow trim, unfitted
+            // neighbour, moving door or the temporary arrival seal is not a wall.
+            for(var corner=0;corner<4;corner++)
+            {
+                var origin=floor+right*((corner&1)==0?-Width*.4f:Width*.4f)+
+                    frame.up*((corner&2)==0?Height*.28f:Height*.85f);
+                if(!Physics.Raycast(origin,-forward,out var backing,Depth*.5f+.20f,Solid,QueryTriggerInteraction.Ignore) ||
+                    Vector3.Dot(backing.normal,forward)<.85f || !IsRoomWall(backing,frame,node.Interior?.Plan))return false;
+            }
             if (Physics.CheckBox(floor + frame.up * (Height * .5f + .045f),
                     new Vector3(Width * .5f + .025f, Height * .5f - .035f, Depth * .5f + .02f),
                     rotation, Solid, QueryTriggerInteraction.Ignore)) return false;
@@ -336,6 +297,25 @@ namespace Overtime
             if (flexible.Length < 4) return false;
             site = new Site(floor, forward, approach, flexible[0], flexible[1], flexible[2], flexible[3], flexible[4..]);
             return true;
+        }
+
+        private static bool IsRoomWall(RaycastHit hit,Transform room,DepartmentPlan plan)
+        {
+            var t=hit.collider.transform;
+            if(!t.IsChildOf(room))return false;
+            if(t.name=="Solid department envelope" && plan!=null)
+            {
+                // Props share the wall collider host. Only accept a real cell boundary
+                // with a closed partition or the outside of the department behind it.
+                var front=room.InverseTransformPoint(hit.point+hit.normal*.30f);
+                var rear=room.InverseTransformPoint(hit.point-hit.normal*.30f);
+                var a=plan.At(front.x,front.z);
+                var b=plan.At(rear.x,rear.z);
+                return a!=b && plan.Inside(a) && !plan.IsOpen(a,b);
+            }
+            if(t.name=="Retained load wall")return true;
+            return t.parent!=null && t.parent.parent==room && t.parent.name=="Architecture" &&
+                t.name.IndexOf("wall",StringComparison.OrdinalIgnoreCase)>=0;
         }
 
         private static bool TryOrdinaryPads(Transform frame, WalkMap graph, Vector3 floor, Quaternion rotation,

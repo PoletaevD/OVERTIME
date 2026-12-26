@@ -729,6 +729,10 @@ namespace Overtime
                 {
                     DiscardUnchosenCertification();
                     _stagedRoom=BuildSeamlessDestination(_next,placement);
+                    _certifiedForInstall=_stagedRoom;
+                    _certifiedFractures=MeridianFracture.AddTo(System.Array.Empty<TemporalActor>(),_stagedRoom,_next,_director);
+                    _certifiedSupply=VendingShop.Reserve(_stagedRoom,_next,this,_director,_lootDefinitions,
+                        VendingShop.IsBossAntecedent(Plan,RoomIndex+1));
                 }
                 _stagedRoom.SetArrivalSeal(false);
                 Physics.SyncTransforms();
@@ -838,9 +842,9 @@ namespace Overtime
         {
             if (_campaign != null && _wallCrawlerPoolPrefab == null)
                 _wallCrawlerPoolPrefab = WallCrawlerRoster.FindCampaignPrefab(_library);
-            var cabinet=_certifiedForInstall==_activeRoom?_certifiedSupply:null;
+            var reserved=_certifiedForInstall==_activeRoom;
             var actors=_activeRoom.Prepare(node,_director,_enemyProjectiles,_progression.Seed,_wallCrawlerPoolPrefab);
-            if(_certifiedForInstall==_activeRoom && _certifiedFractures!=null)
+            if(reserved && _certifiedFractures!=null)
             {
                 // Keep the already certified shell and real cabinet. Initial enemy deployment
                 // and subsequent destruction now see those solids on the final room clone.
@@ -855,8 +859,10 @@ namespace Overtime
                 _loot = _activeRoom.gameObject.AddComponent<EncounterLoot>();
                 _loot.Prepare(_activeRoom, node, _progression.Seed, this, _director, _pickupModels);
                 var mandatorySupply = VendingShop.IsBossAntecedent(Plan, RoomIndex);
-                _vending=cabinet!=null ? cabinet.AttachRoom(_activeRoom,node,this,_director,_loot)
-                    : VendingShop.Place(_activeRoom,node,this,_director,_loot,_lootDefinitions,mandatorySupply);
+                // A staged room already rolled once, including a legitimate no-shop result.
+                var cabinet=reserved ? _certifiedSupply
+                    : VendingShop.Reserve(_activeRoom,node,this,_director,_lootDefinitions,mandatorySupply);
+                _vending=cabinet?.AttachRoom(_activeRoom,node,this,_director,_loot);
                 _certifiedForInstall=null;
                 _certifiedSupply=null;
                 _certifiedFractures=null;

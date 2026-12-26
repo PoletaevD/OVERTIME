@@ -75,6 +75,140 @@ namespace Overtime.Tests
         [UnityTest]
         public IEnumerator QuietBossAntecedentStillHasOnePhysicalEntryFixture() => MandatoryAt(16);
 
+        [UnityTest]
+        public IEnumerator SecurityShopExistsAgainstWallWhilePlayerIsStillInPassage() =>
+            ApproachShop(MeridianCampaign.SecurityLength - 2);
+
+        [UnityTest]
+        public IEnumerator AnnexShopExistsAgainstWallWhilePlayerIsStillInPassage() =>
+            ApproachShop(_route.Plan.Count - 2);
+
+        [UnityTest]
+        public IEnumerator NaturallyRolledDepartmentShopUsesTheSameWallAndStockOnRevisit()
+        {
+            // Fixed production campaign seed, not a boosted room chance.
+            yield return RestartWithSeed(41);
+            var chance=Resources.Load<VendingPriceTable>(VendingPriceTable.ResourcePath).RoomChance;
+            for(var depth=2;depth<_route.Plan.Count-1;depth++)
+            {
+                if(VendingShop.IsBossAntecedent(_route.Plan,depth))continue;
+                var options=_route.Plan.At(depth);
+                for(var branch=0;branch<options.Count;branch++)
+                {
+                    var n=options[branch];
+                    if(n.Interior==null || n.Room.IsQuiet || n.Room.Category==RoomCategory.Executor ||
+                        n.Reward==RoomReward.DeluxeVending || n.Room.Variants[n.Variant].Markers.Length==0)continue;
+                    var rng=new System.Random(unchecked(41*13007 ^ n.Id*7349 ^ n.Variant*4651 ^ 0x56454E44));
+                    if(rng.NextDouble()>=chance)continue;
+                    yield return ApproachShop(depth,branch);
+                    var shop=_route.ActiveRoom.GetComponentInChildren<VendingShop>();
+                    var local=shop.transform.localPosition;
+                    var first=shop.GetRow(0).Weapon.InstanceId;
+                    Assert.That(_route.DebugRestartRoom(),Is.True);
+                    var deadline=Time.realtimeSinceStartup+15f;
+                    while(_route.Transferring && Time.realtimeSinceStartup<deadline)yield return null;
+                    Assert.That(_route.Transferring,Is.False);
+                    var again=_route.ActiveRoom.GetComponentInChildren<VendingShop>();
+                    Assert.That(again,Is.Not.Null);
+                    Assert.That(Vector3.Distance(local,again.transform.localPosition),Is.LessThan(.02f));
+                    Assert.That(again.GetRow(0).Weapon.InstanceId,Is.EqualTo(first));
+                    yield break;
+                }
+            }
+            Assert.Fail("This fixture must exercise a naturally rolled, non-guaranteed generated room.");
+        }
+
+        [UnityTest]
+        public IEnumerator AdvertisedDeluxeShopIsTheSameWallFixtureBeforeAndAfterEntry()
+        {
+            var contracts=System.Environment.GetEnvironmentVariable("OVERTIME_ROOM_CONTRACTS");
+            var risk=System.Environment.GetEnvironmentVariable("OVERTIME_RISK_DOORS");
+            try
+            {
+                System.Environment.SetEnvironmentVariable("OVERTIME_ROOM_CONTRACTS","1");
+                System.Environment.SetEnvironmentVariable("OVERTIME_RISK_DOORS",null);
+                yield return RestartWithSeed(26);
+                Assert.That(_route.Plan.At(2)[0].Reward, Is.EqualTo(RoomReward.DeluxeVending));
+                yield return ApproachShop(2);
+                Assert.That(_route.ActiveRoom.GetComponentInChildren<VendingShop>().Deluxe,Is.True);
+            }
+            finally
+            {
+                System.Environment.SetEnvironmentVariable("OVERTIME_ROOM_CONTRACTS",contracts);
+                System.Environment.SetEnvironmentVariable("OVERTIME_RISK_DOORS",risk);
+            }
+        }
+
+        private IEnumerator RestartWithSeed(int seed)
+        {
+            _route.Progression.DebugRestartWithSeed(seed);
+            var old = _route;
+            for (var limit=Time.realtimeSinceStartup+20f; old && Time.realtimeSinceStartup<limit;) yield return null;
+            yield return null;
+            _route=Object.FindAnyObjectByType<SectorRoute>();
+            _player=Object.FindAnyObjectByType<PlaygroundPlayer>();
+            _director=Object.FindAnyObjectByType<TemporalDirector>();
+            _player.enabled=false;
+            Assert.That(_route.Progression.Seed,Is.EqualTo(seed));
+        }
+
+        private IEnumerator ApproachShop(int destination,int branch=0)
+        {
+            Assert.That(_route.DebugTravelCampaign(destination - 1, 0), Is.True);
+            var until = Time.realtimeSinceStartup + 15f;
+            while (_route.Transferring && Time.realtimeSinceStartup < until) yield return null;
+            var previous = _route.ActiveRoom;
+            var center = previous.Encounter.CombatZone.bounds.center;
+            center.y = previous.Entry.position.y;
+            _player.PlaceAt(center, previous.Entry.rotation);
+            _director.Advance(.05d, default);
+            if (_route.Current.State == EncounterState.Active) Assert.That(_route.DebugClearRoom(), Is.True);
+            if (_director.RewardSelection) _route.ConfirmUpgrade(0);
+            var passage = _route.Passage;
+            Assert.That(passage, Is.Not.Null);
+            _player.PlaceAt(passage.CrossingPoint(branch), previous.Exit.rotation);
+            for (var i = 0; i < 5; i++)
+            {
+                if (_director.RewardSelection) _route.ConfirmUpgrade(0);
+                _director.Advance(.04d, default);
+            }
+            Assert.That(passage.Selected, Is.EqualTo(branch));
+            Assert.That(_route.ActiveRoom, Is.SameAs(previous));
+            var shops = System.Array.FindAll(_route.GetComponentsInChildren<VendingShop>(),
+                s => !s.transform.IsChildOf(previous.transform));
+            Assert.That(shops, Has.Length.EqualTo(1), "There must already be a real cabinet beyond the threshold.");
+            var shop = shops[0];
+            Assert.That(shop.GetComponent<BoxCollider>().enabled, Is.True);
+            Assert.That(shop.GetComponentInChildren<MeshRenderer>().enabled, Is.True);
+            var destinationRoom = shop.GetComponentInParent<RoomRuntime>();
+            Assert.That(destinationRoom.HasEntered(_player.transform.position), Is.False);
+            for (var side = -1; side <= 1; side += 2)
+            {
+                var back = shop.transform.TransformPoint(new Vector3(side * VendingPlacement.Width * .4f,
+                    VendingPlacement.Height * .8f, -VendingPlacement.Depth * .5f - .005f));
+                Assert.That(Physics.Raycast(back, -shop.transform.forward, out var panel, .22f,
+                    VendingPlacement.Solid, QueryTriggerInteraction.Ignore), Is.True, "Both rear corners must have a wall.");
+                Assert.That(panel.collider.transform.IsChildOf(destinationRoom.transform), Is.True);
+                Assert.That(Vector3.Dot(panel.normal, shop.transform.forward), Is.GreaterThan(.85f));
+            }
+            var end = passage.DestinationSocket(branch);
+            _player.PlaceAt(end.position + end.rotation * new Vector3(0f, .89f, 4.45f), end.rotation);
+            _director.Advance(.05d, default);
+            Assert.That(_route.ActiveRoom, Is.SameAs(destinationRoom));
+            Assert.That(destinationRoom.GetComponentsInChildren<VendingShop>(), Is.EqualTo(new[]{ shop }));
+            Assert.That(shop.Count, Is.GreaterThanOrEqualTo(5));
+            // The cleared quiet Annex hall disables rewind by design; combat rooms allow it.
+            if (_route.CurrentNode.Room.IsQuiet) yield break;
+            for(var i=0;i<8;i++)_director.Advance(.05d,default);
+            var before=_director.WorldTimeline.Cursor;
+            var selection=new TemporalSelection();
+            selection.Press(TemporalMode.Reset);
+            _director.Advance(.05d,new TemporalInput(default,default,false,false,false,selection));
+            Assert.That(_director.WorldTimeline.Cursor,Is.LessThan(before));
+            _director.Advance(.05d,default);
+            Assert.That(destinationRoom.GetComponentsInChildren<VendingShop>(), Is.EqualTo(new[]{ shop }));
+        }
+
         private IEnumerator MandatoryAt(int depth)
         {
             Assert.That(_route.DebugTravelCampaign(depth, 0), Is.True);
