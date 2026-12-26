@@ -15,6 +15,9 @@ namespace Overtime
             internal VendingEjection Ejection;
             internal int? RewardGroup;
             internal long? ClockOutAward;
+#if UNITY_EDITOR
+            internal bool ConsolePickup;
+#endif
         }
 
         private static readonly int s_color = Shader.PropertyToID("_BaseColor");
@@ -71,6 +74,9 @@ namespace Overtime
                 // Only the active clock-out parcel opts into interaction after the final fight.
                 // Stock final boss weapons do not become globally collectable here.
                 var eligible = safe || (collect && clockOutAward.HasValue && drop.ClockOutAward == clockOutAward);
+#if UNITY_EDITOR
+                eligible |= drop.ConsolePickup && collect && _director.Mode == TemporalMode.Normal;
+#endif
                 if (eligible)
                 {
                     Animate(drop.Model, player.ReducedMotion);
@@ -124,7 +130,14 @@ namespace Overtime
 
                 if (previous != null)
                 {
-                    AddGun(previous, position, player.ReducedMotion);
+                    var replacement = AddGun(previous, position, player.ReducedMotion);
+#if UNITY_EDITOR
+                    if (hover.ConsolePickup)
+                    {
+                        replacement.ConsolePickup = true;
+                        replacement.Model.transform.up = hover.Model.transform.up;
+                    }
+#endif
                 }
 
                 _hover = null;
@@ -146,18 +159,45 @@ namespace Overtime
             model.transform.DOScale(0f, 0.18f).SetEase(Ease.InBack).SetUpdate(true).SetLink(model).OnComplete(() => Destroy(model));
         }
 
-        private void AddGun(WeaponInstance instance, Vector3 position, bool reduced, int? rewardGroup = null,
+        private GunDrop AddGun(WeaponInstance instance, Vector3 position, bool reduced, int? rewardGroup = null,
             long? clockOutAward = null)
         {
             var model = BuildGun(instance, position, reduced);
-            _guns.Add(new GunDrop
+            var drop = new GunDrop
             {
                 Instance = instance,
                 Model = model,
                 Flux = model.GetComponentInChildren<WeaponAffixVfx>(true),
                 RewardGroup = rewardGroup, ClockOutAward = clockOutAward
-            });
+            };
+            _guns.Add(drop);
+            return drop;
         }
+
+#if UNITY_EDITOR
+        internal bool DebugSpawnConsolePickup(PlaygroundPlayer player, WeaponInstance instance)
+        {
+            var aim = player.AimRay;
+            var up = player.Motor.Up;
+            var heading = Vector3.ProjectOnPlane(player.CameraRig.Heading, up).normalized;
+            if (heading == Vector3.zero) return false;
+            Physics.SyncTransforms();
+            for (var index = 0; index < 2; index++)
+            {
+                var probe = aim.origin + heading * (1.8f - .6f * index);
+                if (!TryRewardSocket(probe, up, aim.origin, true, out var point, _room.transform))
+                    continue;
+                if (_room.TryGetComponent<DepartmentRoom>(out var generated) && !generated.ContainsFootprint(point))
+                    continue;
+                var drop = AddGun(instance, point, player.ReducedMotion);
+                drop.Model.transform.up = up;
+                drop.ConsolePickup = true;
+                return true;
+            }
+
+            return false;
+        }
+#endif
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         internal void DebugSpawnWeapon(WeaponInstance instance, Vector3 position, bool reduced)

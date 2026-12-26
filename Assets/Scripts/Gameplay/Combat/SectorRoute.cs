@@ -983,6 +983,19 @@ namespace Overtime
         }
 
 #if UNITY_EDITOR
+        internal WeaponDefinition[] DebugLegendaryWeapons => System.Array.FindAll(
+            _lootDefinitions ?? System.Array.Empty<WeaponDefinition>(),
+            definition => definition != null && LegendaryArmory.SignatureOf(definition.Id) != WeaponSignature.None);
+
+        internal bool DebugSpawnLegendary(WeaponDefinition definition, int seed)
+        {
+            if (_loot == null || Weapon.HasBeatGun) return false;
+            var instance = _lootRoll.Create(new System.Random(seed), _debugLootId + 1, definition, WeaponRarity.Legendary);
+            if (!_loot.DebugSpawnConsolePickup(_player, instance)) return false;
+            _debugLootId++;
+            return true;
+        }
+
         internal bool DebugTravelCrossfire()
         {
             if (!CanDebugTravel() || _campaign == null || Orientation != null || _director.Mode != TemporalMode.Normal)

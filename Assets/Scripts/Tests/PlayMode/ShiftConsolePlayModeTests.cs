@@ -4,6 +4,8 @@ using System.Collections;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -88,6 +90,113 @@ namespace Overtime.Tests
             yield return WaitForArrival();
             Assert.That(_route.Current.Registrar, Is.Not.Null);
             Assert.That(_route.Current.DeadAir, Is.Null);
+        }
+
+        [Test]
+        public void LegendaryCommandListsAndSpawnsEveryLegendaryWithoutEquipping()
+        {
+            var room = _route.ActiveRoom.transform;
+            var weapon = _route.Weapon;
+            var first = weapon.Instance(0);
+            var second = weapon.Instance(1);
+            var list = _execute("legendary");
+            var count = room.childCount;
+            var legendaryCount = 0;
+
+            foreach (WeaponId id in Enum.GetValues(typeof(WeaponId)))
+            {
+                var signature = LegendaryArmory.SignatureOf(id);
+                if (signature == WeaponSignature.None) continue;
+                legendaryCount++;
+                StringAssert.Contains(id.ToString(), list);
+                StringAssert.Contains(LegendaryArmory.Name(signature), list);
+                StringAssert.Contains("Pickup", _execute($"legendary {id}"));
+            }
+
+            Assert.That(legendaryCount, Is.Positive);
+            Assert.That(room.childCount - count, Is.EqualTo(legendaryCount));
+            Assert.That(weapon.Instance(0), Is.SameAs(first));
+            Assert.That(weapon.Instance(1), Is.SameAs(second));
+            count = room.childCount;
+            StringAssert.Contains("Unknown legendary", _execute("legendary not-a-weapon"));
+            StringAssert.Contains("Unknown legendary", _execute("legendary 1"));
+            Assert.That(room.childCount, Is.EqualTo(count));
+        }
+
+        [Test]
+        public void LegendaryCommandCreatesAVisiblePickupThePlayerCanCollect()
+        {
+            var player = _director.ControlledPlayer;
+            var room = _route.ActiveRoom.transform;
+            var weapon = _route.Weapon;
+            StringAssert.Contains("Equipped", _execute("equip Severance Epic ReflexSight"));
+            var slot = weapon.ActiveSlot;
+            var previous = weapon.Instance(slot);
+            Assert.That(previous.Definition.Id, Is.EqualTo(WeaponId.Severance));
+            Assert.That(previous.Optic, Is.EqualTo(WeaponModCatalog.Optic(WeaponModifier.ReflexSight)));
+            Assert.That(_route.InPassage, Is.False);
+            StringAssert.Contains("Pickup", _execute("LEGENDARY termination"));
+            Assert.That(weapon.Instance(slot), Is.SameAs(previous));
+            var model = room.GetChild(room.childCount - 1);
+            Assert.That(model.GetComponentInChildren<Renderer>(), Is.Not.Null);
+            Assert.That(Vector3.Dot(player.CameraRig.Heading, model.position - player.AimRay.origin), Is.GreaterThan(.9f));
+            var direction = (model.position - player.AimRay.origin).normalized;
+            var yaw = Vector3.SignedAngle(player.CameraRig.Heading, Vector3.ProjectOnPlane(direction, Vector3.up), Vector3.up);
+            var pitch = Mathf.Asin(direction.y) * Mathf.Rad2Deg + player.CameraRig.Pitch;
+            player.CameraRig.Look(new Vector2(yaw, pitch) / .105f);
+            _director.Advance(0d, default);
+            var pickup = _route.HoveredWeapon;
+            Assert.That(pickup, Is.Not.Null);
+            Assert.That(pickup.Definition.Id, Is.EqualTo(WeaponId.Termination));
+            Assert.That(pickup.Rarity, Is.EqualTo(WeaponRarity.Legendary));
+            Assert.That(pickup.Signature, Is.EqualTo(WeaponSignature.Backdraft));
+
+            using var keyboard = new SyntheticKeyboard();
+            var input = player.Input;
+            input.SendMessage("OnApplicationFocus", true);
+            input.SetRewardSelection(false);
+            input.ClearCombatCommands();
+            InputSystem.QueueStateEvent(keyboard.Device, new KeyboardState(Key.E));
+            InputSystem.Update();
+            Assert.That(input.InteractPressed, Is.True);
+            _director.Advance(TemporalTimeline.TickDuration,
+                new TemporalInput(default, default, false, false, false, default, interactPressed: input.InteractPressed));
+            Assert.That(weapon.Instance(slot), Is.SameAs(pickup));
+            Assert.That(model.gameObject.activeSelf, Is.False);
+            Assert.That(_director.PlayerTimeline.Count, Is.EqualTo(1));
+            _director.Advance(0d, default);
+            Assert.That(_route.HoveredWeapon, Is.SameAs(previous));
+        }
+
+        [Test]
+        public void LegendaryCommandDoesNotPlacePickupThroughAWall()
+        {
+            var player = _director.ControlledPlayer;
+            var room = _route.ActiveRoom.transform;
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.transform.SetParent(room);
+            wall.transform.SetPositionAndRotation(player.AimRay.origin + player.CameraRig.Heading * .85f,
+                Quaternion.LookRotation(player.CameraRig.Heading));
+            wall.transform.localScale = new Vector3(3f, 4f, .15f);
+            try
+            {
+                StringAssert.Contains("No clear pickup spot", _execute("legendary Severance"));
+                Assert.That(room.GetChild(room.childCount - 1).gameObject, Is.SameAs(wall));
+            }
+            finally
+            {
+                Object.DestroyImmediate(wall);
+            }
+        }
+
+        [Test]
+        public void LegendaryCommandDoesNotMutateTheShiftDuringAReward()
+        {
+            StringAssert.Contains("opened", _execute("reward"));
+            var room = _route.ActiveRoom.transform;
+            var count = room.childCount;
+            StringAssert.Contains("Finish", _execute("legendary Termination"));
+            Assert.That(room.childCount, Is.EqualTo(count));
         }
 
         private IEnumerator WaitForArrival()

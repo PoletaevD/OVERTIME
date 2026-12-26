@@ -14,6 +14,7 @@ namespace Overtime.Editor
             "status    rooms    room <number> [branch]    boss 1|2|registrar    next    retry    clear\n" +
             "chrono [amount]    heal    drop med|chrono    reward    perks    perk <id>\n" +
             "crossfire    templates    test <id> [variant]    weapons    equip <name> [rarity] [sight only]    help\n" +
+            "legendary    legendary <id> (spawns a pickup)\n" +
             "Count from 1. Try: test tactical   Р Р†Р вЂљРЎС›   equip Severance Epic   Р Р†Р вЂљРЎС›   perk ExtendedBattery";
 
         internal static string Execute(string line)
@@ -63,6 +64,11 @@ namespace Overtime.Editor
                 case "perks":
                     return string.Join("\n", build.DebugDefinitions.Where(def => def != null).Select(def =>
                         $"{def.Id}   Р вЂ™Р’В·   {def.Rarity}   Р вЂ™Р’В·   {build.Build.Level(def.Id)}/{def.MaxLevel}"));
+                case "legendary" when args.Length == 1:
+                    var choices = route.DebugLegendaryWeapons;
+                    return choices.Length == 0 ? "No legendary weapons available in this shift." :
+                        "Spawn with legendary <id>:\n" + string.Join("\n", choices.Select(def =>
+                            $"{def.Id}: {def.DisplayName} ({LegendaryArmory.Name(LegendaryArmory.SignatureOf(def.Id))})"));
                 case "templates":
                     return string.Join("\n", route.DebugLibrary.Where(room => room != null).Select(room =>
                         $"{room.Id}   Р вЂ™Р’В·   {room.Title}   Р вЂ™Р’В·   {room.Variants.Length} variants"));
@@ -132,6 +138,12 @@ namespace Overtime.Editor
                     var perk = Array.Find(build.DebugDefinitions, d => d != null && SameName(d.Id.ToString(), args[1]));
                     return perk == null ? "Unknown perk. Type perks for available IDs." :
                         Result(build.DebugGrant(perk), "Added " + perk.Title);
+                case "legendary" when args.Length == 2:
+                    var selected = Array.Find(route.DebugLegendaryWeapons, def => SameName(def.Id.ToString(), args[1]));
+                    if (selected == null) return "Unknown legendary weapon. Type legendary for available IDs.";
+                    return route.DebugSpawnLegendary(selected, build.Seed)
+                        ? $"Pickup placed ahead: {selected.DisplayName}. Look at it and press E to pick it up."
+                        : "No clear pickup spot ahead, or weapon pickups are unavailable here.";
                 case "equip" when args.Length >= 2 && args.Length <= 4:
                     var rarity = WeaponRarity.Common;
                     if (!ByName(args[1], out WeaponId weapon) || (args.Length >= 3 && !ByName(args[2], out rarity)))

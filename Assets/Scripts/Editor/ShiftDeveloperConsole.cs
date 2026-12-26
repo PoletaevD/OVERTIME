@@ -152,7 +152,7 @@ namespace Overtime.Editor
             var shortcuts = new VisualElement();
             shortcuts.style.flexDirection = FlexDirection.Row;
             shortcuts.style.flexWrap = Wrap.Wrap;
-            foreach (var command in new[] { "status", "rooms", "boss 1", "boss 2", "reward", "heal", "chrono", "help" })
+            foreach (var command in new[] { "status", "rooms", "boss 1", "boss 2", "reward", "heal", "chrono", "legendary", "help" })
             {
                 shortcuts.Add(new Button(() => Run(command)) { text = command });
             }

@@ -154,11 +154,11 @@ namespace Overtime
             point=default;return false;
         }
 
-        private static bool TryRewardSocket(Vector3 probe,Vector3 up,Vector3 eye,bool visible,out Vector3 point)
+        private static bool TryRewardSocket(Vector3 probe,Vector3 up,Vector3 eye,bool visible,out Vector3 point,Transform supportRoot=null)
         {
             point=default;
             if(!Physics.Raycast(probe+up*.35f,-up,out var hit,4.4f,1,QueryTriggerInteraction.Ignore) ||
-                Vector3.Dot(hit.normal,up)<.68f) return false;
+                Vector3.Dot(hit.normal,up)<.68f || (supportRoot!=null && !hit.transform.IsChildOf(supportRoot))) return false;
             var candidate=hit.point+up*.67f;
             if(Physics.CheckSphere(candidate,.54f,1,QueryTriggerInteraction.Ignore)) return false;
             if(visible && Physics.Linecast(eye,candidate,1,QueryTriggerInteraction.Ignore)) return false;
