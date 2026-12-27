@@ -149,7 +149,7 @@ namespace Overtime
             return new Vector2(yaw, _vertical * (1f + phase.y * _verticalVariation) * strength);
         }
 
-        private static uint Mix(uint value)
+        internal static uint Mix(uint value)
         {
             unchecked
             {

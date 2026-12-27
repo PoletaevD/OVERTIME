@@ -88,7 +88,9 @@ namespace Overtime
                 ShieldDamaged?.Invoke(LastShieldDamage);
             }
             var result = _health.ApplyDamage(incoming - LastShieldDamage);
-            return LastShieldDamage != 0 || result.Amount != 0;
+            bool damaged = LastShieldDamage != 0 || result.Amount != 0;
+            if (damaged) _weapon?.OnPlayerHit();
+            return damaged;
         }
 
         internal void SimulateShield(float step)

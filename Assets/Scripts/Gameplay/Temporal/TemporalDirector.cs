@@ -694,6 +694,7 @@ namespace Overtime
                         if (_player.Combat?.Alive != false)
                         {
                             _player.Combat?.SimulateShield(Step);
+                            _player.Combat?.Weapon.RecoverHipfire(Step);
                             _progression?.PlayerEffects.Simulate(Step, Mode != TemporalMode.Override);
                             PreparePlayerCombat(input.AimHeld);
                             var weapon = _player.Combat?.Weapon;

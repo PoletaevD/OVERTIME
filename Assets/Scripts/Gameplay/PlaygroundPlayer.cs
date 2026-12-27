@@ -55,7 +55,7 @@ namespace Overtime
             {
                 _cameraRig.UseSimulationClock();
                 _cameraRig.BindWeapon(_combat?.Weapon);
-                _combat?.Weapon?.BindLegendaryMotor(_motor);
+                _combat?.Weapon?.BindMotor(_motor);
                 _motor.Jumped += OnLegendaryJump;
                 _temporalDirector.Initialize(this);
             }

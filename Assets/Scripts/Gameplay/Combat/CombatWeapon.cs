@@ -6,7 +6,7 @@ namespace Overtime
 {
     internal sealed class CombatWeapon : MonoBehaviour
     {
-        private GravityMotor _legendaryMotor;
+        private GravityMotor _motor;
         private ulong _nextReloadAction;
         private HashSet<ulong> _completedReloadEffects;
         private const double Tolerance = 0.0000001d;
@@ -36,7 +36,7 @@ namespace Overtime
         internal bool HasUnlimitedMagazine => !HasBeatGun && ActiveSignature == WeaponSignature.UnlimitedAccess;
         internal WeaponSignature ActiveSignature => Instance(ActiveSlot)?.Signature ?? WeaponSignature.None;
 
-        internal void BindLegendaryMotor(GravityMotor motor) => _legendaryMotor = motor;
+        internal void BindMotor(GravityMotor motor) => _motor = motor;
 
         internal void CancelLegendaryTrigger()
         {
@@ -98,6 +98,27 @@ namespace Overtime
         internal WeaponAimProfile AimProfile => Instance(ActiveSlot)?.AimProfile
             ?? WeaponModCatalog.Aim(ActiveDefinition, WeaponOptic.Standard, ActiveDefinition?.Id == WeaponId.Deadline);
         internal float AimSpread => Mathf.Lerp(1f, AimProfile.Spread, AimBlend);
+        // A shared angular offset rotates the entire native game pattern, not each pellet.
+        private float AimErrorDegrees
+        {
+            get
+            {
+                var travel = _motor == null ? 0f : Mathf.Clamp01(Vector3.ProjectOnPlane(_motor.Velocity, _motor.Up).magnitude / _motor.MovementSpeed);
+                var airborne = _motor != null && !_motor.Grounded && !_motor.Transitioning;
+                return (1f - AimBlend) * Mathf.Min(5f, 1.5f * travel + (airborne ? 2.5f : 0f) + _state.DamageBloom);
+            }
+        }
+
+        private float PelletCone => Tuning(ActiveSlot).Pellets > 1 && !(Instance(ActiveSlot)?.Modifier(WeaponModifier.SlugConversion) > 0f)
+            ? Tuning(ActiveSlot).Spread * AimSpread : 0f;
+
+        // Outer radius around the current shot sight, in degrees (HUD projects this at its camera FOV).
+        internal float CurrentSpreadHalfAngle => HasBeatGun ? 0f : AimErrorDegrees +
+            Mathf.Max(PelletCone, Instance(ActiveSlot)?.Modifier(WeaponModifier.FanOutput) ?? 0f);
+
+        internal void RecoverHipfire(float playerStep) => _state.DamageBloom = Mathf.MoveTowards(_state.DamageBloom, 0f, 4f * playerStep);
+        internal void OnPlayerHit() => _state.DamageBloom = 2f;
+
         internal float AimMovement => Mathf.Lerp(1f, AimProfile.Movement, AimBlend);
         internal float AimSensitivity => Mathf.Lerp(1f, AimProfile.Sensitivity, AimBlend);
 
@@ -696,17 +717,28 @@ namespace Overtime
             var overload = lastRound ? instance?.Modifier(WeaponModifier.OverloadCell) ?? 0f : 0f;
             var pellets = slug > 0f ? 1 : tuning.Pellets;
             var radius = SlugRadius(tuning,slug);
-            var spread = slug > 0f ? 0f : tuning.Spread * AimSpread;
+            var spread = PelletCone;
             var fan = instance?.Modifier(WeaponModifier.FanOutput) ?? 0f;
             damage *= burstDamageScale * SlugImpact(slug,tuning.Pellets) * Mathf.Max(1f, overload);
             if (effects.Signature == WeaponSignature.CompoundInterest)
                 damage *= CompoundDamageMultiplier(ActiveState().CompoundAcceptedSeconds);
             var muzzle = presentation?.SampleShot(id, ref aim, aimUp);
+            var sightDirection = aim.direction;
+            var error = AimErrorDegrees;
+            if (error > 0f)
+            {
+                // Consume only the accepted-shot serial: retries and rewinds replay the same volley.
+                var sample = CameraRecoil.Mix(RecoilSeed(ActiveSlot) ^ ActiveState().RecoilSerial ^ 0x86F4590Bu);
+                var azimuth = (sample & 0xFFFFu) * (2f * Mathf.PI / 65536f);
+                var radialOffset = Mathf.Sqrt((sample >> 16) / 65535f) * Mathf.Tan(error * Mathf.Deg2Rad);
+                var frame = Quaternion.LookRotation(aim.direction, aimUp);
+                aim.direction = frame * new Vector3(Mathf.Cos(azimuth) * radialOffset, Mathf.Sin(azimuth) * radialOffset, 1f).normalized;
+            }
             var launched = projectiles.TryLaunchVolley(aim, aimUp, tuning.Muzzle, ProjectileSpeed(mode), tuning.Lifetime, tuning.Range, radius,
                 damage, _hitLayers, HasQueuedBoost, hypervelocity, effects, pellets, spread, 0f, 0f, fan, muzzle,
                 instance?.TierOf(WeaponModifier.FanOutput) ?? WeaponModTier.I);
             if (launched && effects.Signature == WeaponSignature.Backdraft && !_state.Aiming && AimBlend <= .18f)
-                _legendaryMotor?.TryLegendaryBackdraft(aim.direction);
+                _motor?.TryLegendaryBackdraft(sightDirection);
             return launched;
         }
 
@@ -881,6 +913,7 @@ namespace Overtime
             internal float SwitchDuration;
             internal int PrimaryId;
             internal int SecondaryId;
+            internal float DamageBloom;
             internal float AimBlend;
             internal float AimSeconds;
             internal bool Aiming;
