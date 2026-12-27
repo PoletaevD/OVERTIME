@@ -59,7 +59,9 @@ namespace Overtime
         private ReloadFoley _reloadFoley;
         private AudioSource _interface;
         private IncomingMix _incoming;
-        private AudioSource _atmosphere;
+        private AudioSource _atmosphere, _fadingAtmosphere;
+        private readonly AudioSource[] _actions = new AudioSource[4];
+        private int _actionVoice;
         private AudioSource _timeSwitch;
         private AudioSource _feet;
         private AudioSource[] _fieldVoices;
@@ -92,12 +94,12 @@ namespace Overtime
             _environment = mixer.FindMatchingGroups("Environment")[0];
             _temporal = mixer.FindMatchingGroups("Temporal Effects")[0];
             _weapon.outputAudioMixerGroup = _handling.outputAudioMixerGroup = mixer.FindMatchingGroups("Player Weapons")[0];
-            _reloadFoley = new ReloadFoley(gameObject, _weapon.outputAudioMixerGroup, false);
+            _reloadFoley = new ReloadFoley(gameObject, _weapon.outputAudioMixerGroup, false, _director.SoundTransport);
             _interface = gameObject.AddComponent<AudioSource>();
             _interface.outputAudioMixerGroup = mixer.FindMatchingGroups("UI")[0];
             _feet = gameObject.AddComponent<AudioSource>();
             _feet.outputAudioMixerGroup = _environment;
-            _footfalls = new MeridianFootfalls(gameObject, _environment);
+            _footfalls = new MeridianFootfalls(gameObject, _environment, _director.SoundTransport);
             for (var i = 0; i < _discharges.Length; i++)
             {
                 var voice = gameObject.AddComponent<AudioSource>();
@@ -111,7 +113,17 @@ namespace Overtime
             _timeSwitch = gameObject.AddComponent<AudioSource>();
             _timeSwitch.outputAudioMixerGroup = _temporal;
             _atmosphere.loop = true;
-            _atmosphere.volume = 0.075f;
+            _atmosphere.volume = 0f;
+            _fadingAtmosphere = gameObject.AddComponent<AudioSource>();
+            _fadingAtmosphere.outputAudioMixerGroup = _temporal;
+            _fadingAtmosphere.loop = true;
+            _fadingAtmosphere.volume = 0f;
+            for (var i = 0; i < _actions.Length; ++i)
+            {
+                _actions[i] = gameObject.AddComponent<AudioSource>();
+                _actions[i].playOnAwake = false;
+                _actions[i].outputAudioMixerGroup = _weapon.outputAudioMixerGroup;
+            }
             _voices = new AudioSource[6];
             _fieldVoices = new AudioSource[13];
             var impactGroup = mixer.FindMatchingGroups("Impacts")[0];
@@ -250,6 +262,7 @@ namespace Overtime
             _player.Combat.Health.Damaged -= OnWound;
             _incoming = default;
             _atmosphere.Stop();
+            _fadingAtmosphere.Stop();
             _director.ModeChanged -= OnMode;
             _player.Motor.Jumped -= OnJump;
             _player.Motor.Landed -= OnLand;
@@ -339,10 +352,10 @@ namespace Overtime
                 bay.outputAudioMixerGroup = _hostileMotion;
                 bay.priority = 48;
                 bay.maxDistance = 32f;
-                bay.pitch = _director.Mode == TemporalMode.BulletTime ? .72f : 1f;
+                bay.pitch = 1f;
                 bay.clip = _fieldClips[(int)cue];
                 bay.volume = gain * (cue == FieldCue.Dispatch ? .46f : .38f);
-                bay.Play();
+                _director.SoundTransport.Play(bay, false);
                 return;
             }
 
@@ -369,11 +382,11 @@ namespace Overtime
             voice.transform.position = position;
             voice.outputAudioMixerGroup = movement ? _hostileMotion : cue <= FieldCue.EnforcerDown ? _hostileWeapons : _environment;
             voice.priority = telegraph ? 39 : movement ? 180 : 68;
-            voice.pitch = _director.Mode == TemporalMode.BulletTime ? 0.72f : 1f;
+            voice.pitch = 1f;
             voice.clip = _fieldClips[(int)cue];
             var gunfire = cue >= FieldCue.GuardFire && cue <= FieldCue.EnforcerFire;
             voice.volume = movement ? .15f : gunfire ? .375f : cue <= FieldCue.EnforcerDown ? .29f : .41f;
-            voice.Play();
+            _director.SoundTransport.Play(voice, false);
         }
 
         private void PlayGuardWeapon(WeaponDefinition weapon, Vector3 position, bool reload)
@@ -394,14 +407,14 @@ namespace Overtime
         {
             var credit = cue == TemporalDirector.PickupCue.Credit;
             var clip = credit ? _creditPickup ?? _pickup : _pickup;
-            if (clip != null) _weapon.PlayOneShot(clip, credit ? 0.34f : 0.31f);
+            if (clip != null) PlayAction(clip, credit ? 0.34f : 0.31f);
         }
 
         private void OnKnife()
         {
             _reloadFoley.Interrupt(false);
             _handling.Stop();
-            _weapon.PlayOneShot(_knife, 0.43f);
+            PlayAction(_knife, 0.43f);
         }
 
         private void OnShot()
@@ -432,19 +445,19 @@ namespace Overtime
             source.clip = _shots[(int)id, lane] ?? gun.ActiveDefinition?.Shot ?? _shot;
             source.pitch = .981f + (take * 3 % 8) * .0054f;
             source.volume = gain * .86f * pad;
-            source.Play();
+            _director.SoundTransport.Play(source, true);
         }
 
         private void OnEmpty()
         {
             var id = _player.Combat.Weapon.ActiveDefinition?.Id ?? WeaponId.Compliance;
-            _weapon.PlayOneShot(_dry[(int)id] ?? _dry[0], 0.32f);
+            PlayAction(_dry[(int)id] ?? _dry[0], 0.32f);
         }
 
         private void OnActionCycleClosed()
         {
             var id = _player.Combat.Weapon.ActiveDefinition?.Id ?? WeaponId.Compliance;
-            _weapon.PlayOneShot(_latches[(int)id] ?? _swap, 0.36f);
+            PlayAction(_latches[(int)id] ?? _swap, 0.36f);
         }
 
         private void OnSwitch()
@@ -452,11 +465,11 @@ namespace Overtime
             _reloadFoley.Interrupt(false);
             _handling.Stop();
             var id = _player.Combat.Weapon.ActiveDefinition?.Id ?? WeaponId.Compliance;
-            _weapon.PlayOneShot(_latches[(int)id] ?? _swap, 0.29f);
+            PlayAction(_latches[(int)id] ?? _swap, 0.29f);
         }
 
-        private bool Blocked => _player.Suspended || Time.timeScale <= 0f || _director.IsRewinding ||
-            _director.RewardSelection || !_director.HasLivingPlayer || !_director.CanDamageWorld;
+        private bool Blocked => _director.GameplayAudioSuspended || _player.Suspended || Time.timeScale <= 0f || _director.IsPlayerProtected ||
+            !_director.HasLivingPlayer;
 
         private void QuietPlayer()
         {
@@ -469,6 +482,10 @@ namespace Overtime
 
         private void LateUpdate()
         {
+            var fade = Time.unscaledDeltaTime * .95f;
+            _atmosphere.volume = Mathf.MoveTowards(_atmosphere.volume, _mode == TemporalMode.Normal ? 0f : .075f, fade);
+            _fadingAtmosphere.volume = Mathf.MoveTowards(_fadingAtmosphere.volume, 0f, fade);
+            if (_fadingAtmosphere.isPlaying && _fadingAtmosphere.volume <= 0f) _fadingAtmosphere.Stop();
             if (Blocked)
             {
                 if (!_suspended) QuietPlayer();
@@ -481,10 +498,10 @@ namespace Overtime
             if (_throughSight != gun.Aiming)
             {
                 _throughSight = gun.Aiming;
-                if (!_director.IsPlayerProtected && !_director.IsRewinding && !_director.RewardSelection && _director.HasLivingPlayer)
+                if (!_director.IsPlayerProtected && !_director.RewardSelection && _director.HasLivingPlayer)
                 {
                     var opt = gun.Instance(gun.ActiveSlot)?.Optic ?? WeaponOptic.Standard;
-                    _weapon.PlayOneShot(_throughSight ? _lenses[(int)opt] ?? _sightIn : _sightOut, 0.13f);
+                    PlayAction(_throughSight ? _lenses[(int)opt] ?? _sightIn : _sightOut, 0.13f);
                 }
             }
 
@@ -497,7 +514,7 @@ namespace Overtime
             var progress = gun.ChargeProgress;
             var clip = !gun.IsReloading && gun.IsCharging
                 ? definition?.Charge ?? (id == WeaponId.Overtime ? _overtimeCharge : null) ?? _charge : null;
-            if (clip == null || _director.IsRewinding || _director.RewardSelection || !_director.HasLivingPlayer || progress >= 0.998f)
+            if (clip == null || _director.IsPlayerProtected || _director.RewardSelection || !_director.HasLivingPlayer || progress >= 0.998f)
             {
                 if (_handling.isPlaying)
                 {
@@ -514,13 +531,24 @@ namespace Overtime
                 _handling.clip = clip;
                 _handling.time = progress * clip.length;
                 _handling.volume = 0.38f;
-                _handling.Play();
+                _director.SoundTransport.Play(_handling, true, _handling.timeSamples);
             }
+        }
+
+        private void PlayAction(AudioClip clip, float gain)
+        {
+            if (clip == null || _director.IsPlayerProtected) return;
+            var voice = _actions[_actionVoice++ % _actions.Length];
+            voice.Stop();
+            voice.clip = clip;
+            voice.pitch = 1f;
+            voice.volume = gain;
+            _director.SoundTransport.Play(voice, true);
         }
 
         private void OnFeed()
         {
-            _weapon.PlayOneShot(_feed, 0.24f);
+            PlayAction(_feed, 0.24f);
         }
 
         private void OnImpact(ProjectileImpact impact)
@@ -571,10 +599,10 @@ namespace Overtime
             voice.transform.position = position;
             voice.outputAudioMixerGroup = _hostileWeapons;
             voice.priority = priority ? 40 : 68;
-            voice.pitch = _director.Mode == TemporalMode.BulletTime ? 0.72f : 1f;
+            voice.pitch = 1f;
             voice.clip = clip;
             voice.volume = volume;
-            voice.Play();
+            _director.SoundTransport.Play(voice, false);
         }
 
         private void PlayAt(AudioClip clip, Vector3 position, float volume)
@@ -583,7 +611,10 @@ namespace Overtime
             _nextVoice = (_nextVoice + 1) % _voices.Length;
             voice.Stop();
             voice.transform.position = position;
-            voice.PlayOneShot(clip, volume);
+            voice.clip = clip;
+            voice.volume = volume;
+            voice.pitch = 1f;
+            _director.SoundTransport.Play(voice, false);
         }
 
         private void PlayArc(ArcCue cue, Vector3 position)
@@ -620,24 +651,13 @@ namespace Overtime
             if (mode is TemporalMode.Reset or TemporalMode.Recall or TemporalMode.Override)
             {
                 _incoming = default;
-                QuietPlayer();
-            }
-            if (!_director.CanDamageWorld)
-            {
-                foreach (var voice in _fieldVoices)
-                {
-                    voice.Stop();
-                }
-
-                foreach (var voice in _voices)
-                {
-                    voice.Stop();
-                }
             }
 
             var clip = mode == TemporalMode.Normal ? _timeCues[(int)_mode, 1] : _timeCues[(int)mode, 0];
             _mode = mode;
+            (_atmosphere, _fadingAtmosphere) = (_fadingAtmosphere, _atmosphere);
             _atmosphere.Stop();
+            _atmosphere.volume = 0f;
             if (mode != TemporalMode.Normal)
             {
                 _atmosphere.clip = _loops[(int)mode];
@@ -665,7 +685,12 @@ namespace Overtime
 
         private void OnMagnet(Quaternion rotation)
         {
-            if (!Blocked) _feet.PlayOneShot(_magnet, .27f);
+            if (Blocked) return;
+            _feet.Stop();
+            _feet.clip = _magnet;
+            _feet.pitch = 1f;
+            _feet.volume = .27f;
+            _director.SoundTransport.Play(_feet, true);
         }
 
         private AudioClip Clip(string name)

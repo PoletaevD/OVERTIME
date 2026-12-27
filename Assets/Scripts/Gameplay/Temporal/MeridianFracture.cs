@@ -262,7 +262,7 @@ namespace Overtime
                 _frame.Age=0f;
                 Health.Restore(0);
                 Display();
-                if(!MeridianSpatialAudio.Break(_director,transform,_kind==MaterialKind.Optical)&&_crack.clip!=null)_crack.Play();
+                if(!MeridianSpatialAudio.Break(_director,transform,_kind==MaterialKind.Optical)&&_crack.clip!=null) _director.SoundTransport.Play(_crack, false);
             }
             return new DamageResult(Mathf.Min(25,amount),false);
         }

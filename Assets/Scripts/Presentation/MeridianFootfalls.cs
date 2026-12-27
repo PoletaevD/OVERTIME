@@ -53,6 +53,7 @@ namespace Overtime
 
         private readonly AudioClip[,,] _clips = new AudioClip[4, 4, 4];
         private readonly AudioSource[] _voices = new AudioSource[3];
+        private readonly TemporalSoundTransport _transport;
         private readonly Stride _stride = new();
         private Vector3 _prior;
         private Collider _surface;
@@ -63,8 +64,9 @@ namespace Overtime
         private int _voice;
         private double _lastContact = double.NegativeInfinity;
 
-        internal MeridianFootfalls(GameObject root, AudioMixerGroup bus)
+        internal MeridianFootfalls(GameObject root, AudioMixerGroup bus, TemporalSoundTransport transport)
         {
+            _transport = transport;
             for (var i = 0; i < _voices.Length; i++)
             {
                 var voice = root.AddComponent<AudioSource>();
@@ -147,7 +149,7 @@ namespace Overtime
             source.volume = gain;
             source.panStereo = action is Motion.Walk or Motion.Sprint ? ((index & 1) == 0 ? -.068f : .068f) : 0f;
             source.pitch = .977f + (index * 5 % 8) * .0065f;
-            if (source.clip != null) source.Play();
+            if (source.clip != null) _transport.Play(source, true);
         }
     }
 }

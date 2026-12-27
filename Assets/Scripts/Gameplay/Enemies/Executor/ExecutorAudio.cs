@@ -18,8 +18,7 @@ namespace Overtime
         private AudioMixerGroup _weaponBus, _motionBus;
         private const int PriorityVoices = 3;
         private int _next, _nextSignal;
-        private bool _reversing;
-        private TemporalMode _mode;
+        internal TemporalDirector Director { private get; set; }
 
         private void Awake()
         {
@@ -72,8 +71,9 @@ namespace Overtime
             source.clip = clip;
             source.transform.position = position;
             source.volume = Mathf.Clamp01(intensity * .68f);
-            source.pitch = Pitch(mode) * (.93f + slot * .014f);
-            source.Play();
+            source.pitch = .93f + slot * .014f;
+            if (Director != null) Director.SoundTransport.Play(source, false);
+            else source.Play();
         }
 
         internal void Impact(Vector3 position, float strength, TemporalMode mode, bool reduced)
@@ -91,18 +91,7 @@ namespace Overtime
 
         internal void Present(in ExecutorBossController.Frame frame, TemporalMode mode, bool reverse)
         {
-            if (_mode != mode || _reversing != reverse)
-            {
-                foreach (var source in _voices)
-                {
-                    if (reverse) source.Stop();
-                    else source.pitch = Pitch(mode);
-                }
-
-                _mode = mode;
-                _reversing = reverse;
-            }
-            if (!frame.Started || frame.Stage == ExecutorStage.Defeated || reverse)
+            if (!frame.Started || frame.Stage == ExecutorStage.Defeated)
             {
                 if (_loop.isPlaying) _loop.Stop();
                 return;
@@ -118,11 +107,12 @@ namespace Overtime
             }
             if (clip != null && !_loop.isPlaying) _loop.Play();
             _loop.transform.position = frame.Position + frame.SupportNormal * 2f;
-            _loop.pitch = Pitch(mode) * (rolling ? Mathf.Lerp(.67f, 1.27f, frame.Speed / 18f) : frame.Phase == ExecutorPhase.Overdrive ? 1.21f : 1f);
+            var target = (reverse ? -1f : 1f) * (Director?.WorldTimeline?.Rate ?? 1f) * (rolling ? Mathf.Lerp(.67f, 1.27f, frame.Speed / 18f) : frame.Phase == ExecutorPhase.Overdrive ? 1.21f : 1f);
+            _loop.pitch = Mathf.MoveTowards(_loop.pitch, target, Time.unscaledDeltaTime * 16f);
             _loop.volume = beam ? .43f : rolling ? .53f : .25f;
         }
 
-        private float Pitch(TemporalMode mode) => mode == TemporalMode.BulletTime ? .62f : 1f;
+
     }
 }
 

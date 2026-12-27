@@ -83,6 +83,20 @@ namespace Overtime
 
         internal SecurityGoapPlanner SecurityGoap => _securityGoap ??= new SecurityGoapPlanner();
 
+        private TemporalSoundTransport _soundTransport;
+        internal TemporalSoundTransport SoundTransport
+        {
+            get
+            {
+                if (_soundTransport == null)
+                {
+                    _soundTransport = gameObject.AddComponent<TemporalSoundTransport>();
+                    _soundTransport.Bind(this);
+                }
+                return _soundTransport;
+            }
+        }
+
         private void OnDestroy() => _securityGoap?.Dispose();
 
         internal event Action<TemporalMode> ModeChanged;
@@ -142,6 +156,7 @@ namespace Overtime
         internal WeaponModEffects WeaponModEffects { get; private set; }
         internal bool ReducedMotion => _player.ReducedMotion;
         internal bool RewardSelection => _rewardSelection;
+        internal bool GameplayAudioSuspended => _rewardSelection || VendingOpen || _sector?.Transferring == true || _sector?.Finished == true;
         internal bool VendingOpen => _sector?.VendingOpen == true;
         internal string VendingHint => _sector?.VendingHint ?? string.Empty;
         internal WeaponInstance HoveredWeapon => _sector?.HoveredWeapon;
@@ -441,6 +456,7 @@ namespace Overtime
             Physics.SyncTransforms();
             _collision.Refresh(worldReverses);
             _sector?.CountMode(mode);
+            _soundTransport?.ModeChanged();
             ModeChanged?.Invoke(mode);
 
             // A direct switch between rewinds discards completion effects from the departing activation.
@@ -1095,6 +1111,7 @@ namespace Overtime
         {
             if (active)
             {
+                _soundTransport?.Clear();
                 ChangeMode(TemporalMode.Normal, TemporalExitReason.Service);
                 _player.Combat.Weapon.CancelCharge();
             }
@@ -1127,6 +1144,7 @@ namespace Overtime
             WeaponModEffects?.Clear(releaseRecordedOwners);
             _sector?.EnemyProjectiles.ClearProjectiles(releaseRecordedOwners);
 
+            _soundTransport?.Clear();
             PlayerTimeline.Clear();
             WorldTimeline.Clear();
             SetTimelineRates();
@@ -1172,6 +1190,7 @@ namespace Overtime
             ChangeMode(TemporalMode.Normal, TemporalExitReason.Service);
             ClearPendingInput();
             _blockJumpHold = _blockFireHold = false;
+            _soundTransport?.Clear();
             PlayerTimeline.Clear();
             WorldTimeline.Clear();
             SetTimelineRates();

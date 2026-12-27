@@ -154,22 +154,22 @@ namespace Overtime
             if (_remote.isPlaying) _remote.Stop();
         }
 
-        internal void Cue(int index, TemporalMode mode)
+        internal void Cue(int index, TemporalDirector director)
         {
             Silence();
-            if (_cues[index] == null || mode is TemporalMode.Reset or TemporalMode.Override) return;
-            _motor.pitch = mode == TemporalMode.BulletTime ? .72f : 1f;
+            if (_cues[index] == null || director.WorldTimeline?.Direction == TemporalDirection.Reverse) return;
+            _motor.pitch = 1f;
             _motor.clip = _cues[index];
-            _motor.Play();
+            director.SoundTransport.Play(_motor, false);
         }
 
-        internal void Mark(Vector3 point, TemporalMode mode)
+        internal void Mark(Vector3 point, TemporalDirector director)
         {
-            if (_cues[4] == null || mode is TemporalMode.Reset or TemporalMode.Override) return;
+            if (_cues[4] == null || director.WorldTimeline?.Direction == TemporalDirection.Reverse) return;
             _remote.transform.position = point;
-            _remote.pitch = mode == TemporalMode.BulletTime ? .72f : 1f;
+            _remote.pitch = 1f;
             _remote.clip = _cues[4];
-            _remote.Play();
+            director.SoundTransport.Play(_remote, false);
         }
 
         internal void SetReady(bool ready)

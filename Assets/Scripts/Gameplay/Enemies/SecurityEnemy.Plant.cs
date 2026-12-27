@@ -177,7 +177,7 @@ namespace Overtime
                 _state.State = SecurityEnemyState.Attacking;
                 mill.Motion = AnnexMachineMotion.Committed;
                 _state.PhaseRemaining = (mill.Track.Length - mill.Run) / RollSpeed;
-                _plant.Cue(1, _director.Mode);
+                _plant.Cue(1, _director);
                 return;
             }
             if (_state.State == SecurityEnemyState.Attacking)
@@ -247,7 +247,7 @@ namespace Overtime
                         mill.Motion = AnnexMachineMotion.Windup;
                         _state.DirectionLocked = true;
                         _state.PhaseRemaining = PressLead;
-                        _plant.Cue(0, _director.Mode);
+                        _plant.Cue(0, _director);
                         return;
                     }
                     BeginPressSetup();
@@ -561,7 +561,7 @@ namespace Overtime
                 {
                     _state.DirectionLocked = true;
                     mill.Motion = AnnexMachineMotion.Committed;
-                    _plant.Cue(1, _director.Mode);
+                    _plant.Cue(1, _director);
                 }
                 return;
             }
@@ -637,8 +637,8 @@ namespace Overtime
             _state.DirectionLocked = false;
             _state.PhaseRemaining = RepairSeconds;
             mill.Motion = AnnexMachineMotion.Windup;
-            _plant.Cue(0, _director.Mode);
-            _plant.Mark(point, _director.Mode);
+            _plant.Cue(0, _director);
+            _plant.Mark(point, _director);
         }
 
         private bool ServiceStance(Pose pose, SecurityEnemy ally)
@@ -994,7 +994,7 @@ namespace Overtime
             _state.State = SecurityEnemyState.Recovering;
             _state.PhaseRemaining = Press ? 1.15f / RamApproachSpeed : 1.14f;
             _state.Cooldown = Press ? 0f : 2.45f;
-            _plant.Cue(cue, _director.Mode);
+            _plant.Cue(cue, _director);
         }
     }
 }

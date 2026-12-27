@@ -11,14 +11,16 @@ namespace Overtime
         private static readonly string[] s_names = { "Unlock", "Eject", "Return", "Seat" };
         private static readonly float[] s_gain = { .47f, .58f, .50f, .62f };
         private readonly AudioSource _voice;
+        private readonly TemporalSoundTransport _transport;
         private readonly AudioClip[,] _clips = new AudioClip[(int)WeaponId.SeveranceMkII + 1, 4];
         private readonly AudioClip[] _phaseRail = new AudioClip[4];
         private int _identity, _magazine, _lastCue = -1;
         private float _previous;
         private bool _active, _resync;
 
-        internal ReloadFoley(GameObject host, AudioMixerGroup bus, bool beat)
+        internal ReloadFoley(GameObject host, AudioMixerGroup bus, bool beat, TemporalSoundTransport transport = null)
         {
+            _transport = transport;
             _voice = host.AddComponent<AudioSource>();
             _voice.playOnAwake = false;
             _voice.spatialBlend = 0f;
@@ -73,7 +75,9 @@ namespace Overtime
             _lastCue = step;
             _voice.clip = clip;
             _voice.volume = s_gain[step];
-            _voice.Play();
+            _voice.pitch = 1f;
+            if (_transport != null) _transport.Play(_voice, true);
+            else _voice.Play();
         }
 
         internal static int Crossing(WeaponId id, bool beat, float previous, float now)

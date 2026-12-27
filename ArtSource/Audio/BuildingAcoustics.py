@@ -1,7 +1,7 @@
 """Meridian building acoustics (procedural, no external recordings).
 
 Render with Python/NumPy. All loop beds are circular incl. reflections.
-Runtime assets are mono; transients are PCM, loops Vorbis compressed in memory.
+Runtime assets are mono; transients are PCM, loops are Vorbis on disk and decompressed on load for reverse playback.
 """
 import os
 
@@ -283,7 +283,7 @@ AudioImporter:
   serializedVersion: 8
   defaultSettings:
     serializedVersion: 2
-    loadType: {int(loop)}
+    loadType: 0
     sampleRateSetting: 0
     sampleRateOverride: 32000
     compressionFormat: {int(loop)}

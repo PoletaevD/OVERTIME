@@ -164,14 +164,14 @@ namespace Overtime
             _sounds[2] = Resources.Load<AudioClip>("Annex/Interrupt");
         }
 
-        internal void Cue(int index, Vector3 at, TemporalMode mode)
+        internal void Cue(int index, Vector3 at, TemporalDirector director)
         {
             _voice.Stop();
-            if (_sounds[index] == null || mode is TemporalMode.Reset or TemporalMode.Override) return;
+            if (_sounds[index] == null || director.WorldTimeline?.Direction == TemporalDirection.Reverse) return;
             _voice.transform.position = at;
-            _voice.pitch = mode == TemporalMode.BulletTime ? .72f : 1f;
+            _voice.pitch = 1f;
             _voice.clip = _sounds[index];
-            _voice.Play();
+            director.SoundTransport.Play(_voice, false);
         }
 
         private void PrepareInk()

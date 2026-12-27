@@ -257,7 +257,7 @@ namespace Overtime
                 _state.Cooldown = 2.27f;
                 _state.Archive.Motion = AnnexMachineMotion.Committed;
                 _state.DirectionLocked = false;
-                _machine.Cue(1, center, _director.Mode);
+                _machine.Cue(1, center, _director);
                 if (_director.CanDamagePlayer && (target - center).sqrMagnitude <= CarbonRadius * CarbonRadius &&
                     !Occluded(center, target) && !Occluded(AttackOrigin, target))
                     _director.DamagePlayer(ScaledDamage(13), AttackOrigin);
@@ -280,7 +280,7 @@ namespace Overtime
             _state.State = SecurityEnemyState.Aiming;
             _state.PhaseRemaining = CarbonDelay;
             _state.Archive.Motion = AnnexMachineMotion.Windup;
-            _machine.Cue(0, AttackOrigin, _director.Mode);
+            _machine.Cue(0, AttackOrigin, _director);
         }
 
         private bool CanBond(SecurityEnemy other)
@@ -336,7 +336,7 @@ namespace Overtime
                     _state.State = SecurityEnemyState.Attacking;
                     _state.PhaseRemaining = BondLife;
                     _state.Archive.Motion = AnnexMachineMotion.Committed;
-                    _machine.Cue(1, point, _director.Mode);
+                    _machine.Cue(1, point, _director);
                 }
                 else ReleaseMachine(2.40f);
                 return true;
@@ -360,7 +360,7 @@ namespace Overtime
             _state.State = SecurityEnemyState.Alert;
             _state.PhaseRemaining = BondLead;
             _state.Archive.Motion = AnnexMachineMotion.Windup;
-            _machine.Cue(0, AttackOrigin, _director.Mode);
+            _machine.Cue(0, AttackOrigin, _director);
             return true;
         }
 
@@ -409,7 +409,7 @@ namespace Overtime
             _state.Archive.Motion = AnnexMachineMotion.Recovery;
             ClearAirDecision();
             _state.Cooldown = cooldown;
-            _machine.Cue(2, AttackOrigin, _director.Mode);
+            _machine.Cue(2, AttackOrigin, _director);
         }
 
         private void PresentMachine(TemporalTimeline timeline)

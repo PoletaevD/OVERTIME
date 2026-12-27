@@ -83,6 +83,7 @@ namespace Overtime
         internal void Bind(TemporalDirector director, TemporalProjectileEmitter projectiles, int rewardId, int seed)
         {
             _director = director;
+            Audio.Director = director;
             _projectiles = projectiles;
             _arena = GetComponentInParent<ExecutorArena>();
             _attacks = new ExecutorAttackController(this, _locomotion);

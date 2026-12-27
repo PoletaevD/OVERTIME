@@ -98,7 +98,7 @@ namespace Overtime
                     if (groups!=null && groups.Length>0) _dropBus=groups[0];
                 }
                 audio.outputAudioMixerGroup=_dropBus;
-                if (audio.clip!=null && !_director.IsRewinding) audio.Play();
+                if (audio.clip!=null) _director.SoundTransport.Play(audio, false);
             }
             item.Streak.emitting=true;
             item.Streak.Clear();

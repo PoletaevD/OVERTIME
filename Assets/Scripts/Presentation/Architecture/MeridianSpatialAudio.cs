@@ -277,7 +277,7 @@ namespace Overtime
             source.clip=clip;
             source.outputAudioMixerGroup=backwardCue ? _temporal : _environment;
             source.priority=kind==Accent.Rupture ? 122 : 153;
-            source.pitch=reverse ? 1f : _director.Mode==TemporalMode.BulletTime ? .72f : 1f;
+            source.pitch=reverse ? 1f : (_director.WorldTimeline?.Rate ?? 1f);
             source.volume=best.Level*ShiftSettings.Effects*Mathf.Lerp(.54f,1f,_quiet);
             source.Play();
             return true;
@@ -335,7 +335,7 @@ namespace Overtime
             var active=_route?.ActiveRoom;
             var mute=_route!=null && _route.Transferring;
             var ambient=settings*_quiet * (_director.RewardSelection?.57f:1f);
-            float speed=reverse?.59f:Mathf.Clamp(timeline?.Rate ?? 1f,.33f,1.30f);
+            float speed=(reverse ? -1f : 1f)*(timeline?.Rate ?? 1f);
             if (reverse)
                 ambient*=.43f;
             for (int i=_beds.Count-1; i>=0; i--)
@@ -396,7 +396,7 @@ namespace Overtime
                     continue;
                 }
                 var pitch=voice.Kind is Accent.Gather or Accent.Seal ? 1f :
-                    _director.Mode==TemporalMode.BulletTime ? .72f : 1f;
+                    (_director.WorldTimeline?.Rate ?? 1f);
                 source.pitch=Mathf.MoveTowards(source.pitch,pitch,dt*4.5f);
             }
         }
