@@ -91,8 +91,6 @@ Shader "Overtime/Deadline Scope"
                 optics = Over(optics, orange, chargeTrack * Span(p.x, -0.23, lerp(-0.23, 0.23, _Charge), aa) * step(0.01, _Charge));
 
                 // The fullscreen scope always uses the original range grid.
-                // The bezel remains independent of the reticle and its centre marker.
-                float centerDistance = length(p);
                 float thin = 0.0014;
                 float horizontal = Span(axis.x, 0.021, 0.72, aa);
                 float vertical = Span(axis.y, 0.021, 0.72, aa);
@@ -104,8 +102,6 @@ Shader "Overtime/Deadline Scope"
                 float shadow = max(horizontal * Line(p.y, 0.0047, aa), vertical * Line(p.x, 0.0047, aa));
                 optics = Over(optics, half3(0.005, 0.012, 0.015), max(shadow * 0.9, posts));
                 optics = Over(optics, half3(0.64, 0.79, 0.79), marks * 0.84);
-                optics = Over(optics, half3(0.005, 0.018, 0.022), 1 - smoothstep(0.0055, 0.0065 + aa, centerDistance));
-                optics = Over(optics, lerp(half3(0.40, 0.91, 0.85), half3(0.82, 1.0, 0.96), _Charge), 1 - smoothstep(0.0027, 0.0037 + aa, centerDistance));
                 return optics * input.color.a;
             }
             ENDHLSL

@@ -106,6 +106,109 @@ namespace Overtime.Tests
             }
         }
 
+        private static IEnumerator CaptureReticleProof(string label)
+        {
+            // Optional visual proof from the same Game View and simulation as the assertions.
+            var folder = SessionState.GetString("Overtime.ReticleProofDirectory", string.Empty);
+            if (string.IsNullOrEmpty(folder)) yield break;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, label + ".png"));
+            for (int frame = 0; frame < 4; frame++) yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator LiveReticlesHaveDistinctSilhouettesAndMatchProjectedShotCone()
+        {
+            var mark = _player.GetComponentInChildren<WeaponAimMark>(true);
+            Assert.That(mark, Is.Not.Null);
+            var view = _player.GetComponentInChildren<Camera>();
+            _player.CameraRig.ReducedMotion = true;
+            var profiles = AssetDatabase.FindAssets("t:WeaponDefinition", new[]{"Assets/Settings/Weapons", "Assets/Resources/ARC Armory"})
+                .Select(guid => AssetDatabase.LoadAssetAtPath<WeaponDefinition>(AssetDatabase.GUIDToAssetPath(guid))).ToArray();
+            Assert.That(profiles.Length, Is.EqualTo(10));
+            var shapes = new System.Collections.Generic.HashSet<string>();
+            foreach (var def in profiles)
+            {
+                Gun.DebugEquipInstance(new WeaponInstance(810 + (int)def.Id, def, WeaponRarity.Common));
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Assert.That(mark.enabled, Is.True, def.name);
+                var mesh = mark.canvasRenderer.GetMesh();
+                Assert.That(mesh, Is.Not.Null);
+                var vertices = mesh.vertices;
+                var triangles = mesh.triangles;
+                for (int i = 0; i < triangles.Length; i += 3)
+                {
+                    Vector2 a = vertices[triangles[i]], b = vertices[triangles[i+1]], c = vertices[triangles[i+2]];
+                    float ab = Vector3.Cross(b-a, -a).z, bc = Vector3.Cross(c-b, -b).z, ca = Vector3.Cross(a-c, -c).z;
+                    Assert.That((ab > .001f || bc > .001f || ca > .001f) && (ab < -.001f || bc < -.001f || ca < -.001f),
+                        Is.True, $"{def.name}: center must not be covered by any reticle triangle");
+                }
+                var geometry = string.Join(";",vertices.Select(v => $"{v.x:F1}/{v.y:F1}"));
+                Assert.That(shapes.Add(geometry), Is.True, $"Repeated silhouette: {def.name}");
+                var ray = _player.AimRay;
+                var center = view.WorldToScreenPoint(ray.GetPoint(1000f));
+                var origin = RectTransformUtility.WorldToScreenPoint(null,mark.rectTransform.position);
+                Assert.That(Vector2.Distance(origin,center), Is.LessThan(1.1f), def.name);
+                var rim = Quaternion.AngleAxis(Gun.CurrentSpreadHalfAngle, view.transform.up) * ray.direction;
+                var edge = view.WorldToScreenPoint(ray.origin + rim*1000f);
+                Assert.That(mark.SpreadRadius * mark.canvas.scaleFactor, Is.EqualTo(Vector2.Distance(center,edge)).Within(1.1f), def.name);
+                yield return CaptureReticleProof("gun-" + def.Id);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LiveReticleTracksMotionHitAndStopsCoveringOpticsOrMenus()
+        {
+            Equip("ARC-01 Compliance");
+            var mark = _player.GetComponentInChildren<WeaponAimMark>(true);
+            Assert.That(mark, Is.Not.Null);
+            yield return null;
+            yield return CaptureReticleProof("state-idle");
+            float idle = mark.SpreadRadius;
+            Advance(16, Vector2.up);
+            yield return null;
+            yield return CaptureReticleProof("state-run");
+            float moving = mark.SpreadRadius;
+            Assert.That(moving, Is.GreaterThan(idle));
+            Advance(2, Vector2.up, jump:true);
+            yield return null;
+            Assert.That(mark.SpreadRadius, Is.GreaterThan(moving));
+            yield return CaptureReticleProof("state-air");
+            float air = mark.SpreadRadius;
+            Assert.That(_player.Combat.TakeDamage(2), Is.True);
+            yield return null;
+            Assert.That(mark.SpreadRadius, Is.GreaterThan(air));
+            yield return CaptureReticleProof("state-hit");
+            Advance(240);
+            yield return null;
+            Assert.That(mark.SpreadRadius, Is.EqualTo(idle).Within(.3f));
+            yield return CaptureReticleProof("state-land");
+            Gun.Simulate(Tick, true, false, true, _player.AimRay, _player.AimUp, Pool);
+            yield return null;
+            yield return CaptureReticleProof("state-fire");
+            Gun.Simulate(Tick, false, true, true, _player.AimRay, _player.AimUp, Pool);
+            Advance(35);
+            yield return null;
+            yield return CaptureReticleProof("state-reload");
+            Assert.That(Gun.IsReloading, Is.True);
+            Advance(240);
+            Gun.Simulate(Tick,false,false,true,_player.AimRay,_player.AimUp,Pool,selection:WeaponSlotInput.Toggle);
+            Advance(3);
+            yield return null;
+            yield return CaptureReticleProof("state-swap");
+            Assert.That(Gun.IsSwitching, Is.True);
+            Advance(60);
+            Advance(35, ads:true);
+            yield return null;
+            Assert.That(mark.enabled, Is.False);
+            Advance(35);
+            yield return null;
+            Assert.That(mark.enabled, Is.True);
+            _director.SetRewardSelection(true);
+            yield return null;
+            Assert.That(mark.enabled, Is.False);
+        }
+
         [Test]
         public void MovementJumpDamageRecoveryAndAdsUseTheFiredCone()
         {

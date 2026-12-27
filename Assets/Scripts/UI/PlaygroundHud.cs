@@ -52,6 +52,8 @@ namespace Overtime
         private Tween _gravityTween;
         private Tween _shotTween;
         private CombatWeapon _weapon;
+        private WeaponAimMark _aimMark;
+        private Camera _worldCamera;
         private CombatHealth _health;
         private Tween _jumpTween;
         private Tween _hintsTween;
@@ -84,6 +86,11 @@ namespace Overtime
             _player = GetComponentInParent<PlaygroundPlayer>();
             _weapon = _player?.Combat?.Weapon;
             _health = _player?.Combat?.Health;
+            if (_weapon != null)
+            {
+                _worldCamera = _player.GetComponentInChildren<Camera>();
+                _aimMark = WeaponAimMark.Create(transform);
+            }
             _vitals = transform.Find("Combat Vitals") as RectTransform;
             if (_vitals != null)
             {
@@ -161,6 +168,14 @@ namespace Overtime
             }
 
             PresentScopeHousing();
+            if (_aimMark != null)
+            {
+                bool blocked = _player.Suspended || !_player.Combat.Alive || Time.timeScale <= 0f ||
+                    _temporalDirector?.RewardSelection == true || _temporalDirector?.VendingOpen == true;
+                _aimMark.Present(_weapon, _player, _worldCamera, _canvas, blocked,
+                    _shot / Mathf.Max(.01f, _crosshairRecoil), _jump / Mathf.Max(.01f, _crosshairJump),
+                    _landing / Mathf.Max(.01f, _landingFeedback));
+            }
 
             var color = _motor.Magnetic ? new Color(0.27f, 0.88f, 0.90f) : new Color(1f, 0.42f, 0.17f);
             _gravityIndicator.color = Color.Lerp(color, Color.white, Mathf.Max(_gravityPulse * _gravityFeedback, _shot * 0.05f) * (0.35f + 0.65f * motion));

@@ -79,8 +79,6 @@ namespace Overtime
                 return;
             }
 
-            var radius = outline ? 3f : 1.75f;
-            Stroke(vh, new Vector2(-radius, 0f), new Vector2(radius, 0f), 2f * radius, tint);
             if (_optic == WeaponOptic.Vane)
             {
                 for (var sign = -1; sign <= 1; sign += 2)
@@ -129,7 +127,7 @@ namespace Overtime
             }
         }
 
-        private static void Stroke(VertexHelper vh, Vector2 a, Vector2 b, float thickness, Color32 tint)
+        internal static void Stroke(VertexHelper vh, Vector2 a, Vector2 b, float thickness, Color32 tint)
         {
             var i = vh.currentVertCount;
             var offset = Vector2.Perpendicular((b - a).normalized) * (thickness * 0.5f);

@@ -421,11 +421,12 @@ namespace Overtime.Tests
         }
 
         [UnityTest]
-        public IEnumerator CalibratedAdsPreservesPhysicalSightsAndScopeHousingWithoutAHudCrosshair()
+        public IEnumerator CalibratedAdsPreservesPhysicalSightsAndRestoresHipReticle()
         {
             var gun = _route.Weapon;
             var hud = _player.GetComponentInChildren<PlaygroundHud>();
-            var hip = hud.transform.Find("Reticle");
+            var hip = hud.transform.Find("Weapon aim");
+            Assert.That(hip, Is.Not.Null, "The playable hip HUD must contain the live weapon reticle.");
             var header = hud.transform.Find("Sector Encounter");
             var scope = hud.GetComponentInChildren<DeadlineScope>();
             var scopeImage = scope.GetComponent<UnityEngine.UI.RawImage>();
@@ -434,13 +435,15 @@ namespace Overtime.Tests
             var types = new[] { WeaponId.Directive, WeaponId.Compliance, WeaponId.Termination, WeaponId.Deadline };
             foreach (var id in types)
             {
+                // Zero requested modifiers in DebugLootWeapon means roll random loot, not iron sights.
                 Assert.That(_route.DebugLootWeapon(id, WeaponRarity.Common, 0, 52, true), Is.True);
+                gun.DebugEquipInstance(new WeaponInstance(4100 + (int)id, gun.ActiveDefinition, WeaponRarity.Common));
                 _player.PlaceAt(_route.ActiveRoom.Entry.position + Vector3.up, Quaternion.AngleAxis(90f, Vector3.forward));
                 gun.AdvanceAim(1f, true, false);
                 yield return null;
                 yield return null;
 
-                Assert.That(hip == null || !hip.gameObject.activeInHierarchy, Is.True);
+                Assert.That(hip.GetComponent<UnityEngine.UI.Graphic>().enabled, Is.False);
                 // This fixture deliberately asks for a common gun with no optical modification.
                 Assert.That(scopeImage.enabled, Is.False);
                 Assert.That(header.gameObject.activeSelf, Is.True);
@@ -453,11 +456,18 @@ namespace Overtime.Tests
                 Assert.That(actualCamera.fieldOfView, Is.EqualTo(expectedFov).Within(0.08f));
             }
 
+            gun.DebugEquipInstance(new WeaponInstance(4199, gun.ActiveDefinition, WeaponRarity.Common, false, true));
+            gun.AdvanceAim(1f, true, false);
+            yield return null;
+            yield return null;
+            Assert.That(scopeImage.enabled, Is.True, "Native DEADLINE scope must still render.");
+            Assert.That(hip.GetComponent<UnityEngine.UI.Graphic>().enabled, Is.False);
+
             gun.AdvanceAim(1f, false, true);
             yield return null;
             yield return null;
             Assert.That(scopeImage.enabled, Is.False);
-            Assert.That(hip == null || !hip.gameObject.activeInHierarchy, Is.True, "Returning to hip aim does not restore a HUD crosshair.");
+            Assert.That(hip.GetComponent<UnityEngine.UI.Graphic>().enabled, Is.True, "Hip fire restores the live reticle.");
             Assert.That(header.gameObject.activeSelf, Is.True);
         }
 
@@ -697,7 +707,7 @@ namespace Overtime.Tests
                 SwingAndRecover();
                 Assert.That(rearHits, Is.EqualTo(1));
                 Assert.That(hitWeakPoint, Is.True, "The rear power cell is exposed when the shield faces away.");
-                Assert.That(rearDamage, Is.EqualTo(90f)); // 45 knife damage × 2 rear weak-point multiplier.
+                Assert.That(rearDamage, Is.EqualTo(90f)); // 45 knife damage Г— 2 rear weak-point multiplier.
                 Assert.That(enemy.Health.Current, Is.EqualTo(hitPoints - 90));
             }
             finally
