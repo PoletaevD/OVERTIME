@@ -108,6 +108,13 @@ namespace Overtime.Tests
 
         private static IEnumerator CaptureReticleProof(string label)
         {
+            Canvas.ForceUpdateCanvases();
+            var mark = Object.FindAnyObjectByType<PlaygroundPlayer>().GetComponentInChildren<WeaponAimMark>(true);
+            var ink = mark.canvasRenderer.GetMesh().colors32;
+            Assert.That(ink.Any(c => c.r == 255 && c.a > 0), Is.True, label);
+            Assert.That(ink.All(c => c.r == c.g && c.g == c.b && (c.r == 0 || c.r == 255)),
+                Is.True, $"{label}: only white strokes and a black contrast outline are allowed");
+
             // Optional visual proof from the same Game View and simulation as the assertions.
             var folder = SessionState.GetString("Overtime.ReticleProofDirectory", string.Empty);
             if (string.IsNullOrEmpty(folder)) yield break;
@@ -192,12 +199,26 @@ namespace Overtime.Tests
             yield return CaptureReticleProof("state-reload");
             Assert.That(Gun.IsReloading, Is.True);
             Advance(240);
+            var oldSlot = Gun.ActiveSlot;
             Gun.Simulate(Tick,false,false,true,_player.AimRay,_player.AimUp,Pool,selection:WeaponSlotInput.Toggle);
-            Advance(3);
+            Advance(9);
             yield return null;
-            yield return CaptureReticleProof("state-swap");
-            Assert.That(Gun.IsSwitching, Is.True);
-            Advance(60);
+            Assert.That(Gun.ActiveSlot, Is.EqualTo(oldSlot));
+            yield return CaptureReticleProof("state-swap-out");
+            Assert.That(mark.canvasRenderer.GetMesh().colors32.Max(c => c.a), Is.InRange(110, 145));
+            Advance(9);
+            yield return null;
+            Assert.That(Gun.ActiveSlot, Is.Not.EqualTo(oldSlot));
+            Assert.That(mark.enabled, Is.False, "The reticle is invisible when the weapon identity changes.");
+            Advance(9);
+            yield return null;
+            yield return CaptureReticleProof("state-swap-in");
+            Assert.That(mark.canvasRenderer.GetMesh().colors32.Max(c => c.a), Is.InRange(110, 145));
+            Advance(9);
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Assert.That(Gun.IsSwitching, Is.False);
+            Assert.That(mark.canvasRenderer.GetMesh().colors32.Max(c => c.a), Is.EqualTo(255));
             Advance(35, ads:true);
             yield return null;
             Assert.That(mark.enabled, Is.False);

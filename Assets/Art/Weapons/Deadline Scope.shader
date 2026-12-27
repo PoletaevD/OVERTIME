@@ -100,8 +100,8 @@ Shader "Overtime/Deadline Scope"
                 marks = max(marks, max(horizontalTick * Line(p.y, 0.011, aa), verticalTick * Line(p.x, 0.015, aa)));
                 float posts = max(Span(axis.x, 0.50, 0.73, aa) * Line(p.y, 0.0038, aa), Span(axis.y, 0.49, 0.73, aa) * Line(p.x, 0.0038, aa));
                 float shadow = max(horizontal * Line(p.y, 0.0047, aa), vertical * Line(p.x, 0.0047, aa));
-                optics = Over(optics, half3(0.005, 0.012, 0.015), max(shadow * 0.9, posts));
-                optics = Over(optics, half3(0.64, 0.79, 0.79), marks * 0.84);
+                optics = Over(optics, half3(0, 0, 0), max(shadow * 0.9, posts));
+                optics = Over(optics, half3(1, 1, 1), marks * 0.84);
                 return optics * input.color.a;
             }
             ENDHLSL

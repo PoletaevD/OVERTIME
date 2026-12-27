@@ -3,14 +3,14 @@ using UnityEngine.UI;
 
 namespace Overtime
 {
-    // An overlay, independent of the moving visor. Pale ticks measure the cone; colored ink identifies the gun.
+    // An overlay, independent of the moving visor. White ticks measure the cone.
     internal sealed class WeaponAimMark : MaskableGraphic
     {
         private WeaponId _id;
         private float _radius, _motion, _fire, _air, _reload, _swap, _phase, _charge;
         private float _alpha;
-        private static readonly Color32 s_paper = new(243, 250, 245, 255);
-        private static readonly Color32 s_edge = new(7, 18, 27, 212);
+        private static readonly Color32 s_paper = new(255, 255, 255, 255);
+        private static readonly Color32 s_edge = new(0, 0, 0, 212);
         internal float SpreadRadius => _radius;
 
         internal static WeaponAimMark Create(Transform host)
@@ -28,7 +28,11 @@ namespace Overtime
             bool blocked, float shot, float jump, float landing)
         {
             float ads = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.08f, .65f, gun.AimBlend));
-            enabled = !blocked && camera && ads > .001f && gun.ActiveDefinition != null && !gun.HasBeatGun;
+            var switchProgress = gun.SwitchProgress;
+            // The weapon changes at mid-dip; use its sine-eased down/up phase, not a second clock.
+            float switchOpacity = Mathf.Cos(switchProgress * Mathf.PI);
+            _alpha = ads * switchOpacity * switchOpacity;
+            enabled = !blocked && camera && _alpha > .001f && gun.ActiveDefinition != null && !gun.HasBeatGun;
             if (!enabled) return;
             _id = gun.ActiveDefinition.Id;
             var ray = player.AimRay;
@@ -48,9 +52,8 @@ namespace Overtime
             _fire = animate ? Mathf.Clamp01(shot) : 0f;
             _air = animate ? Mathf.Max(motor.Grounded ? 0f : .45f, Mathf.Clamp01(jump)) - Mathf.Clamp01(landing) : 0f;
             _reload = gun.IsReloading ? gun.ReloadProgress : -1f;
-            _swap = gun.IsSwitching && animate ? Mathf.Sin(gun.SwitchProgress * Mathf.PI) : 0f;
+            _swap = gun.IsSwitching && animate ? Mathf.Sin(switchProgress * Mathf.PI) : 0f;
             _charge = gun.ChargeProgress;
-            _alpha = ads;
             SetVerticesDirty();
         }
 
@@ -62,7 +65,6 @@ namespace Overtime
             {
                 bool shadow = pass == 0;
                 var white = shadow ? s_edge : s_paper;
-                var color = shadow ? s_edge : Accent(_id);
                 var w = shadow ? 3.3f : 1.65f;
                 void Line(Vector2 a, Vector2 b, Color32 c, float width = 1f)
                 {
@@ -86,7 +88,7 @@ namespace Overtime
                 {
                     var x = Polar(angle + roll);
                     var y = Vector2.Perpendicular(x);
-                    Line(x*(ring+x1) + y*y1, x*(ring+x2) + y*y2, color);
+                    Line(x*(ring+x1) + y*y1, x*(ring+x2) + y*y2, white);
                 }
                 void Arc(float r, float start, float sweep, Color32 ink)
                 {
@@ -108,7 +110,7 @@ namespace Overtime
                         for (int i=0;i<4;i++)
                         {
                             float a = 90f*i;
-                            Arc(ring,a+18f,54f,color);
+                            Arc(ring,a+18f,54f,white);
                             Mark(a+18f,0f,0f,reach*.6f,-2f);
                         }
                         break;
@@ -122,7 +124,7 @@ namespace Overtime
                         for (int i=0;i<2;i++)
                         {
                             float a = i*180f;
-                            Arc(ring,a-42f,84f,color);
+                            Arc(ring,a-42f,84f,white);
                             Mark(a,reach,-4f,reach,4f);
                         }
                         break;
@@ -137,7 +139,7 @@ namespace Overtime
                         for (int i=0;i<2;i++)
                         {
                             float a=i*180f;
-                            Arc(ring+reach,a-42,30,color); Arc(ring+reach,a+12,30,color);
+                            Arc(ring+reach,a-42,30,white); Arc(ring+reach,a+12,30,white);
                             Mark(a,0,0,reach,0);
                         }
                         break;
@@ -145,8 +147,8 @@ namespace Overtime
                         for (int i=0;i<3;i++)
                         {
                             float a=30+i*120;
-                            Arc(ring,a-24,48,color);
-                            Arc(ring+reach,a-12,24,color);
+                            Arc(ring,a-24,48,white);
+                            Arc(ring+reach,a-12,24,white);
                         }
                         break;
                     case WeaponId.Overtime: // Paired chevrons, open at both sides
@@ -154,7 +156,7 @@ namespace Overtime
                             Mark(a,0,-4,3,0); Mark(a,3,0,0,4);
                             Mark(a,reach,-4,reach+3,0); Mark(a,reach+3,0,reach,4); } break;
                     case WeaponId.SeveranceMkII: // Two half-moons with indexing tabs
-                        for (int i=0;i<2;i++) { float a=i*180; Arc(ring,a-36,72,color); Mark(a,0,0,reach,0); }
+                        for (int i=0;i<2;i++) { float a=i*180; Arc(ring,a-36,72,white); Mark(a,0,0,reach,0); }
                         Mark(90,1,-2,1,2); Mark(270,1,-2,1,2); break;
                 }
                 if (_reload >= 0f) Arc(ring+reach+5f,-90f,Mathf.Max(2f,_reload*360f),white);
@@ -166,14 +168,5 @@ namespace Overtime
             float a = degrees * Mathf.Deg2Rad;
             return new Vector2(Mathf.Cos(a), Mathf.Sin(a));
         }
-
-        private static Color32 Accent(WeaponId id) => id switch
-        {
-            WeaponId.Termination or WeaponId.Severance => new Color32(255,176,99,255),
-            WeaponId.Deadline or WeaponId.SeveranceMkII => new Color32(171,203,255,255),
-            WeaponId.ChainOfCommand or WeaponId.Micromanagement => new Color32(145,251,198,255),
-            WeaponId.Overtime => new Color32(245,182,242,255),
-            _ => new Color32(122,232,241,255)
-        };
     }
 }
