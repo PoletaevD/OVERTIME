@@ -177,7 +177,7 @@ namespace Overtime.Tests
             {
                 Assert.That(_pool.ReadMagneticBend(i),Is.Positive,name+" pellet "+i);
                 Assert.That(_pool.TryReadProjectile(i,out _,out _,out var damage,out _),Is.True);
-                Assert.That(damage,Is.EqualTo(gun.DamageFor(gun.ActiveSlot)*.70f*(echo?ArcProfile.EchoPrimary:1f)).Within(.0001f));
+                Assert.That(damage,Is.EqualTo(gun.DamageFor(gun.ActiveSlot)*.85f*(echo?ArcProfile.EchoPrimary:1f)).Within(.0001f));
             }
             Assert.That(_pool.TryReadFlight(0,out _,out var speed,out _),Is.True);
             _pool.Simulate(2f/speed);
@@ -286,6 +286,107 @@ namespace Overtime.Tests
             }
         }
 
+
+        [TestCase(5f)]
+        [TestCase(12f)]
+        public void EquippedShotgunKeepsDistinctLanesIntoTheTorso(float depth)
+        {
+            var def=UnityEditor.AssetDatabase.LoadAssetAtPath<WeaponDefinition>("Assets/Settings/Weapons/ARC-02 Termination.asset");
+            var gun=Object.FindAnyObjectByType<PlaygroundPlayer>().Combat.Weapon;
+            gun.DebugEquipInstance(new WeaponInstance(-909,def,WeaponRarity.Epic,
+                new WeaponAffix(WeaponModifier.MagneticRounds,1f,WeaponModTier.I)));
+            var torso=_target.MagneticBody.bounds;
+            var ray=new Ray(torso.center-new Vector3(depth*.36f,0f,depth),Vector3.forward);
+            Object.FindAnyObjectByType<PlaygroundPlayer>().PlaceAt(ray.origin-Vector3.up*.7f,Quaternion.identity);
+            for (int tick=0;tick<150 && _pool.ActiveCount==0;tick++)
+                gun.Simulate(TemporalTimeline.TickDuration,tick==0,false,true,ray,Vector3.up,_pool);
+            var count=def.Tuning.Pellets;
+            Assert.That(_pool.ActiveCount,Is.EqualTo(count));
+            var director=Object.FindAnyObjectByType<TemporalDirector>();
+            var ends=new Vector3[count];
+            var hp=_target.Health.PreciseCurrent;
+            for (int i=0;i<800 && _pool.ActiveCount>0;i++)
+            {
+                if(i==Mathf.RoundToInt(depth*.62f/def.Tuning.Speed*1000f))
+                {
+                    _pool.Present(director.WorldTimeline,TemporalMode.Normal,true);
+                    var line=_pool.transform.Find("Player Projectile 01").GetComponent<LineRenderer>();
+                    Assert.That(line.enabled,Is.True);
+                    var heads=Enumerable.Range(0,count).Select(Position).ToArray();
+                    Assert.That(heads.Max(p=>p.y)-heads.Min(p=>p.y),Is.GreaterThan(depth*.055f),
+                        "Pellets must stay apart mid-flight too, not converge and fan out again.");
+                    var tail=Vector3.Distance(line.GetPosition(0),line.GetPosition(line.positionCount-1));
+                    Assert.That(tail,Is.LessThan(2.2f),"A magnetic shotgun should keep short, readable pellet trails.");
+                }
+                for (int j=0;j<count;j++)
+                    if (_pool.TryReadFlight(j,out var flight,out _,out _)) ends[j]=flight.origin;
+                _pool.Simulate(1f/1000f);
+            }
+            Assert.That(_target.Health.PreciseCurrent,Is.LessThan(hp));
+            var width=ends.Max(p=>p.x)-ends.Min(p=>p.x);
+            var height=ends.Max(p=>p.y)-ends.Min(p=>p.y);
+            TestContext.WriteLine($"At {depth}m, impact footprint {width:F3} x {height:F3}m");
+            Assert.That(height,Is.GreaterThan(torso.size.y*.32f),"The eight lanes must not pinch into one centre point.");
+            Assert.That(width,Is.GreaterThan(torso.size.x*.32f));
+        }
+
+        [TestCase(false,1)]
+        [TestCase(true,1)]
+        [TestCase(false,8)]
+        public void MagneticBankAcquiresOnlyAfterReflectionAndDoesNotChargeDamageTwice(bool covered,int pellets)
+        {
+            // The guard is outside the initial forward cone; the angled wall exposes it on the return flight.
+            var body=_target.MagneticBody.bounds.center;
+            var bank=body-new Vector3(7f,0f,1.4f);
+            var wall=new GameObject("Angled bank witness");
+            wall.transform.SetPositionAndRotation(bank,Quaternion.LookRotation((Vector3.right-Vector3.forward).normalized));
+            wall.AddComponent<BoxCollider>().size=new Vector3(3f,3f,.05f);
+            var cover=new GameObject("Return cover");
+            cover.transform.position=Vector3.Lerp(bank,body,.55f);
+            cover.AddComponent<BoxCollider>().size=new Vector3(.1f,4f,5f);
+            cover.SetActive(covered);
+            Physics.SyncTransforms();
+            try
+            {
+                var ray=new Ray(bank-Vector3.forward*3f,Vector3.forward);
+                var profile=new ProjectileBallistics(WeaponId.Directive,1,1,0f,.8f,0f,0f,0f,0f,magneticGuidance:1f);
+                Assert.That(_pool.TryLaunchVolley(ray,Vector3.up,Vector3.zero,30f,1f,20f,.02f,10f,
+                    Physics.DefaultRaycastLayers,false,false,profile,pellets,pellets>1 ? 5f : 0f,0,0),Is.True);
+                Assert.That(_pool.ReadMagneticBend(0),Is.Zero);
+                var hp=_target.Health.PreciseCurrent;
+                var hits=0;
+                Object.FindAnyObjectByType<TemporalDirector>().DamageConfirmed+=
+                    (actor,_,damage,_,_)=>{ if(ReferenceEquals(actor,_target) && damage.Amount>0) hits++; };
+                for(int i=0;i<32;i++) _pool.Simulate(1f/240f);
+                if (covered)
+                {
+                    Assert.That(_pool.ReadMagneticBend(0),Is.Zero,"No guidance through cover after a bank.");
+                    for(int i=0;i<100;i++) _pool.Simulate(1f/240f);
+                    Assert.That(_target.Health.PreciseCurrent,Is.EqualTo(hp));
+                    return;
+                }
+                Assert.That(_pool.ReadMagneticBend(0),Is.Positive,"Fresh magnetic arc after the bank.");
+                Assert.That(_pool.TryReadProjectile(0,out _,out var remaining,out var outgoing,out _),Is.True);
+                Assert.That(outgoing,Is.EqualTo(10f*.85f*.8f).Within(.0001f),"Only the bank retention applies to the already-discounted shot.");
+                Assert.That(remaining,Is.Zero);
+                if (pellets>1)
+                {
+                    Assert.That(Enumerable.Range(0,pellets).Count(j=>_pool.ReadMagneticBend(j)>0f),Is.GreaterThan(1));
+                    var heads=Enumerable.Range(0,pellets).Select(Position).ToArray();
+                    Assert.That(heads.Max(p=>p.y)-heads.Min(p=>p.y),Is.GreaterThan(.1f),"Reflected volley still fans out.");
+                }
+                _pool.Capture(2);
+                for(int i=0;i<12;i++) _pool.Simulate(1f/240f);
+                var onArc=Position(0);
+                _pool.Restore(2);
+                for(int i=0;i<12;i++) _pool.Simulate(1f/240f);
+                Assert.That(Vector3.Distance(onArc,Position(0)),Is.LessThan(.0001f));
+                for(int i=0;i<100;i++) _pool.Simulate(1f/240f);
+                Assert.That(_target.Health.PreciseCurrent,Is.LessThan(hp));
+                if(pellets==1) Assert.That(hits,Is.EqualTo(1),"One physical impact on the guard after replaying the bank.");
+            }
+            finally { Object.DestroyImmediate(cover); Object.DestroyImmediate(wall); }
+        }
 
         private void Launch(Ray ray, int pellets = 1, float range = 30f, float guidance = 1f)
         {

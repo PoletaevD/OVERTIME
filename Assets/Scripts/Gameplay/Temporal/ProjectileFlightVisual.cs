@@ -241,7 +241,8 @@ namespace Overtime
             Vector3 arcRoundAxis = default, TemporalProjectileEmitter.BodyLockCurve magnetic=default)
         {
             var bowed = arcRoundAxis.sqrMagnitude > .5f;
-            var smartTrail = magnetic.Valid ? Mathf.Clamp(magnetic.Span*.65f,4.4f,9f) : 0f;
+            // A shotgun volley is read as separate dots with short tails, not long overlapping ribbons.
+            var smartTrail = magnetic.Valid ? (_form == Form.Pellet ? _traceLength : Mathf.Clamp(magnetic.Span*.65f,4.4f,9f)) : 0f;
             var smart = magnetic.Valid && segment > magnetic.Start && segment < magnetic.Start + magnetic.Span + smartTrail;
             var tangent = bowed || smart
                 ? (direction + arcRoundAxis * TemporalProjectileEmitter.ArcRoundBowSlope(segment) + magnetic.Slope(segment)).normalized

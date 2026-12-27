@@ -195,6 +195,7 @@ namespace Overtime
 
                 var direction = projectile.Direction;
                 var blastSpent = projectile.BlastSpent;
+                var magneticBend = projectile.MagneticBend;
                 var payloadArmed = projectile.PayloadArmed;
                 if (projectile.Ballistics.Acceleration > 0f)
                 {
@@ -257,7 +258,7 @@ namespace Overtime
                     _splitQueue[pendingSplits++] = slot;
                 }
 
-                Apply(slot, projectile.BlastSpent != blastSpent || projectile.PayloadArmed != payloadArmed, projectile.Direction != direction);
+                Apply(slot, projectile.BlastSpent != blastSpent || projectile.PayloadArmed != payloadArmed || projectile.MagneticBend != magneticBend, projectile.Direction != direction);
             }
 
             for (var index = 0; index < pendingSplits; index++)
@@ -450,6 +451,7 @@ namespace Overtime
                     projectile.Damage = damage * ArcProfile.EchoSecondary;
                     projectile.ArcDelay = EchoLaunchDelay(ballistics.Signature);
                     projectile.IsEcho = true;
+                    projectile.PelletLane = default;
                     projectile.ArcRoundAxis = default;
                     projectile.PayloadArmed = false;
                     projectile.ChillArmed = false;
@@ -506,6 +508,10 @@ namespace Overtime
                         : duplicate ? twinDamage : WeaponModTiers.FanSideDamage(fanTier,false));
                 }
 
+                projectile.PelletSpread = authored && pellets > 1 && ballistics.MagneticGuidance > 0f ? Mathf.Sin(spread * Mathf.Deg2Rad) : 0f;
+                projectile.PelletLane = projectile.PelletSpread > .0001f
+                    ? Vector3.ClampMagnitude(Vector3.ProjectOnPlane(projectile.Direction, aim.direction) /
+                        projectile.PelletSpread, 1f) : default;
                 if (arc.Kind != ArcKind.None) projectile.ArcUp = ArcProfile.SafeUp(projectile.Direction, aimUp);
                 // Only the authored round starts an Arc payload. If it later forks, the branches share that charge.
                 projectile.ArcRoundAxis = main && projectile.PayloadArmed && ballistics.Payload == WeaponPayload.Arc
@@ -815,6 +821,7 @@ namespace Overtime
                 Travel(ref projectile, travelled, axialScale);
                 distance -= travelled;
                 var beforeSpeed = projectile.Speed;
+                var beforeBanks = projectile.Ricochets;
                 if (!ResolveImpact(ref projectile, capsule, collider, point, normal))
                 {
                     projectile.Hit = true;
@@ -823,6 +830,19 @@ namespace Overtime
 
                 if (projectile.Range <= 0f || projectile.Settled)
                     return;
+
+                if (beforeBanks != projectile.Ricochets && projectile.Ballistics.MagneticGuidance > 0f)
+                {
+                    // ResolveImpact has now installed the reflected direction, exclusions,
+                    // retention and fuse speed. Reacquire once, without re-launching.
+                    AssignBodyLock(ref projectile,(projectile.Position-point).normalized);
+                    if (projectile.Lock.Valid)
+                    {
+                        var budget = distance * axialScale * projectile.Speed / beforeSpeed;
+                        AdvanceBodyLock(ref projectile, Mathf.Min(budget, projectile.Range), ref collisions);
+                        return;
+                    }
+                }
 
                 // A fuse bounce changes its remaining motion budget for this same
                 // fixed step. A disk keeps its speed while retention affects only damage.
@@ -1096,6 +1116,7 @@ namespace Overtime
             if (projectile.Ballistics.Arc != ArcKind.None)
                 projectile.ArcUp = ArcProfile.ReframeUp(projectile.ArcUp, projectile.Direction, reflected);
             projectile.Direction = reflected;
+            projectile.PelletLane = Vector3.Reflect(projectile.PelletLane, normal);
             projectile.ArcRoundAxis = default; // Do not start a second bow on a redirect.
             projectile.Lock = default;
             projectile.Position = point + normal * (projectile.Radius + SurfaceSkin);
@@ -1709,6 +1730,8 @@ namespace Overtime
             internal Vector3 ArcRoundAxis;
             internal float ArcDelay;
             internal float MagneticBend;
+            internal Vector3 PelletLane;
+            internal float PelletSpread;
             internal BodyLockCurve Lock;
             internal int LegendaryWeaponInstanceId;
             internal Vector3 LegendaryBankAim;

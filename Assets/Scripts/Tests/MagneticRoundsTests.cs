@@ -43,7 +43,7 @@ namespace Overtime.Tests
             Assert.That(missing.Valid, Is.False);
             Assert.That(missing.Offset(11f), Is.EqualTo(Vector3.zero));
             Assert.That(missing.Slope(11f), Is.EqualTo(Vector3.zero));
-            Assert.That(TemporalProjectileEmitter.SmartAmmoDamage, Is.EqualTo(.70f));
+            Assert.That(TemporalProjectileEmitter.SmartAmmoDamage, Is.EqualTo(.85f));
         }
     }
 }
