@@ -59,7 +59,7 @@ namespace Overtime.Tests
             _player.CameraRig.ReducedMotion = false;
             _director.ExecutorTestInvulnerable = false;
             var room = _route.Current;
-            WalkTo(_route.ActiveRoom.transform.TransformPoint(0f, .89f, 4.15f));
+            yield return WalkTo(_route.ActiveRoom.transform.TransformPoint(0f, .89f, 4.15f));
             Assert.That(room.State, Is.EqualTo(EncounterState.Active));
             var drone = room.Enemies.Single(enemy => enemy.Kind == SecurityEnemyKind.Drone);
             foreach (var enemy in room.Enemies.Where(enemy => enemy != drone))
@@ -105,7 +105,7 @@ namespace Overtime.Tests
             Assert.That(_route.CurrentNode.Room.Id, Is.EqualTo("checkpoint"));
             Assert.That(_route.CurrentNode.Variant, Is.EqualTo(branch));
             Assert.That(room.State, Is.EqualTo(EncounterState.Waiting));
-            WalkTo(outgoing.transform.TransformPoint(0f, .89f, 4.15f));
+            yield return WalkTo(outgoing.transform.TransformPoint(0f, .89f, 4.15f));
             _director.Advance(0d, default);
             Assert.That(room.State, Is.EqualTo(EncounterState.Active));
 
@@ -150,19 +150,19 @@ namespace Overtime.Tests
             var exit = outgoing.Exit;
             Place(exit.position - exit.forward * 1.1f);
             var throat = new Vector3(exit.position.x, exit.position.y, door.z);
-            WalkTo(throat, stopAtDraft: true);
+            yield return WalkTo(throat, stopAtDraft: true);
             Assert.That(_director.RewardSelection, Is.True);
             Assert.That(_route.ConfirmUpgrade(0), Is.True);
-            WalkTo(throat);
-            WalkTo(door);
-            WalkTo(turn);
+            yield return WalkTo(throat);
+            yield return WalkTo(door);
+            yield return WalkTo(turn);
             Assert.That(passage.Selected, Is.EqualTo(branch));
             var staged = _route.GetComponentsInChildren<RoomRuntime>().Single(candidate => candidate != outgoing);
             Assert.That(staged.transform.Find("Architecture/Arrival Door").gameObject.activeSelf, Is.False);
-            WalkTo(destination.position + destination.rotation * new Vector3(0f, .89f, -3f));
+            yield return WalkTo(destination.position + destination.rotation * new Vector3(0f, .89f, -3f));
             // The chosen office doors open in LateUpdate, not on simulated world ticks.
             yield return null;
-            WalkTo(destination.position + destination.rotation * new Vector3(0f, .89f, 4.45f));
+            yield return WalkTo(destination.position + destination.rotation * new Vector3(0f, .89f, 4.45f));
             Assert.That(_route.RoomIndex, Is.EqualTo(1));
             Assert.That(_route.Current.State, Is.EqualTo(EncounterState.Active));
 
@@ -318,7 +318,7 @@ namespace Overtime.Tests
                 var exit = outgoing.Exit;
                 Place(exit.position - exit.forward * 1.1f);
                 var throat = new Vector3(exit.position.x, exit.position.y, door.z);
-                WalkTo(throat, stopAtDraft: true);
+                yield return WalkTo(throat, stopAtDraft: true);
                 if (room.Boss == null && !quiet)
                 {
                     Assert.That(_director.RewardSelection, Is.True);
@@ -331,11 +331,11 @@ namespace Overtime.Tests
                 var revision = _route.Progression.Build.Revision;
                 var magazine = weapon.Magazine;
                 var stock = weapon.Capture().Stock;
-                WalkTo(throat);
-                WalkTo(door);
-                WalkTo(turn);
+                yield return WalkTo(throat);
+                yield return WalkTo(door);
+                yield return WalkTo(turn);
                 Assert.That(passage.Selected, Is.EqualTo(branch));
-                WalkTo(destination.position + destination.rotation * new Vector3(0f, 0.89f, 4.45f));
+                yield return WalkTo(destination.position + destination.rotation * new Vector3(0f, 0.89f, 4.45f));
                 Assert.That(_route.RoomIndex, Is.EqualTo(index + 1));
                 Assert.That(_route.Transferring, Is.False);
                 if (_route.InPassage) Assert.That(_route.CurrentNode.Room.IsQuiet, Is.True, _route.Current.RoomName);
@@ -415,16 +415,17 @@ namespace Overtime.Tests
             Physics.SyncTransforms();
         }
 
-        private void WalkTo(Vector3 point, bool stopAtDraft = false)
+        private IEnumerator WalkTo(Vector3 point, bool stopAtDraft = false)
         {
             var offset = Vector3.ProjectOnPlane(point - _player.transform.position, Vector3.up);
             for (var frame = 0; frame < 480 && offset.magnitude > 0.16f; frame++)
             {
+                if ((frame & 7) == 0) yield return null; // Let the actual terminal door hinges update.
                 var before = _player.transform.position;
                 var direction = Vector3.ClampMagnitude(offset * 3f, 1f);
                 _director.Advance(Tick, new TemporalInput(new Vector2(direction.x, direction.z), default, false, false, false, default));
                 Assert.That(Vector3.Distance(before, _player.transform.position), Is.LessThan(0.18f));
-                if (stopAtDraft && _director.RewardSelection) return;
+                if (stopAtDraft && _director.RewardSelection) yield break;
                 offset = Vector3.ProjectOnPlane(point - _player.transform.position, Vector3.up);
             }
 

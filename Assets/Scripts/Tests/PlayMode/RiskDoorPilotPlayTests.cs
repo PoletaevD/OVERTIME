@@ -134,16 +134,16 @@ namespace Overtime.Tests
             var door = passage.CrossingPoint(chosen);
             var throat = new Vector3(exit.position.x, exit.position.y, door.z);
             Place(exit.position - exit.forward * 1.1f);
-            Walk(throat, true);
+            yield return Walk(throat, true);
             Assert.That(_director.RewardSelection, Is.True);
             Assert.That(_route.ConfirmUpgrade(0), Is.True);
-            Walk(throat);
-            Walk(door);
-            Walk(passage.TurnPoint(chosen));
+            yield return Walk(throat);
+            yield return Walk(door);
+            yield return Walk(passage.TurnPoint(chosen));
             Assert.That(passage.Selected, Is.EqualTo(chosen));
             Assert.That(passage.Select(1 - chosen, true), Is.False);
             var end = passage.DestinationSocket(chosen);
-            Walk(end.position + end.rotation * new Vector3(0f, .89f, 4.45f));
+            yield return Walk(end.position + end.rotation * new Vector3(0f, .89f, 4.45f));
             Assert.That(_route.RoomIndex, Is.EqualTo(fork));
             Assert.That(_route.CurrentNode, Is.SameAs(branches[chosen]));
             Assert.That(_route.Current.Enemies.Length, Is.EqualTo(branches[chosen].Room.Variants[branches[chosen].Variant].Markers.Length));
@@ -168,14 +168,15 @@ namespace Overtime.Tests
             Physics.SyncTransforms();
         }
 
-        private void Walk(Vector3 point, bool stopAtDraft = false)
+        private IEnumerator Walk(Vector3 point, bool stopAtDraft = false)
         {
             var offset = Vector3.ProjectOnPlane(point - _player.transform.position, Vector3.up);
             for (int frame = 0; frame < 480 && offset.magnitude > .16f; frame++)
             {
+                if ((frame & 7) == 0) yield return null; // Let the actual terminal door hinges update.
                 var dir = Vector3.ClampMagnitude(offset * 3f, 1f);
                 _director.Advance(Tick, new TemporalInput(new Vector2(dir.x, dir.z), default, false, false, false, default));
-                if (stopAtDraft && _director.RewardSelection) return;
+                if (stopAtDraft && _director.RewardSelection) yield break;
                 offset = Vector3.ProjectOnPlane(point - _player.transform.position, Vector3.up);
             }
             Assert.That(offset.magnitude, Is.LessThanOrEqualTo(.16f), $"Could not reach {point}");

@@ -788,14 +788,14 @@ namespace Overtime.Tests
                 var end = passage.DestinationSocket(branch);
                 Assert.That(Object.FindObjectsByType<RoomRuntime>(FindObjectsSortMode.None), Has.Length.EqualTo(1));
                 var throat = new Vector3(exit.position.x, exit.position.y, door.z);
-                WalkTo(throat, stopAtDraft: true);
+                yield return WalkTo(throat, stopAtDraft: true);
                 Assert.That(passage.Selected, Is.EqualTo(-1));
                 Assert.That(_director.RewardSelection, Is.True);
                 Assert.That(_route.ConfirmUpgrade(0), Is.True);
-                WalkTo(throat);
+                yield return WalkTo(throat);
                 var residentBefore = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
-                WalkTo(door);
-                WalkTo(turn);
+                yield return WalkTo(door);
+                yield return WalkTo(turn);
                 var residentDuring = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
                 Assert.That(passage.Selected, Is.EqualTo(branch));
                 Assert.That(Object.FindObjectsByType<RoomRuntime>(FindObjectsSortMode.None), Has.Length.EqualTo(2));
@@ -805,7 +805,7 @@ namespace Overtime.Tests
                 var energy = _director.Energy.Current;
                 var revision = _route.Progression.Build.Revision;
 
-                WalkTo(end.position + end.rotation * (Vector3.forward * 4.4f + Vector3.up * 0.89f));
+                yield return WalkTo(end.position + end.rotation * (Vector3.forward * 4.4f + Vector3.up * 0.89f));
                 Assert.That(_route.CurrentNode, Is.SameAs(chosen));
                 Assert.That(_route.RoomIndex, Is.EqualTo(roomIndex + 1));
                 Assert.That(_route.ActiveRoom.Encounter.CombatZone.bounds.Intersects(oldBounds), Is.False);
@@ -833,18 +833,19 @@ namespace Overtime.Tests
             Assert.That(_route.Passage, Is.Null);
         }
 
-        private void WalkTo(Vector3 point, bool stopAtDraft = false)
+        private IEnumerator WalkTo(Vector3 point, bool stopAtDraft = false)
         {
             var planar = Vector3.ProjectOnPlane(point - _player.transform.position, Vector3.up);
             for (var tick = 0; tick < 360 && planar.magnitude > 0.16f; tick++)
             {
+                if ((tick & 7) == 0) yield return null; // Let the actual terminal door hinges update.
                 var before = _player.transform.position;
                 var heading = _player.CameraRig.Heading.normalized;
                 var right = Vector3.Cross(Vector3.up, heading);
                 var direction = Vector3.ClampMagnitude(planar * 3f, 1f);
                 var move = new Vector2(Vector3.Dot(right, direction), Vector3.Dot(heading, direction));
                 _director.Advance(Step, new TemporalInput(move, default, false, false, false, default));
-                if (stopAtDraft && _director.RewardSelection) return;
+                if (stopAtDraft && _director.RewardSelection) yield break;
                 Assert.That(Vector3.Distance(before, _player.transform.position), Is.LessThan(0.18f), "Movement must stay continuous.");
                 planar = Vector3.ProjectOnPlane(point - _player.transform.position, Vector3.up);
             }
