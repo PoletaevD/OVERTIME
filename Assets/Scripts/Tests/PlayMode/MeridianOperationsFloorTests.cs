@@ -21,7 +21,7 @@ namespace Overtime.Tests
             Assert.That(Enumerable.Range(2,v.Rows-4).Any(z=>!v.FloorAt(v.Columns/2,z)),Is.True);
         }
 
-        [UnityTest] public IEnumerator OperationsSequenceAndLiveCombat()
+        [Category("MeridianBaseLook")] [UnityTest] public IEnumerator OperationsSequenceAndLiveCombat()
         {
             yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);yield return null;
             var route=Object.FindAnyObjectByType<SectorRoute>();var sim=Object.FindAnyObjectByType<TemporalDirector>();
@@ -59,7 +59,9 @@ namespace Overtime.Tests
                     Assert.That(hit.enabled||part.Visuals[0].enabled,Is.False);d.Restore(2);d.Present(sim.WorldTimeline,TemporalMode.Normal,false);
                     Assert.That(hit.enabled&&part.Visuals[0].enabled,Is.True);
                 }
-                if(!File.Exists("Temp/FloorTwoCapture.flag"))continue;
+                bool lookGate=System.IO.File.Exists("Temp/MeridianLookCapture.flag");
+                if(!lookGate && !System.IO.File.Exists("Temp/FloorTwoCapture.flag"))continue;
+                var photoDir=lookGate?"Builds/Forum-QA/V05/after":"Builds/Forum-QA/V04";
                 IEnumerator Photo(string suffix,int x,int z,float h,Vector3 heading){
                     player.PlaceAt(room.transform.TransformPoint(plan.X(x),h,plan.Z(z*plan.Columns)),
                         Quaternion.LookRotation(room.transform.TransformDirection(heading),room.transform.up));
@@ -72,7 +74,7 @@ namespace Overtime.Tests
                     while(UnityEditor.ShaderUtil.anythingCompiling && Time.realtimeSinceStartup<warmLimit)yield return null;
 #endif
                     yield return new WaitForEndOfFrame();var pic=ScreenCapture.CaptureScreenshotAsTexture();
-                    try{Directory.CreateDirectory("Builds/Forum-QA/V04");File.WriteAllBytes("Builds/Forum-QA/V04/"+plan.Program.Id+suffix+".png",pic.EncodeToPNG());}
+                    try{Directory.CreateDirectory(photoDir);File.WriteAllBytes(photoDir+"/"+plan.Program.Id+suffix+".png",pic.EncodeToPNG());}
                     finally{Object.Destroy(pic);}
                 }
                 if(n==4){

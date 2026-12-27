@@ -38,8 +38,8 @@ namespace Overtime.Tests
             Assert.That(prev,Is.EqualTo(.26f).Within(.0002f));
         }
 
-        [TestCase("Post Processing/01 SECURITY Post Process",.16f,.26f,1.35f,.37f)]
-        [TestCase("Post Processing/02 RECORDS ANNEX Post Process",.11f,.26f,1.35f,.37f)]
+        [TestCase("Post Processing/01 SECURITY Post Process",.13f,.32f,1.16f,.29f)]
+        [TestCase("Post Processing/02 RECORDS ANNEX Post Process",.11f,.30f,1.14f,.31f)]
         [TestCase("Post Processing/EX-01 EXECUTOR Post Process",.21f,.315f,1.35f,.37f)]
         [TestCase("Post Processing/REGISTRAR Post Process",.16f,.315f,1.35f,.37f)]
         [TestCase("DeadAir/DEAD AIR Post Process",.11f,.42f,1.16f,.41f)]

@@ -34,7 +34,7 @@ namespace Overtime.Tests
             _director.ExecutorTestInvulnerable=true; // fixture only, no boss health tampering
         }
 
-        [UnityTest]
+        [UnityTest, Category("MeridianBaseLook")]
         public IEnumerator ActualRouteBlendsLevelsAndBossWithUnchangedProductionStackOutsideTheFight()
         {
             bool oldReduced=ShiftSettings.ReduceMotion;
@@ -119,12 +119,26 @@ namespace Overtime.Tests
             float end=Time.realtimeSinceStartup+4.0f;
             float previous=Weight(name),value=previous,maximumStep=0f;
             bool mid=false;
+            // Opt-in captures from the real encounter, after URP has presented the frame.
+            bool capture=label=="executor-entry" && System.IO.File.Exists("Temp/MeridianLookCapture.flag");
+            int next=0;
             while((rising?value<edge:value>edge) && Time.realtimeSinceStartup<end)
             {
                 yield return null;
                 value=Weight(name);
                 maximumStep=Mathf.Max(maximumStep,Mathf.Abs(value-previous));
                 previous=value;
+                if(capture && next<4 && value>=next*.24f){
+                    yield return new WaitForEndOfFrame();
+                    var pic=ScreenCapture.CaptureScreenshotAsTexture();
+                    try{
+                        const string dir="Builds/Forum-QA/V05/transition";
+                        System.IO.Directory.CreateDirectory(dir);
+                        var weight=Weight(name).ToString("F4",System.Globalization.CultureInfo.InvariantCulture);
+                        System.IO.File.WriteAllBytes($"{dir}/{next}-{Time.frameCount}-{weight}.png",pic.EncodeToPNG());
+                        next++;
+                    }finally{Obj.Destroy(pic);}
+                }
                 if(mid || value<=.20f || value>=.80f)continue;
                 mid=true;
                 Debug.Log($"MERIDIAN_PROFILE_MID {label} frame={Time.frameCount} weight={value:F5} route={_route.RoomIndex}");
@@ -188,14 +202,14 @@ namespace Overtime.Tests
                 var grade=lookup.Invoke(stack,new object[]{gradeType});
                 float exposure=(float)Property(gradeType.GetField("postExposure").GetValue(grade),"value");
                 Debug.Log($"MERIDIAN_PROFILE {label} S={Weight(Security):F4} A={Weight(Annex):F4} E={Weight(Executor):F4} DJ={Weight(Air):F4} intensity={intensity:F4} threshold={threshold:F4} exposure={exposure:F4}");
-                if(label is "records-annex" or "dead-air-approach")Assert.That(intensity,Is.EqualTo(.26f).Within(.012f));
+                if(label is "records-annex" or "dead-air-approach")Assert.That(intensity,Is.EqualTo(.30f).Within(.012f));
                 if(label=="dead-air-on-sphere")
                 {
                     Assert.That(intensity,Is.InRange(.392f,.426f));
                     Assert.That(exposure,Is.EqualTo(.11f).Within(.006f));
                 }
                 if(label=="dead-air-reduced")Assert.That(intensity,Is.InRange(.310f,.348f));
-                if(label=="dead-air-release-to-annex")Assert.That(intensity,Is.EqualTo(.26f*.81f).Within(.011f));
+                if(label=="dead-air-release-to-annex")Assert.That(intensity,Is.EqualTo(.30f*.81f).Within(.011f));
             }
             finally{managerType.GetMethod("DestroyStack",Public).Invoke(manager,new[]{stack});}
         }

@@ -107,7 +107,9 @@ namespace Overtime
 
         internal static void Advance(float[] blend,MeridianLook deck,MeridianLook boss,float amount,float step)
         {
-            float gain=1f-Mathf.Exp(-Mathf.Clamp(step,0f,.085f)*6f);
+            // About 0.75 seconds to reach 95%. Interrupted entries keep blending
+            // from the visible mix, including on a low-frame-rate transition.
+            float gain=1f-Mathf.Exp(-Mathf.Clamp(step,0f,.085f)*4f);
             float sum=0;
             for(int i=0;i<blend.Length;i++)
             {

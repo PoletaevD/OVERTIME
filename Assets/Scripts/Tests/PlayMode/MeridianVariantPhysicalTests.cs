@@ -81,7 +81,7 @@ namespace Overtime.Tests
                     d<=5?new[]{6,7}.Contains(number):new[]{2,5,12,16}.Contains(number),Is.True,node.Title+" at "+d);
             }
         }
-        [UnityTest] public IEnumerator FloorOneLiveGroups()
+        [Category("MeridianBaseLook")] [UnityTest] public IEnumerator FloorOneLiveGroups()
         {
             yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);yield return null;
             var route=Obj.FindAnyObjectByType<SectorRoute>();var director=Obj.FindAnyObjectByType<TemporalDirector>();
@@ -95,7 +95,9 @@ namespace Overtime.Tests
                 var art=room.GetComponentInChildren<MeridianOfficeInterior>();
                 string key=index switch {0=>"ForumConciergeRaft",1=>"V03ProjectPinboard",4=>"V03ConferenceScreen",_=>"V03CanteenMenu"};
                 Assert.That(art.Modules(key),Is.Positive,p.Program.Title+" missing imported identity");
-                if(!System.IO.File.Exists("Temp/FloorOneCapture.flag")) continue;
+                bool lookGate=System.IO.File.Exists("Temp/MeridianLookCapture.flag");
+                if(!lookGate && !System.IO.File.Exists("Temp/FloorOneCapture.flag"))continue;
+                var photoDir=lookGate?"Builds/Forum-QA/V05/after":"Builds/Forum-QA/V03";
                 // Walkable first-person camera positions; HUD, lighting and in-world enemies remain visible.
                 Vector3 where=index switch {1=>new Vector3(-3,.89f,8),5=>new Vector3(-3,.89f,9),
                     6=>new Vector3(-3,.89f,7),4=>new Vector3(-2,.89f,64.5f),_=>new Vector3(-3,.89f,5)};
@@ -106,8 +108,8 @@ namespace Overtime.Tests
                     Physics.SyncTransforms();
                     for(int i=0;i<5;i++){director.Advance(.015d,default);yield return null;}
                     yield return new WaitForEndOfFrame();var pic=ScreenCapture.CaptureScreenshotAsTexture();
-                    try{System.IO.Directory.CreateDirectory("Builds/Forum-QA/V03");
-                        System.IO.File.WriteAllBytes("Builds/Forum-QA/V03/"+p.Program.Id+suffix+".png",pic.EncodeToPNG());}
+                    try{System.IO.Directory.CreateDirectory(photoDir);
+                        System.IO.File.WriteAllBytes(photoDir+"/"+p.Program.Id+suffix+".png",pic.EncodeToPNG());}
                     finally{Obj.Destroy(pic);}
                 }
                 yield return Photograph("",where,look);

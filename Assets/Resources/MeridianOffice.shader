@@ -1,9 +1,11 @@
 Shader "OVERTIME/Meridian Office Finishes" {
-Properties { _RoomMood("Room mood",Range(0,1))=0 }
+Properties { _RoomMood("Room mood",Range(0,1))=0
+ [HideInInspector] _Cull("Opaque culling",Float)=2 }
 SubShader { Tags { "RenderType"="Opaque" "RenderPipeline"="UniversalPipeline" "Queue"="Geometry" }
 Pass { Name "Office" Tags { "LightMode"="UniversalForwardOnly" } Cull Back ZWrite On
 HLSLPROGRAM
 #pragma target 3.5
+#pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
 #pragma vertex vert
 #pragma fragment frag
 #pragma multi_compile_local_fragment _ _MERIDIAN_DOOR_GLINT
@@ -57,6 +59,11 @@ half4 frag(O i):SV_Target {
    floorRefl+=exp2(-1.65*norm*norm)*lattice/(1+.029*t);
   }
  }
+ // Stock PC SSAO is rendered before opaques. Let it darken the ambient term
+ // at furniture/floor intersections, never the luminous panels or glazing.
+ #if defined(_SCREEN_SPACE_OCCLUSION)
+ light*=lerp(.35,1.0,GetScreenSpaceAmbientOcclusion(GetNormalizedScreenSpaceUV(i.pos)).indirectAmbientOcclusion);
+ #endif
  light+=min(.67,lum*.59);light*=1-.10*_RoomMood;
  float glass=0,side=0;
  #if defined(_MERIDIAN_DOOR_GLINT)
@@ -92,7 +99,11 @@ half4 frag(O i):SV_Target {
    c+=float3(.091,.106,.125)*(1-smoothstep(-aa,aa,path));
    c+=float3(.18,.20,.21)*(1-smoothstep(.04-aa,.04+aa,abs(path)));
  #endif
-   float fres=pow(1-saturate(dot(v,n)),2);float3 fixtures=float3(1.02,.92,.78)*min(floorRefl,1.15)*(.42+.68*fres);c+=fixtures;c+=.035*fres;
+   float fres=pow(1-saturate(dot(v,n)),2);float3 lampTint=float3(1.02,.92,.78);
+ #if defined(_MERIDIAN_COLD) || defined(_MERIDIAN_FORUM)
+   lampTint=float3(.78,.87,.94);
+ #endif
+   float3 fixtures=lampTint*min(floorRefl,1.15)*(.34+.68*fres);c+=fixtures;c+=.035*fres;
  #if defined(_MERIDIAN_DOOR_GLINT)
    primarySource+=fixtures;
  #endif
@@ -136,7 +147,7 @@ half4 frag(O i):SV_Target {
    srgb+=float3(.12,.13,.085)*pow(saturate(1-abs(dot(v,n))),3);
  }
  #if defined(_MERIDIAN_COLD)
- if(k!=10 && k!=11 && k!=12)srgb+=swatch(k)*(.12+.10*saturate(n.y));
+ if(k!=10 && k!=11 && k!=12)srgb+=swatch(k)*(.075+.095*saturate(n.y));
  // Operations has daylight-white practicals and blue indicators, not amber furniture lighting.
  if(_RoomMood>.5 && k!=10 && k!=11 && k!=12){
    float y=dot(srgb,float3(.2126,.7152,.0722));
@@ -150,7 +161,7 @@ half4 frag(O i):SV_Target {
  if(k!=10 && k!=11 && k!=12){
    float y=dot(srgb,float3(.2126,.7152,.0722));
    srgb=lerp(srgb,y*float3(.965,.99,1.04),k==27||k==8?.16:.72);
-   float day=.17+.20*(1-saturate((P.x+_ForumHalfWidth)/max(1.,2.*_ForumHalfWidth)));
+   float day=.105+.245*(1-saturate((P.x+_ForumHalfWidth)/max(1.,2.*_ForumHalfWidth)));
    srgb+=swatch(k)*day*(.73+.27*saturate(n.y));
    if(k==3 && refl.x<-.008 && n.y>.65){
      float t=(-_ForumHalfWidth-P.x)/refl.x; float2 pane=P.zy+t*refl.zy;
@@ -163,6 +174,15 @@ half4 frag(O i):SV_Target {
    if(k==6)srgb=float3(1.16,1.19,1.22);
    if(k==18)srgb=float3(.54,.75,.98);
  }
+ #endif
+ #if defined(_MERIDIAN_FORUM) || defined(_MERIDIAN_COLD)
+ // One finish atlas, different light response. Hard-anodized frame, brushed
+ // stainless and satin enamel share the existing luminaire lookup (no extra loop).
+ if(k==5 || k==13 || k==16 || k==20){
+   float grazing=1-saturate(dot(v,n));
+   float rim=grazing*grazing;
+   srgb+=float3(.62,.76,.9)*(.105*rim+.30*saturate(wallRefl));
+ }else if(k==6) srgb=float3(1.46,1.49,1.51)*(1-.05*_RoomMood);
  #endif
  if(k==21)srgb+=.064*pow(1-saturate(dot(n,v)),2)+.055*wallRefl;
  #if defined(_MERIDIAN_DOOR_GLINT)
@@ -191,5 +211,8 @@ half4 frag(O i):SV_Target {
 }
 ENDHLSL
 }
+// The furniture is opaque and undeformed; stock passes use its actual mesh normals.
+UsePass "Universal Render Pipeline/Lit/DepthOnly"
+UsePass "Universal Render Pipeline/Lit/DepthNormals"
 }
 }
