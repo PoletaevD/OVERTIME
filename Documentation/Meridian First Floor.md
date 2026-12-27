@@ -17,9 +17,9 @@ A floor cell is 4 × 4 m. Area excludes empty outside cells and the upper circul
 
 | Programme | Floor cells before → now | Furniture cells now | Vertical circulation |
 |---|---:|---:|---|
-| Project Studios | 88 → 259 (2.94×) | 51 | Double-ended 2.40 m bridge |
-| Staff Dining Hall | 110 → 231 (2.10×) | 45 | Double-ended 2.45 m gallery |
-| Staff Coffee Commons | 72 → 135 (1.88×) | 19 | Ground-floor shortcut around a solid core |
+| Project Studios | 88 → 259 (2.94×) | 54 | Double-ended 2.40 m bridge |
+| Staff Dining Hall | 110 → 231 (2.10×) | 49 | Double-ended 2.45 m gallery |
+| Staff Coffee Commons | 72 → 135 (1.88×) | 21 | Ground-floor shortcut around a solid core |
 
 New wall furniture is in `ArtSource/MeridianOffice/MeridianFloorOneKit.blend`, its source script and its runtime FBX. Cold porcelain and graphite surfaces, navy trim and cooler practicals belong to the first deck only. Glass only appears on a full matching exterior side; the menu, prints and presentation screen never cover the panorama. Light seating can break and rewind; structural cover and ramps do not disappear.
 

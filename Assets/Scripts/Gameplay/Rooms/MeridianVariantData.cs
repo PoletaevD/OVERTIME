@@ -11,7 +11,7 @@ namespace Overtime
             // Long north/south project studios meet at a transverse pin-up corridor.
             new MeridianRoomVariant(1,2,"open-office","Project Studios",0,7.5f,
                 Wings(17,17,new[]{(1,0,15,6),(1,4,6,9),(10,4,7,9),(0,11,17,6)},new[]{
-                    (3,2,"dd...f...dd"),(3,4,"DD.......DD"),(1,6,"f"),(4,6,"dd"),
+                    (7,5,"pbp"),(3,2,"dd...f...dd"),(3,4,"DD.......DD"),(1,6,"f"),(4,6,"dd"),
                     (11,6,"dd"),(15,6,"f"),(2,8,"dd"),(11,8,"dd"),(15,8,"p"),
                     (4,10,"ff"),(12,10,"ff"),(0,12,"p"),(10,12,"dd..p"),
                     (2,14,"bb...p...bb"),(2,3,"bb"),(13,3,"ww"),(2,7,"p"),(14,7,"b"),
@@ -30,14 +30,14 @@ namespace Overtime
             // Entrance and dining court turn around the solid kitchen/service core.
             new MeridianRoomVariant(1,6,"cafeteria","Staff Dining Hall",0,8,
                 Wings(17,17,new[]{(2,0,15,7),(0,3,7,10),(0,11,15,6)},new[]{
-                    (3,2,"pp"),(10,2,"ddddd"),(10,3,"d...k"),(10,4,"dd..d"),
+                    (7,6,"pbb...p"),(3,2,"pp"),(10,2,"ddddd"),(10,3,"d...k"),(10,4,"dd..d"),
                     (2,5,"t.t"),(11,5,"b..k"),(1,7,"t.t"),(1,9,"t.t"),
                     (2,11,"p"),(6,11,"bbb"),(2,13,"t.t...t.t"),
                     (2,14,"t.t...t.t"),(12,13,"kk"),(7,2,"b"),(8,3,"b"),(8,5,"b"),
                     (1,6,"b"),(3,8,"b"),(1,10,"b"),(6,12,"bb"),(12,12,"t"),(11,14,"bb")}),new[]{11,2,0,12,2,0,5,7,1,5,8,1},
                 new MeridianUpperAnchor(MeridianUpperKind.Gallery,5,5,5,10,5,4,5,11,2.45f),isWing:true),
             V(1,7,"break-room","Staff Coffee Commons",0,6.5f,
-                "###........../###........../###.d..p..d../###.d....dd../..p...###.d../..b...###..../..b...###..../..b.......T../..p.T..t..T../....T..t..p../............./.............",
+                "###........../###........../###.d..p..d../###.d.pp.dd../..p...###.d../..b...###..../..b...###..../..b.......T../..p.T..t..T../....T..t..p../............./.............",
                 new[]{4,4,1,4,5,1}),
             V(1,8,"medical","Occupational Health",1,6,"##.....##/##.....##/##b...b##/....k..../..w...w../..w.w.w../....w..../........./.........",new[] {2, 4, 0, 6, 4, 0}),
             V(1,9,"print-shop","Print and Copy",2,7,"........./........./..k...K../..k...K../........./.b.K.k.b./...K.k.../........./..p...p../........./.........",null),

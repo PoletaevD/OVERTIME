@@ -49,6 +49,15 @@ namespace Overtime
                     var edge=new Vector3(plan.X(cell),0,plan.Z(cell))+outward*2;
                     float yaw=d*90f;
                     Place("ForumRibbon",edge+Vector3.up*plan.Height,yaw,Vector3.one);
+                    // The face of each solid service core now reads as a place to stop:
+                    // a fitted plaque and the benches/planting below share a reserved floor bay.
+                    if(d==0 && (v.Number==2&&x==9&&z==5 || v.Number==6&&x==12&&z==6 || v.Number==7&&x==7&&z==3)){
+                        var fascia=edge-outward*.16f+Vector3.up*3.4f;
+                        Place("ForumWayfinding",fascia,yaw,new Vector3(.66f,.78f,1));
+                        string caption=v.Number==2?"PROJECT STUDIOS":v.Number==6?"DINING HALL":"COFFEE COMMONS";
+                        Sign(fascia-outward*.20f,yaw,"<size=152%>"+caption+"</size>",3.3f);
+                        continue;
+                    }
                     // Select a real inward-facing wall close to its function, rather than a free-floating sign.
                     float score=(d==0?4f:d==2?-2f:0f)-Mathf.Abs(z-plan.Rows*(meeting?.70f:.34f))*.34f;
                     char tag=v.PropAt(x,z);

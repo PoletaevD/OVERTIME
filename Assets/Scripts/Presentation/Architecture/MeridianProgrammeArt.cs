@@ -12,7 +12,7 @@ namespace Overtime
             if(v.Deck==1)switch(v.Number){
                 case 1:return tag switch { 'd'=>"ReceptionCounter", 'k'=>"SecurityBooth", 't'=>"PairedDesks",
                     'w'=>"RadioTreated", 'f'=>"RecordsBank", _=>"WaitBench" };
-                case 2:return tag=='d'?"PairedDesks":tag=='f'?"PersonnelFile":"Credenza";
+                case 2:return tag=='d'?"PairedDesks":tag=='f'?"PersonnelFile":tag=='b'?"WaitBench":"Credenza";
                 case 3:return tag=='d'?"PairedDesks":tag=='f'?"PersonnelFile":tag=='w'?"RadioTreated":"Credenza";
                 case 4:return tag=='k'?"SecurityBooth":tag=='w'?"RadioTreated":"WaitBench";
                 case 5:return tag=='t'?"PrototypingBench":"LectureBank";

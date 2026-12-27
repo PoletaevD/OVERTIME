@@ -101,14 +101,39 @@ namespace Overtime.Tests
                     6=>new Vector3(-3,.89f,7),4=>new Vector3(-2,.89f,64.5f),_=>new Vector3(-3,.89f,5)};
                 Vector3 look=index switch {1=>new Vector3(-.43f,.04f,1),5=>new Vector3(.65f,.06f,1),
                     6=>new Vector3(.31f,.035f,1),4=>new Vector3(.36f,.06f,-1),_=>new Vector3(.2f,.055f,1)};
-                player.PlaceAt(room.transform.TransformPoint(where),Quaternion.LookRotation(room.transform.TransformDirection(look),room.transform.up));
-                Physics.SyncTransforms();
-                for(int i=0;i<5;i++){director.Advance(.015d,default);yield return null;}
-                yield return new WaitForEndOfFrame();var pic=ScreenCapture.CaptureScreenshotAsTexture();
-                try{System.IO.Directory.CreateDirectory("Builds/Forum-QA/V03");
-                    System.IO.File.WriteAllBytes("Builds/Forum-QA/V03/"+p.Program.Id+".png",pic.EncodeToPNG());}
-                finally{Obj.Destroy(pic);}
+                IEnumerator Photograph(string suffix,Vector3 position,Vector3 direction){
+                    player.PlaceAt(room.transform.TransformPoint(position),Quaternion.LookRotation(room.transform.TransformDirection(direction),room.transform.up));
+                    Physics.SyncTransforms();
+                    for(int i=0;i<5;i++){director.Advance(.015d,default);yield return null;}
+                    yield return new WaitForEndOfFrame();var pic=ScreenCapture.CaptureScreenshotAsTexture();
+                    try{System.IO.Directory.CreateDirectory("Builds/Forum-QA/V03");
+                        System.IO.File.WriteAllBytes("Builds/Forum-QA/V03/"+p.Program.Id+suffix+".png",pic.EncodeToPNG());}
+                    finally{Obj.Destroy(pic);}
+                }
+                yield return Photograph("",where,look);
+                if(index==1)yield return Photograph("-workstations",new Vector3(-18.7f,.89f,23),new Vector3(-.44f,.025f,1));
+                if(index==5)yield return Photograph("-dining-court",new Vector3(15.5f,.89f,62),new Vector3(-.93f,.025f,-.5f));
             }
+        }
+        [UnityTest] public IEnumerator DiningBoothBreaksAndRewinds()
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);yield return null;
+            var route=Obj.FindAnyObjectByType<SectorRoute>();var director=Obj.FindAnyObjectByType<TemporalDirector>();
+            director.ControlledPlayer.enabled=false;director.ExecutorTestInvulnerable=true;
+            Assert.That(route.DebugTravelProgramme(1,5,82741),Is.True);
+            float limit=Time.realtimeSinceStartup+30f;
+            while(route.Transferring && Time.realtimeSinceStartup<limit){director.Advance(.05d,default);yield return null;}
+            Assert.That(route.Transferring,Is.False);
+            var room=route.ActiveRoom;var damage=room.GetComponentInChildren<TemporalDestructionRoom>();
+            var booth=room.GetComponentsInChildren<TemporalBreakable>().First(b=>b.OptionalProp && b.name.EndsWith("WaitBench") &&
+                b.Parts[0].Visuals[0].GetComponent<MeshFilter>()?.sharedMesh?.name.EndsWith("CafeteriaBoothSeat")==true);
+            var part=booth.Parts[0];var hit=part.Receivers[0];
+            for(int i=0;i<30;i++)director.Advance(.02d,default);
+            damage.Capture(2);
+            Assert.That(TemporalDestructionRoom.Impact(director,hit,hit.bounds.center,Vector3.up,Vector3.down,100),Is.True);
+            Assert.That(hit.enabled||part.Visuals[0].enabled,Is.False);
+            damage.Restore(2);damage.Present(director.WorldTimeline,TemporalMode.Normal,false);
+            Assert.That(hit.enabled&&part.Visuals[0].enabled,Is.True);
         }
         [UnityTest] public IEnumerator Admin01()=>Run(1,0,1,82741);
         [UnityTest] public IEnumerator Admin01ForumVisitorFurnitureBreaksAndRewinds()
