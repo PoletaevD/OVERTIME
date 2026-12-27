@@ -185,6 +185,112 @@ namespace Overtime.Tests
                 Is.EquivalentTo(expectedDrop == null ? System.Array.Empty<string>() : new[] { expectedDrop }));
         }
 
+        [UnityTest]
+        public IEnumerator DefeatedEnemyThrowsMedkitAndCredit() => CombatDropArcs(false);
+
+        [UnityTest]
+        public IEnumerator DefeatedEnemyThrowsChronoAndCredit() => CombatDropArcs(true);
+
+        private IEnumerator CombatDropArcs(bool chrono)
+        {
+            Place(_route.ActiveRoom.transform.TransformPoint(new Vector3(0f,.89f,4.15f)));
+            _route.Current.DebugReleaseAll();
+            var enemy = _route.Current.Enemies.First(e => e.EncounterReady && e.Health.Alive);
+            var loot = _route.ActiveRoom.GetComponent<EncounterLoot>();
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var rows = (IEnumerable)typeof(EncounterLoot).GetField("_supplies",fields).GetValue(loot);
+            foreach (var row in rows.Cast<object>().Where(s=>ReferenceEquals(s.GetType().GetField("Source",fields).GetValue(s),enemy)))
+            {
+                row.GetType().GetField("ChanceDraw",fields).SetValue(row,0d);
+                row.GetType().GetField("KindDraw",fields).SetValue(row,chrono ? 0d : .99d);
+            }
+            bool proof = System.IO.File.Exists("Temp/L01-proof.flag");
+            if (proof)
+            {
+                var toward = Vector3.ProjectOnPlane(enemy.transform.position-_player.transform.position,loot.transform.up).normalized;
+                var upAxis=loot.transform.up;
+                var eye=enemy.transform.position-toward*4.5f+upAxis*1.6f;
+                if (Physics.Raycast(eye,-upAxis,out var floor,4f,1,QueryTriggerInteraction.Ignore) &&
+                    !Physics.Linecast(floor.point+upAxis*1.55f,enemy.Body.bounds.center,1,QueryTriggerInteraction.Ignore))
+                    _player.PlaceAt(floor.point+upAxis*.89f,Quaternion.LookRotation(toward,upAxis));
+                else _player.PlaceAt(_player.transform.position,Quaternion.LookRotation(toward,upAxis));
+            }
+            for(int i=0;i<16;i++) _director.Advance(TemporalTimeline.TickDuration,default);
+            var before = loot.transform.Cast<Transform>().ToArray();
+            _director.DamageTarget(enemy,enemy.Body,10000f,out _);
+            if (enemy.Health.Alive) _director.DamageTarget(enemy,enemy.Body,10000f,out _);
+            _director.Advance(0d,default);
+            var drops = loot.transform.Cast<Transform>().Except(before).Where(t=>t.name is "Meridian credit" or "Medkit" or "Chrono Orb").ToArray();
+            Assert.That(drops.Select(t=>t.name),Is.EquivalentTo(new[]{"Meridian credit",chrono ? "Chrono Orb" : "Medkit"}));
+            var start = drops.Select(t=>t.position).ToArray();
+            var birth=_director.WorldTimeline.Cursor;
+            foreach (var t in drops)
+            {
+                Assert.That(t.GetComponent<TrailRenderer>(),Is.Not.Null,"Actual combat drop needs a readable flight trail.");
+                var audio = t.GetComponent<AudioSource>();
+                Assert.That(audio?.clip,Is.Not.Null);
+                Assert.That(audio.loop,Is.False);
+                Assert.That(audio.spatialBlend,Is.GreaterThan(.5f));
+            }
+            float audioPeak=0f;
+            var samples=proof ? new float[512] : null;
+            for (int i=0;i<30;i++)
+            {
+                _director.Advance(TemporalTimeline.TickDuration,default);
+                if (proof && i%4==0)
+                {
+                    yield return null;
+                    foreach(var drop in drops)
+                    {
+                        drop.GetComponent<AudioSource>().GetOutputData(samples,0);
+                        foreach(var sample in samples) audioPeak=Mathf.Max(audioPeak,Mathf.Abs(sample));
+                    }
+                }
+            }
+            if (proof)
+            {
+                System.IO.File.WriteAllText("Temp/L01-"+(chrono?"chrono":"medkit")+"-voice.txt",audioPeak.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
+                yield return new WaitForEndOfFrame();
+                var shot=ScreenCapture.CaptureScreenshotAsTexture();
+                try { System.IO.File.WriteAllBytes("Temp/L01-"+(chrono?"chrono":"medkit")+".png",shot.EncodeToPNG()); }
+                finally { Object.Destroy(shot); }
+            }
+            var mid = drops.Select(t=>t.position).ToArray();
+            var up = loot.transform.up;
+            for (int i=0;i<2;i++)
+            {
+                Assert.That(Vector3.Dot(mid[i]-start[i],up),Is.GreaterThan(.22f));
+                Assert.That(Vector3.ProjectOnPlane(mid[i]-start[i],up).magnitude,Is.GreaterThan(.22f));
+            }
+            Assert.That(Vector3.Distance(mid[0]-start[0],mid[1]-start[1]),Is.GreaterThan(.45f));
+            for (int i=0;i<75;i++) _director.Advance(TemporalTimeline.TickDuration,default);
+            foreach (var t in drops)
+            {
+                Assert.That(t.GetComponent<TrailRenderer>().emitting,Is.False);
+                Assert.That(Physics.Raycast(t.position,-up,1.3f,1,QueryTriggerInteraction.Ignore),Is.True);
+            }
+            // Rewind the same kill, not a second spawn. It must retrace and then disappear.
+            var reverse=new TemporalSelection();
+            reverse.Press(TemporalMode.Reset);
+            var input=new TemporalInput(default,default,false,false,false,reverse);
+            for (int i=0;i<160 && _director.WorldTimeline.Cursor>birth+32;i++)
+                _director.Advance(TemporalTimeline.TickDuration,input);
+            Assert.That(_director.WorldTimeline.Cursor,Is.InRange(birth+26,birth+32));
+            for(int i=0;i<drops.Length;i++)
+                Assert.That(Vector3.Distance(drops[i].position,mid[i]),Is.LessThan(.18f));
+            for (int i=0;i<50 && _director.WorldTimeline.Cursor>=birth;i++)
+                _director.Advance(TemporalTimeline.TickDuration,input);
+            Assert.That(enemy.Health.Alive,Is.True);
+            Assert.That(drops.All(t=>!t.gameObject.activeSelf),Is.True);
+            _director.Advance(TemporalTimeline.TickDuration,default);
+            _director.DamageTarget(enemy,enemy.Body,10000f,out _);
+            if (enemy.Health.Alive) _director.DamageTarget(enemy,enemy.Body,10000f,out _);
+            _director.Advance(0d,default);
+            Assert.That(drops.All(t=>t.gameObject.activeSelf),Is.True);
+            Assert.That(loot.transform.Cast<Transform>().Except(before).Count(t=>t.name is "Meridian credit" or "Medkit" or "Chrono Orb"),Is.EqualTo(2));
+            Assert.That(drops.All(t=>!t.GetComponent<AudioSource>().isPlaying),Is.True,"Replaying a kill must not restart its spawn cue.");
+        }
+
         [TestCase(0, 15f)]
         [TestCase(1, 15f)]
         [TestCase(3, 15f)]

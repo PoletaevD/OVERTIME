@@ -22,6 +22,10 @@ namespace Overtime
             internal VendingEjection Ejection;
             internal bool VendingSphere;
             internal bool RiskMedkit;
+            internal int FlightId;
+            internal TrailRenderer Streak;
+            internal Vector3 From, To, Lift;
+            internal double SpawnTime, LastTime;
         }
 
         internal const int BaseCoinCredits = 10;
@@ -133,6 +137,7 @@ namespace Overtime
             var landing = BossLanding(position);
             var drop = AddRecovery(ExecutorPlateChrono(_executorPlateSeed, index), landing);
             drop.BossPlate = index;
+            EmitDrop(drop,position,landing,_room.transform.up,true);
         }
 
         private void OnBossDamage(DamageResult damage)
@@ -153,6 +158,7 @@ namespace Overtime
                 var position = BossLanding();
                 var drop = AddRecovery(true, position);
                 drop.BossThreshold = _nextGate;
+                EmitDrop(drop,_boss.transform.position,position,_room.transform.up,true);
                 _nextGate -= GateSpacing();
             }
         }
@@ -187,7 +193,9 @@ namespace Overtime
             Physics.SyncTransforms();
             var drop = new Supply { RiskMedkit = true };
             _supplies.Add(drop);
-            SpawnSupply(drop, RewardPosition(-1.3f, 1.7f));
+            var pad=RewardPosition(-1.3f, 1.7f);
+            SpawnSupply(drop,pad);
+            EmitDrop(drop,pad,pad,_room.transform.up,true);
         }
 
         private Supply AddRecovery(bool chrono, Vector3 position)
@@ -226,16 +234,29 @@ namespace Overtime
                     {
                         var source = drop.Source.Body;
                         var pos = source.enabled ? source.bounds.center : drop.Source.transform.position;
-                        SpawnSupply(drop, OnSurface(drop.Coin ? pos + _room.transform.right*.44f : pos));
+                        var up = _room.transform.up;
+                        var pad = OnSurface(pos);
+                        var origin = pos + up*Mathf.Max(0f,Vector3.Dot(pad-pos,up));
+                        SpawnSupply(drop,pad);
+                        EmitDrop(drop,origin,pad,up);
                     }
                 }
                 if (drop.BossThreshold > 0f || drop.BossPlate >= 0)
                 {
                     var visible = drop.BossPlate >= 0 ? _executor != null && _executor.IsPlateBroken(drop.BossPlate)
                         : (_executor != null ? 1f - _executor.FightDamageFraction : _boss.PreciseCurrent / _boss.Maximum) <= drop.BossThreshold;
-                    if (visible != drop.Model.gameObject.activeSelf) drop.Model.gameObject.SetActive(visible);
+                    if (visible != drop.Model.gameObject.activeSelf)
+                    {
+                        drop.Model.gameObject.SetActive(visible);
+                        if (visible && drop.Streak != null)
+                        {
+                            drop.SpawnTime=drop.LastTime=_director.WorldTimeline.Position;
+                            drop.Streak.Clear();
+                        }
+                    }
                     if (!visible) continue;
                 }
+                PresentDrop(drop);
                 var item = drop.Model.position;
                 var direction = item - aim.origin;
                 if (direction.sqrMagnitude > .0001f) drop.Face.rotation = Quaternion.LookRotation(direction, player.AimUp);

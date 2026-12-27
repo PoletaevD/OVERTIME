@@ -61,6 +61,11 @@ namespace Overtime
             if (_clockOutSupplies.TryGetValue(key, out var parked) && parked.ClockOutParked && !parked.Paid)
             {
                 parked.Model.SetPositionAndRotation(certifiedPoint,Quaternion.FromToRotation(Vector3.up,up));
+                if (parked.Streak!=null)
+                {
+                    parked.Streak.Clear(); parked.Streak.emitting=false;
+                    parked.From=parked.To=certifiedPoint; parked.Lift=Vector3.zero;
+                }
                 parked.ClockOutParked=false;
                 parked.Model.gameObject.SetActive(true);
                 return true; // resume the same real object and entitlement key
@@ -80,7 +85,7 @@ namespace Overtime
                     Coin=reward==RoomReward.LargeCredit, CoinKey=key, ClockOutManaged=true };
                 _supplies.Add(item);
                 SpawnSupply(item, certifiedPoint);
-                item.Model.up=up;
+                EmitDrop(item,certifiedPoint,certifiedPoint,up,true);
                 _clockOutSupplies.Add(key,item);
             }
             _spawnedContractAwards.Add(key);
@@ -103,7 +108,7 @@ namespace Overtime
                     Coin=reward==RoomReward.LargeCredit,CoinKey=key };
                 _supplies.Add(drop);
                 SpawnSupply(drop,point);
-                drop.Model.up=up;
+                EmitDrop(drop,point,point,up,true);
             }
             _spawnedContractAwards.Add(key);
             return true;

@@ -28,6 +28,7 @@ namespace Overtime
             var drop = new Supply { Chrono = chrono, VendingSphere = true };
             SpawnSupply(drop, socket);
             drop.Ejection = flight = VendingEjection.Launch(drop.Model.gameObject, socket, landing, cabinet, player.Capsule, player.ReducedMotion);
+            StartDropEffects(drop);
             _supplies.Add(drop);
             return true;
         }
