@@ -142,6 +142,16 @@ namespace Overtime.Tests
                 var mesh = mark.canvasRenderer.GetMesh();
                 Assert.That(mesh, Is.Not.Null);
                 var vertices = mesh.vertices;
+                // Measure the rendered stroke, not just the configured UI color.
+                var ink = mesh.colors32;
+                int core = System.Array.FindIndex(ink, c => c.r == 255);
+                Assert.That(core, Is.GreaterThanOrEqualTo(4), def.name);
+                float scale = mark.canvas.scaleFactor;
+                float corePx = Vector2.Distance(vertices[core], vertices[core+1]) * scale;
+                float outlinePx = (Vector2.Distance(vertices[0], vertices[1])*scale - corePx) * .5f;
+                Assert.That(corePx, Is.GreaterThanOrEqualTo(1.95f), def.name + " white stroke");
+                Assert.That(outlinePx, Is.GreaterThanOrEqualTo(.97f), def.name + " contrast on either side");
+                Assert.That(ink[0].a, Is.GreaterThanOrEqualTo(235), def.name + " outline opacity");
                 var triangles = mesh.triangles;
                 for (int i = 0; i < triangles.Length; i += 3)
                 {

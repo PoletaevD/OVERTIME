@@ -8,9 +8,9 @@ namespace Overtime
     {
         private WeaponId _id;
         private float _radius, _motion, _fire, _air, _reload, _swap, _phase, _charge;
-        private float _alpha;
+        private float _alpha, _core, _outline;
         private static readonly Color32 s_paper = new(255, 255, 255, 255);
-        private static readonly Color32 s_edge = new(0, 0, 0, 212);
+        private static readonly Color32 s_edge = new(0, 0, 0, 248);
         internal float SpreadRadius => _radius;
 
         internal static WeaponAimMark Create(Transform host)
@@ -41,6 +41,10 @@ namespace Overtime
             RectTransformUtility.ScreenPointToLocalPointInRectangle(host, projected,
                 hud.renderMode == RenderMode.ScreenSpaceOverlay ? null : hud.worldCamera, out var local);
             rectTransform.localPosition = local;
+            // Keep at least two lit pixels and a contrasting edge even on a small Game View.
+            float unitsPerPixel = 1f / Mathf.Max(.001f, hud.scaleFactor);
+            _core = Mathf.Max(3f, 2.2f * unitsPerPixel);
+            _outline = Mathf.Max(1.45f, 1.15f * unitsPerPixel);
             _radius = camera.pixelHeight * .5f * camera.projectionMatrix.m11 * Mathf.Tan(gun.CurrentSpreadHalfAngle * Mathf.Deg2Rad)
                 / Mathf.Max(.001f, hud.scaleFactor);
             var diameter = 2f * (_radius + 48f);
@@ -65,24 +69,31 @@ namespace Overtime
             {
                 bool shadow = pass == 0;
                 var white = shadow ? s_edge : s_paper;
-                var w = shadow ? 3.3f : 1.65f;
-                void Line(Vector2 a, Vector2 b, Color32 c, float width = 1f)
+                var w = shadow ? _core + 2f * _outline : _core;
+                void Line(Vector2 a, Vector2 b, Color32 c)
                 {
                     c.a = (byte)(c.a * _alpha);
-                    ArcSightMark.Stroke(mesh, a, b, w * width, c);
+                    // Cap the outline at the ends too; the white measuring tick starts exactly on the cone.
+                    if (shadow)
+                    {
+                        Vector2 cap = (b-a).normalized * _outline;
+                        a -= cap;
+                        b += cap;
+                    }
+                    ArcSightMark.Stroke(mesh, a, b, w, c);
                 }
                 // Keep the aim point empty even for a perfectly accurate shot.
-                if (_radius > 3f)
+                if (_radius > _core * .5f + _outline)
                     for (int i = 0; i < 4; i++)
                     {
                         var axis = Polar(i * 90f);
-                        Line(axis * _radius, axis * (_radius + 2.8f), white);
+                        Line(axis * _radius, axis * (_radius + 4.5f), white);
                     }
 
-                float ring = Mathf.Max(_radius + 5f, 9f);
+                float ring = Mathf.Max(_radius + 7f, 12f);
                 // Only the trim moves: no cosmetic state changes the physical cone or its center.
                 float beat = .5f + .5f * Mathf.Sin(_phase * 2.1f);
-                float reach = 4f + 1.8f*beat + _motion*(2.8f + 1.4f*Mathf.Sin(_phase*8f)) + _fire*5f;
+                float reach = 8f + 1.8f*beat + _motion*(2.8f + 1.4f*Mathf.Sin(_phase*8f)) + _fire*5f;
                 float roll = _swap*54f + _air*10f;
                 void Mark(float angle, float x1, float y1, float x2, float y2)
                 {
@@ -118,7 +129,7 @@ namespace Overtime
                         for (int i=0;i<2;i++) { Mark(i*180,0,-4,0,4); Mark(i*180,0,0,reach+_charge*5,0); }
                         Mark(90,1,0,reach+2,0); Mark(270,1,0,reach+2,0); break;
                     case WeaponId.Directive: // Open pistol notch
-                        Mark(270,0,-5,reach,-5); Mark(270,reach,-5,reach,5); Mark(270,reach,5,0,5);
+                        Mark(270,0,-9,reach,-7); Mark(270,reach,-7,reach,7); Mark(270,reach,7,0,9);
                         Mark(90,0,0,reach,0); break;
                     case WeaponId.Micromanagement: // Interrupted oval with short outer rails
                         for (int i=0;i<2;i++)
