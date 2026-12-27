@@ -12,6 +12,57 @@ namespace Overtime.Tests
     // Tests built physical program geometry using actual encounter prefabs, never a hand-built test floor.
     public sealed class MeridianVariantPhysicalTests
     {
+        [TestCase(1,4,102,83)]
+        [TestCase(2,2,95,85)]
+        public void LargeWingUsesRealAreaAndForcesATurn(int deck,int index,int previousFloor,int previousWalkable)
+        {
+            var v=MeridianVariantCatalog.Get(deck,index);
+            var cells=Enumerable.Range(0,v.CellCount);
+            Assert.That(cells.Count(c=>v.FloorAt(c%v.Columns,c/v.Columns)),Is.InRange(previousFloor*2,previousFloor*3));
+            Assert.That(cells.Count(v.IsFree),Is.InRange(previousWalkable*2,previousWalkable*3));
+            Assert.That(Enumerable.Range(2,v.Rows-4).Any(z=>!v.FloorAt(v.Columns/2,z)),Is.True,"No straight box route");
+            Assert.That(v.TwoRoutes(),Is.True,"At least two independent routes");
+            if(deck==2)Assert.That(v.Upper.Kind,Is.Not.EqualTo(MeridianUpperKind.None));
+        }
+        [UnityTest] public IEnumerator LargeWingPhysicalTheatre()=>Run(1,4,5,99173);
+        [UnityTest] public IEnumerator LargeWingPhysicalDispatch()=>Run(2,2,3,99173);
+        [UnityTest] public IEnumerator LargeWingLiveTheatre()=>LiveWing(1,4,82741);
+        [UnityTest] public IEnumerator LargeWingLiveDispatch()=>LiveWing(2,2,82741);
+        private IEnumerator LiveWing(int deck,int index,int seed)
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);yield return null;
+            var route=Obj.FindAnyObjectByType<SectorRoute>();var director=Obj.FindAnyObjectByType<TemporalDirector>();
+            var player=director.ControlledPlayer;player.enabled=false;director.ExecutorTestInvulnerable=true;
+            Assert.That(route.DebugTravelProgramme(deck,index,seed),Is.True);
+            float limit=Time.realtimeSinceStartup+30f;
+            while(route.Transferring && Time.realtimeSinceStartup<limit){director.Advance(.05d,default);yield return null;}
+            Assert.That(route.Transferring,Is.False);
+            var room=route.ActiveRoom;var p=room.GetComponent<DepartmentRoom>().Plan;
+            Assert.That(p.Program,Is.SameAs(MeridianVariantCatalog.Get(deck,index)));
+            player.PlaceAt(room.transform.TransformPoint(0,.89f,4.15f),room.transform.rotation);
+            Physics.SyncTransforms();director.Advance(0d,default);
+            Assert.That(route.Current.State,Is.EqualTo(EncounterState.Active));
+            Assert.That(route.Current.ActiveEnemies,Is.GreaterThan(0));
+            if(!System.IO.File.Exists("Temp/LargeWingCapture.flag"))yield break;
+            IEnumerator Photo(string title,Vector3 where,Vector3 heading)
+            {
+                player.PlaceAt(room.transform.TransformPoint(where),Quaternion.LookRotation(room.transform.TransformDirection(heading),room.transform.up));
+                Physics.SyncTransforms();
+                for(int i=0;i<4;i++){director.Advance(.015d,default);yield return null;}
+                yield return new WaitForEndOfFrame();
+                var shot=ScreenCapture.CaptureScreenshotAsTexture();
+                try{System.IO.Directory.CreateDirectory("Builds/Forum-QA/V02");
+                    System.IO.File.WriteAllBytes("Builds/Forum-QA/V02/"+title+".png",shot.EncodeToPNG());}
+                finally{Obj.Destroy(shot);}
+            }
+            if(deck==1){
+                yield return Photo("theatre-promenade",new Vector3(-21f,.9f,15f),new Vector3(.06f,.02f,1));
+                yield return Photo("theatre-auditorium",new Vector3(-2f,.9f,64.5f),new Vector3(.39f,.08f,-1f));
+            }else{
+                yield return Photo("dispatch-court",new Vector3(8f,.9f,7f),new Vector3(.49f,.07f,1));
+                yield return Photo("dispatch-balcony",new Vector3(20f,3.7f,30f),new Vector3(.04f,-.14f,-1));
+            }
+        }
         [UnityTest] public IEnumerator Admin01()=>Run(1,0,1,82741);
         [UnityTest] public IEnumerator Admin01ForumVisitorFurnitureBreaksAndRewinds()
         {
@@ -113,6 +164,16 @@ namespace Overtime.Tests
                     Assert.That(art.CoverBoxes,Is.GreaterThanOrEqualTo(p.Props.Count),label+" physical fixtures");
                     Assert.That(art.Modules("FloorTile"),Is.GreaterThanOrEqualTo(p.CoreCount),label);
                     Assert.That(art.Modules("WindowBay")>0&&art.Modules("Louver")>0,Is.True,label+" office materials");
+                    if(v.IsWing){
+                        Assert.That(art.Modules(deck==1?"ForumWayfinding":"ForumGalleryFascia"),Is.GreaterThan(0),label+" wing landmark");
+                        // The re-entrant face is actual structure, not an impassable prop or a visual-only plane.
+                        int mid=v.Columns/2;int row=Enumerable.Range(2,v.Rows-4).First(z=>!v.FloorAt(mid,z));
+                        var face=basis.TransformPoint(new Vector3(p.X(mid),2f,row*DepartmentPlan.Pitch-1.6f));
+                        Assert.That(Physics.Raycast(face,basis.forward,out var wall,2f,1,QueryTriggerInteraction.Ignore) &&
+                            DepartmentRoom.IsRoomWall(wall,basis,p),Is.True,label+" structural re-entrant wall");
+                        Assert.That(Physics.Raycast(face,basis.up,out var ceiling,p.Height,1,QueryTriggerInteraction.Ignore) &&
+                            Vector3.Dot(ceiling.normal,-basis.up)>.99f,Is.True,label+" solid ceiling");
+                    }
                     if(deck==1 && idx==0){
                         Assert.That(p.CoreCount,Is.GreaterThanOrEqualTo(145),"Reception must have a real return wing");
                         Assert.That(p.Floor.Any(cell=>!cell),Is.True,"Not a rectangular box");
@@ -156,7 +217,13 @@ namespace Overtime.Tests
                     }
                     foreach(var marker in room.Markers){
                         if(marker?.Point==null)continue;var pp=basis.InverseTransformPoint(marker.Point.position);int c=p.At(pp.x,pp.z);
-                        Assert.That(c>=0&&!p.VerticalStations.Contains(c)&&!p.Occupied.Contains(c)&&parent[c]!=-2,Is.True,label+" illegal enemy marker "+c);
+                        if(p.VerticalStations.Contains(c)){
+                            Assert.That(v.IsWing && marker.Enemy.Kind==SecurityEnemyKind.Guard,Is.True,label+" only the authored upper sentry may use the deck");
+                            Assert.That(Physics.Raycast(marker.Point.position,-basis.up,out var ground,1.65f,1,QueryTriggerInteraction.Ignore),Is.True);
+                            Assert.That(basis.InverseTransformPoint(ground.point).y,Is.EqualTo(v.Upper.Height).Within(.12f));
+                            foreach(var patrol in marker.Patrol??Array.Empty<Transform>())if(patrol!=null)
+                                Assert.That(Physics.Raycast(patrol.position,-basis.up,1.65f,1,QueryTriggerInteraction.Ignore),Is.True,label+" upper patrol support");
+                        }else Assert.That(c>=0&&!p.Occupied.Contains(c)&&parent[c]!=-2,Is.True,label+" illegal ground marker "+c);
                     }
                     foreach(var pad in room.AmmoSockets){if(!pad)continue;var pp=basis.InverseTransformPoint(pad.position);Assert.That(parent[p.At(pp.x,pp.z)],Is.Not.EqualTo(-2),label+" ammo");}
                     var groups=room.GetComponentsInChildren<Transform>().Where(t=>t.name.StartsWith("Office station / ")).ToArray();

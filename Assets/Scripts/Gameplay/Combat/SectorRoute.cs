@@ -1009,13 +1009,20 @@ namespace Overtime
             return true;
         }
 
-        internal bool DebugTravelForum()
+        internal bool DebugTravelForum()=>DebugTravelProgramme(1,0,82741);
+        internal bool DebugTravelProgramme(int deck,int index,int seed)
         {
-            if(!CanDebugTravel() || _campaign==null || Orientation!=null || _director.Mode!=TemporalMode.Normal) return false;
+            if(!CanDebugTravel() || _campaign==null || Orientation!=null || _director.Mode!=TemporalMode.Normal)return false;
             var shell=System.Array.Find(_library,room=>room!=null && room.Id=="cargo");
-            if(shell==null) return false;
-            var node=new RouteNode(41002,RoomIndex+1,shell,0,RoomReward.None,1);
-            node.Interior=new DepartmentRecipe(MeridianVariantCatalog.Get(1,0),82741);
+            if(deck==2){
+                shell=null;
+                for(int i=0;i<Plan.Count && shell==null;i++)
+                    foreach(var option in Plan.At(i))
+                        if(option.Deck==2 && option.Interior!=null){shell=option.Room;break;}
+            }
+            if(shell==null)return false;
+            var node=new RouteNode(41002+index+16*(deck-1),RoomIndex+1,shell,0,RoomReward.None,deck);
+            node.Interior=new DepartmentRecipe(MeridianVariantCatalog.Get(deck,index),seed);
             BeginTransfer(node,RoomIndex);
             return true;
         }

@@ -11,7 +11,14 @@ namespace Overtime
             V(1,2,"open-office","Open Office",0,6,"........./........./.dd...d../......d../..d.f..../..d.f.dd./....f..../.b......#/........#/.........",new[] {2, 3, 1, 6, 6, 1}),
             V(1,3,"hr-wing","Human Resources Wing",1,6,"#.........#/.........../..b..w..f../.....w...../..#..w..b../..#.....b../.....w...../..d..w..d../.........../#.........#",new[] {4, 3, 1, 4, 4, 1, 5, 6, 1, 5, 7, 1}),
             V(1,4,"checkpoint","Security Checkpoint",2,6,"......./......./.w...w./...k.../...k.../.b...b./...w.../......./.......",new[] {2, 3, 1, 3, 5, 1}),
-            V(1,5,"training","Training Theatre",1,8,"##.......##/.........../.bbb..bbb../.........../..bbb..bbb./.........../.bbb..bbb../.....t...../.........../##.......##",null),
+            // Foyer and lecture hall open onto the same west promenade. The back of the stage
+            // separates the two wings, so both combat routes turn before reaching the theatre.
+            new MeridianRoomVariant(1,5,"training","Training Theatre",1,8,
+                Wings(17,18,new[]{(2,0,15,6),(0,3,7,11),(0,11,14,7)},new[]{
+                    (4,2,"p.B"),(10,2,"B.p"),(13,3,"dk"),(4,4,"p.B"),(10,4,"B.p"),
+                    (1,6,"p"),(4,6,"b"),(1,8,"p"),(4,8,"b"),(1,10,"p"),
+                    (3,12,"bbb..bbb"),(3,14,"bbb..bbb"),(11,14,"k"),
+                    (2,15,"p"),(11,15,"t")}),new[]{5,6,1,5,7,1},isWing:true),
             V(1,6,"cafeteria","Staff Cafeteria",0,6,".........../.........../.ddb...t.../.d.....t.../.d..t....k./.ddTt....k./.........k./..B..B..B../.........../...........",new[] {1, 6, 0}),
             V(1,7,"break-room","Break Room",0,6,"###....../###....../###.d..p./....D..../.b..D..../.b....t../..p...t../........./.........",null),
             V(1,8,"medical","Occupational Health",1,6,"##.....##/##.....##/##b...b##/....k..../..w...w../..w.w.w../....w..../........./.........",new[] {2, 4, 0, 6, 4, 0}),
@@ -25,7 +32,14 @@ namespace Overtime
             V(1,16,"office-garden","Staff Garden",0,7,"#.......#/........./..p...b../...p...../.....p.../.b....p../..p...b../...p...../........./#.......#",null),
             V(2,1,"boardroom","Executive Boardroom",3,7,"#.........#/#.........#/...b...p.../..w..t...../..w..t...../.....t..b../.....t..b../.p........./#.........#/#.........#",new[] {2, 3, 0}),
             V(2,2,"atrium","Operations Atrium",4,10,".........../.........../.p.b...b.p./.........../...b...b.../....ppp..../....ppp..../..Pb...bP../..p.....p../.........../...........",null, new MeridianUpperAnchor(MeridianUpperKind.Gallery, 3, 3, 7, 3, 2, 3, 8, 3, 2.7f)),
-            V(2,3,"dispatch","Late Dispatch",4,10,"#.......#/........./.d.d...../.d......./..d.d..../....D..../...D.D.../.....b.../..p....../........./#.......#",null, new MeridianUpperAnchor(MeridianUpperKind.Gallery, 7, 3, 7, 7, 7, 2, 7, 8, 2.7f)),
+            // A closed central services core divides the dispatch court. Its east balcony
+            // overlooks both the intake desks and the cut-through into the north return wing.
+            new MeridianRoomVariant(2,3,"dispatch","Late Dispatch",4,10,
+                Wings(17,17,new[]{(3,0,14,6),(0,6,7,5),(10,6,7,5),(7,10,3,1),(0,11,12,6)},new[]{
+                    (5,2,"dd"),(10,2,"bb"),(14,2,"dd"),(5,4,"DD"),(10,4,"bb"),(15,4,"p"),
+                    (2,6,"dd"),(4,8,"k"),(1,8,"p"),(11,7,"p"),(15,7,"b"),(11,9,"p"),
+                    (2,11,"DD"),(5,12,"kk"),(8,12,"b"),(1,13,"p"),(9,14,"dd")}),
+                new[]{4,6,0,5,6,0,4,11,1},new MeridianUpperAnchor(MeridianUpperKind.Bridge,13,3,13,9,13,2,13,10,2.8f),isWing:true),
             V(2,4,"surveillance","Surveillance Centre",4,8,"##.....##/#.......#/........./..d...d../...d.d.../....d..../..w...w../.w.....w./........./#.......#/##.....##",new[] {3, 4, 0, 5, 4, 0}),
             V(2,5,"tape-archive","Tape Archive",3,8,".........../.........../.f.f...f.f./.f.f...f.f./.........../...f.f.f.../...f.f.f.../.p...b...p./.........../...........",new[] {5, 5, 0}),
             V(2,6,"server","Server Room",4,8,"........./........./.k.f...k./.k.f...k./.....f.../..f..f.../..f....k./.......k./....b..../........./.........",new[] {4, 4, 1, 4, 5, 1}),
@@ -40,6 +54,24 @@ namespace Overtime
             V(2,15,"vault","Document Vault",3,8,"........./........./..w.....b/...w...../....w..../.f...w.../.f....w../.b.....w./........./.........",new[] {3, 2, 0, 4, 3, 0, 5, 4, 0, 6, 5, 0}),
             V(2,16,"conservatory","Winter Conservatory",3,10,"##.......##/#.........#/..p.....p../...p...p.../....p.p..../.b.......b./.........../.b.......b./..p.....p../#.........#/##.......##",null, new MeridianUpperAnchor(MeridianUpperKind.Terraces, 3, 6, 7, 6, 2, 6, 8, 6, 2.6f)),
         };
+
+        // A union of metre-grid bays (x,z,width,depth), with local rows of equipment.
+        // Holes stay outside the shell; floor, wall collision, seats and routes read the same mask.
+        private static string[] Wings(int columns,int rows,(int x,int z,int w,int d)[] bays,(int x,int z,string strip)[] stations)
+        {
+            var cells=new char[rows][];
+            for(int z=0;z<rows;z++){cells[z]=new char[columns];Array.Fill(cells[z],'#');}
+            foreach(var bay in bays)
+                for(int z=bay.z;z<bay.z+bay.d;z++)Array.Fill(cells[z],'.',bay.x,bay.w);
+            foreach(var station in stations)
+                for(int i=0;i<station.strip.Length;i++){
+                    if(station.strip[i]=='.')continue;
+                    ref char cell=ref cells[station.z][station.x+i];
+                    if(cell!='.')throw new InvalidOperationException("Office station outside its bay or overlapping.");
+                    cell=station.strip[i];
+                }
+            return Array.ConvertAll(cells,row=>new string(row));
+        }
 
         private static MeridianRoomVariant V(int deck,int number,string id,string title,int family,float height,
             string diagram,int[] partitions,MeridianUpperAnchor upper=default)

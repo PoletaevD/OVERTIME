@@ -116,13 +116,20 @@ namespace Overtime
             var active=new HashSet<int>();
             foreach(int i in node.Room.Variants[node.Variant].Markers)if(active.Add(i))ids.Add(i);
             for(int i=0;i<markers.Length;i++)if(!active.Contains(i))ids.Add(i);
+            var upper=p.Program?.Upper??default;
+            bool upperPatrolAvailable=p.Program is {IsWing:true} && upper.Kind!=MeridianUpperKind.None &&
+                Mathf.Abs(upper.EndX-upper.StartX)+Mathf.Abs(upper.EndZ-upper.StartZ)>=4;
+            int upperMiddle=((upper.StartZ+upper.EndZ)/2)*p.Columns+(upper.StartX+upper.EndX)/2;
+            int upperStride=System.Math.Sign(upper.EndX-upper.StartX)+p.Columns*System.Math.Sign(upper.EndZ-upper.StartZ);
             foreach(int i in ids)
             {
                 var m=markers[i]; if(m?.Point==null)continue;var old=Local(m.Point);
                 bool flying=m.Enemy.Kind==SecurityEnemyKind.Drone;
                 float y=flying?Mathf.Clamp(old.y,1.8f,p.Height-1.1f):Mathf.Clamp(old.y,.48f,1.35f);
                 var desired=new Vector3(old.x*p.Width/oldWidth,y,old.z*p.Length/oldLength);
-                int c=ChooseSeat(desired,i);
+                bool upstairs=upperPatrolAvailable && active.Contains(i) && m.Enemy.Kind==SecurityEnemyKind.Guard;
+                int c=upstairs?upperMiddle:ChooseSeat(desired,i);
+                if(upstairs){upperPatrolAvailable=false;y+=upper.Height;}
                 Vector3 seat=Position(c,y),delta=_space.TransformVector(seat-old);
                 Set(m.Point,seat);
                 if(m.Warning!=null && !m.Warning.transform.IsChildOf(m.Point))m.Warning.transform.position+=delta;
@@ -137,6 +144,7 @@ namespace Overtime
                         int n=p.Neighbor(c,(start+stop+k)&3);
                         if(p.IsOpen(c,n)&&Safe(n)){next=n;break;}
                     }
+                    if(upstairs)next=c+(stop%4==0?upperStride:-upperStride);
                     Set(patrol,Position(next,y)); stop+=2;
                 }
                 m.SetDepartmentPatrolSpace(flying?new Vector3(1.25f,Mathf.Min(.85f,y-1),1.25f):Vector3.zero);

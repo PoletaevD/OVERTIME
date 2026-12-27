@@ -13,7 +13,7 @@ namespace Overtime.Editor
         internal const string Help =
             "status    rooms    room <number> [branch]    boss 1|2|registrar    next    retry    clear\n" +
             "chrono [amount]    heal    drop med|chrono    reward    perks    perk <id>\n" +
-            "crossfire    room forum    templates    test <id> [variant]    weapons    equip <name> [rarity] [sight only]    help\n" +
+            "crossfire    room forum|theatre|dispatch    templates    test <id> [variant]    weapons    equip <name> [rarity] [sight only]    help\n" +
             "legendary    legendary <id> (spawns a pickup)\n" +
             "Count from 1. Try: test tactical   Р Р†Р вЂљРЎС›   equip Severance Epic   Р Р†Р вЂљРЎС›   perk ExtendedBattery";
 
@@ -82,6 +82,10 @@ namespace Overtime.Editor
             {
                 case "room" when args.Length == 2 && SameName(args[1], "forum"):
                     return Result(route.DebugTravelForum(), "Queued: Main Reception / Forum");
+                case "room" when args.Length == 2 && SameName(args[1], "theatre"):
+                    return Result(route.DebugTravelProgramme(1,4,82741), "Queued: Training Theatre");
+                case "room" when args.Length == 2 && SameName(args[1], "dispatch"):
+                    return Result(route.DebugTravelProgramme(2,2,99173), "Queued: Late Dispatch");
                 case "room":
                     var branch = 1;
                     if (args.Length < 2 || args.Length > 3 || !int.TryParse(args[1], out var number) ||

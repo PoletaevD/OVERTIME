@@ -24,6 +24,7 @@ namespace Overtime
         internal readonly int Deck, Number, FamilyIndex, Columns, Rows;
         internal readonly string Id, Title;
         internal readonly float Height;
+        internal readonly bool IsWing;
         internal readonly MeridianUpperAnchor Upper;
         private readonly string[] _rows;
         private readonly HashSet<int> _partitions = new HashSet<int>();
@@ -35,12 +36,12 @@ namespace Overtime
         // Capitals set quarter yaw=1. Furnished cells have a floor but are reserved as blocked.
         // Optional partitions: each triple [x,z,dir], dir 0=+z, 1=+x; both sides have floor.
         internal MeridianRoomVariant(int deck, int number, string slug, string title,
-            int familyIndex, float height, string[] rows, int[] partitions = null, MeridianUpperAnchor upper = default)
+            int familyIndex, float height, string[] rows, int[] partitions = null, MeridianUpperAnchor upper = default, bool isWing = false)
         {
             if (rows == null || rows.Length == 0) throw new ArgumentException(nameof(rows));
             Deck=deck; Number=number; Id="office-"+deck+"-"+slug; Title=title;
             FamilyIndex=familyIndex; Height=height; Rows=rows.Length; Columns=rows[0].Length;
-            Upper=upper; _rows=(string[])rows.Clone();
+            Upper=upper; IsWing=isWing; _rows=(string[])rows.Clone();
             foreach (var row in _rows)
                 if (row.Length!=Columns) throw new InvalidOperationException(Id+": nonrectangular row");
             if (partitions == null) return;

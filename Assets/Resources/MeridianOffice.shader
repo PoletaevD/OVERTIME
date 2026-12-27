@@ -7,7 +7,7 @@ HLSLPROGRAM
 #pragma vertex vert
 #pragma fragment frag
 #pragma multi_compile_local_fragment _ _MERIDIAN_DOOR_GLINT
-#pragma multi_compile_local_fragment _ _MERIDIAN_FORUM
+#pragma multi_compile_local_fragment _ _MERIDIAN_FORUM _MERIDIAN_COLD
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 #include "MeridianOfficeDoorSpec.hlsl"
@@ -21,7 +21,7 @@ float noise2(float2 p){float2 i=floor(p),f=frac(p);f=f*f*(3-2*f);return lerp(ler
 float chips(float2 p){float2 f=frac(p)-.5;float v=hash21(floor(p));return (1-smoothstep(.04,.25,abs(f.x)*1.3+abs(f.y)))*v;}
 float groove(float2 p,float width){float2 e=min(frac(p),1-frac(p));float2 a=max(fwidth(p),.0002);float2 dist=smoothstep(width-a*.5,width+a*.5,e);return min(dist.x,dist.y);}
 float3 swatch(int k){
-#if defined(_MERIDIAN_FORUM)
+#if defined(_MERIDIAN_FORUM) || defined(_MERIDIAN_COLD)
  if(k==0||k==22||k==28) return float3(.84,.855,.88); // enamel wall cassette
  if(k==4||k==25||k==26) return float3(.80,.82,.84);
  if(k==3) return float3(.205,.221,.245); // polished graphite aggregate
@@ -135,6 +135,9 @@ half4 frag(O i):SV_Target {
    srgb+=float3(.12,.12,.064)*(central*.8+ribs*.21)*sin(3.14159*t);
    srgb+=float3(.12,.13,.085)*pow(saturate(1-abs(dot(v,n))),3);
  }
+ #if defined(_MERIDIAN_COLD)
+ if(k!=10 && k!=11 && k!=12)srgb+=swatch(k)*(.12+.10*saturate(n.y));
+ #endif
  #if defined(_MERIDIAN_FORUM)
  // A daylight fill from the continuous west facade, plus the same analytic speculars and occlusion.
  if(k!=10 && k!=11 && k!=12){
