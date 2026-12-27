@@ -154,6 +154,10 @@ namespace Overtime
         private float OutgoingDamageScale => _activeDamageScale * (UnderCommand ? 1.4f : 1f);
         internal int ScaledDamage(int damage) => Mathf.RoundToInt(damage * OutgoingDamageScale);
 
+        // A sub-millipoint left by splitting a hit across two shields is not another hit of protection.
+        private static float RemainingShield(float points, float spent)
+            => points - spent <= .001f ? 0f : points - spent;
+
         private bool InterceptEscalationHit(float amount, bool reducedMotion)
         {
             ref var state = ref _state.Escalation;
@@ -165,7 +169,7 @@ namespace Overtime
 
             if (!bond)
             {
-                state.Shield = Mathf.Max(0f, state.Shield - amount * (_director?.EnemyShieldDamageScale ?? 1f));
+                state.Shield = RemainingShield(state.Shield, amount * (_director?.EnemyShieldDamageScale ?? 1f));
             }
 
             ShowCombatReadout(reducedMotion, true);

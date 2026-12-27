@@ -14,11 +14,12 @@ namespace Overtime.Tests
                          .OrderBy(enemy => enemy.Duty == AnnexDuty.Surety ? 0 : 1))
             {
                 var message = $"{room.RoomName} / {enemy.Kind} / {enemy.Duty} / {director.Mode}";
-                if (enemy.EscalationShield > 0f)
+                if (enemy.ProjectedShield > 0f || enemy.EscalationShield > 0f)
                 {
                     var before = enemy.Health.Current;
-                    var first = director.DamageTarget(enemy, enemy.Body, enemy.EscalationShield, out _);
+                    var first = director.DamageTarget(enemy, enemy.Body, (enemy.ProjectedShield + enemy.EscalationShield) / director.EnemyShieldDamageScale, out _);
                     Assert.That(first.Absorbed, Is.True, message);
+                    Assert.That(enemy.ProjectedShield, Is.Zero, message);
                     Assert.That(enemy.EscalationShield, Is.Zero, message);
                     Assert.That(enemy.Health.Current, Is.EqualTo(before), message);
                 }

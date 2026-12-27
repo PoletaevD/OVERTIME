@@ -447,7 +447,7 @@ namespace Overtime
                 protection.ProjectionDelay = ShieldGenerator.HitDelay;
                 var scale = Mathf.Max(.001f, shieldDamageScale * (_director?.EnemyShieldDamageScale ?? 1f));
                 var covered = Mathf.Min(amount, ProjectedShield / scale);
-                protection.ProjectedShield = Mathf.Max(0f, ProjectedShield - covered * scale);
+                protection.ProjectedShield = RemainingShield(ProjectedShield, covered * scale);
                 amount -= covered;
                 if (covered > 0f)
                 {
