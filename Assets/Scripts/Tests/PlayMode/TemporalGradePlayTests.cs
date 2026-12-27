@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
@@ -37,6 +38,18 @@ namespace Overtime.Tests
 
             var effects=Object.FindAnyObjectByType<TemporalEffects>();
             const BindingFlags priv=BindingFlags.Instance|BindingFlags.NonPublic;
+            var readouts=MeridianReadouts.Active;
+            readouts.SelectDisplay(true);
+            T Readout<T>(string name)=>(T)typeof(MeridianReadouts).GetField(name,priv).GetValue(readouts);
+            var modeLabel=Readout<TMP_Text>("_mode");
+            var powerIcons=Readout<UnityEngine.UI.RawImage[]>("_sigil");
+            var chronoReserve=Readout<ChronoReserveArc>("_reserveArc");
+            float ScreenY(RectTransform rect,Vector2 point)
+            {
+                var canvas=rect.GetComponentInParent<Canvas>();
+                return RectTransformUtility.WorldToScreenPoint(
+                    canvas.renderMode==RenderMode.ScreenSpaceOverlay?null:canvas.worldCamera,rect.TransformPoint(point)).y;
+            }
             var vol=typeof(TemporalEffects).GetField("_volume",priv).GetValue(effects);
             var vt=vol.GetType();
             float Weight()=>(float)vt.GetField("weight").GetValue(vol);
@@ -53,7 +66,7 @@ namespace Overtime.Tests
             bool oldReduced=ShiftSettings.ReduceMotion;
             var lockMode=Cursor.lockState;bool visible=Cursor.visible;
             bool capture=File.Exists("Temp/MeridianTimeCapture.flag");
-            const string dir="Builds/Forum-QA/V05b";
+            const string dir="Builds/Forum-QA/V05c";
             IEnumerator Photo(string title)
             {
                 if(!capture)yield break;
@@ -85,6 +98,7 @@ namespace Overtime.Tests
                 InputState.Change(pad,new GamepadState(),InputUpdateType.Dynamic);input.Poll();
                 var colors=new System.Collections.Generic.List<Vector3>();
                 var buttons=new[]{GamepadButton.LeftShoulder,GamepadButton.DpadRight,GamepadButton.DpadUp,GamepadButton.RightShoulder};
+                var names=new[]{"RESET","WORLD","SELF","SLOW"};
                 for(int n=0;n<4;n++)
                 {
                     var mode=(TemporalMode)(n+1);
@@ -104,6 +118,14 @@ namespace Overtime.Tests
                     var c=Shadow();var rgb=new Vector3(c.r,c.g,c.b);
                     Assert.That(colors.All(other=>Vector3.Distance(other,rgb)>.12f),Is.True,"Held modes must remain visually distinct.");
                     colors.Add(rgb);
+                    Assert.That(modeLabel.text,Does.StartWith(names[n]));
+                    modeLabel.ForceMeshUpdate();
+                    float labelBottom=ScreenY(modeLabel.rectTransform,modeLabel.textBounds.min);
+                    var iconsAndReserve=powerIcons.Select(icon=>icon.rectTransform).Append(chronoReserve.rectTransform);
+                    foreach(var rect in iconsAndReserve)
+                        Assert.That(labelBottom,Is.GreaterThan(Mathf.Max(
+                            ScreenY(rect,new Vector2(rect.rect.xMin,rect.rect.yMax)),
+                            ScreenY(rect,rect.rect.max))),$"{mode} status must read above {rect.name}.");
                     yield return Photo($"{n+2:D2}-{mode}");
                 }
                 yield return Frame(default,TemporalMode.Normal);

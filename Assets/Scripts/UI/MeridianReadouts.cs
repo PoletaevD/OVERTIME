@@ -207,8 +207,12 @@ namespace Overtime
 
             _warning.rectTransform.anchorMin=_warning.rectTransform.anchorMax=edge ? new Vector2(.5f,.94f) : Vector2.one*.5f;
             _warning.rectTransform.anchoredPosition=edge ? Vector2.zero : new Vector2(0,112);
+            // EDGE's mode text sits above the reserve and shares its visor motion.
+            _mode.rectTransform.SetParent(edge ? _peripheral : _group.transform,false);
+            _mode.gameObject.layer=_arcRoot.gameObject.layer;
             _mode.rectTransform.anchorMin=_mode.rectTransform.anchorMax=edge ? new Vector2(.5f,0) : Vector2.one*.5f;
-            _mode.rectTransform.anchoredPosition=edge ? new Vector2(0,140) : new Vector2(0,-101);
+            float statusOffset=ChronoReserveArc.DockOffset+ChronoReserveArc.DockHeight+_mode.rectTransform.rect.height*.5f+9f;
+            _mode.rectTransform.anchoredPosition=new Vector2(0,edge ? statusOffset : -101);
 
             _event.rectTransform.anchoredPosition=new Vector2(-59,edge ? 135 : 50);
             UpdateKeys();
