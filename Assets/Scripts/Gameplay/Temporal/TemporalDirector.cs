@@ -926,10 +926,13 @@ namespace Overtime
             }
 
             _playerChangedBetweenSteps = true;
+            var shieldDamage = _player.Combat.LastShieldDamage;
+            var healthDamage = previous - health.Current;
+            _player.CameraRig.KickFromDamage(shieldDamage + healthDamage, source);
             if (source.HasValue)
             {
-                if (_player.Combat.LastShieldDamage > 0) DirectionalShieldDamage?.Invoke(source.Value, _player.Combat.LastShieldDamage);
-                if (previous > health.Current) DirectionalDamage?.Invoke(source.Value, previous - health.Current);
+                if (shieldDamage > 0) DirectionalShieldDamage?.Invoke(source.Value, shieldDamage);
+                if (healthDamage > 0) DirectionalDamage?.Invoke(source.Value, healthDamage);
             }
 
             return true;

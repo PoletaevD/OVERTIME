@@ -165,6 +165,17 @@ namespace Overtime
             _recoilRemaining = Mathf.Max(_recoilRemaining, duration);
         }
 
+        internal void KickFromDamage(int amount, Vector3? source)
+        {
+            if (ReducedMotion || IsRewinding || amount <= 0) return;
+
+            var gaze = Sight * LocalLook(_yaw, _pitch);
+            var toward = source.HasValue ? (source.Value - AimRay.origin).normalized : Vector3.zero;
+            var side = Vector3.Dot(toward, gaze * Vector3.right);
+            var strength = Mathf.Lerp(.75f, 2.4f, Mathf.Clamp01(amount / 30f));
+            AddRecoil(new Vector2(-side * strength * .75f, strength), .045f);
+        }
+
         // A radial target can be straight overhead. Heading remains a yaw-only tangent,
         // never the horizontal projection of the pitched view, even at exactly 90 degrees.
         private float PitchLimit => _motor != null && _motor.SurfaceLock != null ? 90f : 88f;
