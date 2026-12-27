@@ -46,7 +46,7 @@ namespace Overtime
             }
         }
 
-        internal void Tick(RunUpgradeState build,Vector2 inertia,float roll,bool reduced,double now)
+        internal void Tick(RunUpgradeState build,bool reduced,double now)
         {
             if(!ReferenceEquals(_build,build))
             {
@@ -62,8 +62,6 @@ namespace Overtime
                 float width=_balance.GetPreferredValues(_shown.ToString(),109,48).x;
                 _icon.rectTransform.anchoredPosition=new Vector2(Mathf.Clamp(156-width-46,3,111),14);
             }
-            _root.anchoredPosition=s_rest+(reduced?Vector2.zero:inertia*.70f);
-            _root.localRotation=reduced?Quaternion.identity:Quaternion.Euler(0,0,roll*.66f);
             double age=now-_last;bool live=age>=0 && age<Duration;
             if(_delta.enabled!=live)_delta.enabled=live;
             if(live)

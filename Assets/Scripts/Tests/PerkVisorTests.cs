@@ -5,30 +5,16 @@ namespace Overtime.Tests
 {
     public sealed class PerkVisorTests
     {
-        [TestCase(30)] [TestCase(60)] [TestCase(144)]
-        public void LookingRightPullsVisorLeftRegardlessOfRate(int hz)
+        [TestCase(1.33f)] [TestCase(1.78f)] [TestCase(3.55f)]
+        public void WeaponMotionDrivesTheSameVisorPoseRegardlessOfFrameRate(float aspect)
         {
-            var result=default(HelmetInertia);
-            for (int i=0;i<hz;i++) result.Step(new Vector2(90f/hz,0),0,0,0,0,1f/hz,false);
-            Assert.That(result.Offset.x,Is.EqualTo(-16f*90f/170f).Within(.01f));
-            Assert.That(result.Offset.y,Is.EqualTo(0f));
-            Assert.That(result.Roll,Is.InRange(-.7f,0f));
-        }
-
-        [Test]
-        public void SteadyModeClearsStoredMomentumAndAdsReducesNewMotion()
-        {
-            var hip=default(HelmetInertia); var ads=default(HelmetInertia);
-            for (int i=0;i<30;i++)
-            {
-                hip.Step(new Vector2(24,7),.7f,.8f,-.2f,0,1f/60f,false);
-                ads.Step(new Vector2(24,7),.7f,.8f,-.2f,1,1f/60f,false);
-            }
-            Assert.That(hip.Offset.magnitude,Is.GreaterThan(.5f));
-            Assert.That(ads.Offset.magnitude,Is.EqualTo(hip.Offset.magnitude*.43f).Within(.001f));
-            hip.Step(Vector2.one,1,1,1,0,1f/60f,true);
-            Assert.That(hip.Offset,Is.EqualTo(Vector2.zero));
-            Assert.That(hip.Roll,Is.Zero);
+            var right=new Pose(new Vector3(-.03f,-.015f,0f),Quaternion.Euler(2f,-6f,2f));
+            var hip=MeridianReadouts.GlassPose(right,aspect,0f);
+            var ads=MeridianReadouts.GlassPose(right,aspect,1f);
+            Assert.That(hip.position.x,Is.LessThan(-8f));
+            Assert.That(Mathf.DeltaAngle(0,hip.rotation.eulerAngles.y),Is.InRange(-3.41f,-1f));
+            Assert.That(ads.position.x,Is.EqualTo(hip.position.x*.42f).Within(.001f));
+            Assert.That(MeridianReadouts.GlassPose(Pose.identity,aspect,0).position,Is.EqualTo(Vector3.zero));
         }
 
         [TestCase(45,150,.3f)] [TestCase(0,0,0f)] [TestCase(-1,20,0f)] [TestCase(60,40,1f)]

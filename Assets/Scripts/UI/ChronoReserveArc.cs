@@ -3,34 +3,6 @@ using UnityEngine.UI;
 
 namespace Overtime
 {
-    // One observer of the camera's *input*, never the resulting recoil or post FX.
-    // Time-normalized turning and the actual rendered viewmodel's grounded gait phase.
-    internal struct HelmetInertia
-    {
-        internal Vector2 Offset { get; private set; }
-        internal float Roll { get; private set; }
-
-        internal void Step(Vector2 lookDegrees, float phase, float speed, float strafe, float aim, float dt, bool steady)
-        {
-            if (steady || dt <= 0f || dt > .18f)
-            {
-                this = default;
-                return;
-            }
-
-            var yaw = Mathf.Clamp(lookDegrees.x / dt / 170f, -1f, 1f);
-            var pitch = Mathf.Clamp(lookDegrees.y / dt / 130f, -1f, 1f);
-            var gait = Mathf.Clamp01(speed);
-            var side = Mathf.Clamp(strafe, -1f, 1f);
-            var weight = Mathf.Lerp(1f, .43f, Mathf.Clamp01(aim));
-            var target = new Vector2(-16f*yaw - 4f*side + 7f*Mathf.Sin(phase)*gait,
-                -9f*pitch + 5f*Mathf.Cos(2f*phase)*gait) * weight;
-            float k = 1f - Mathf.Exp(-dt * 13f);
-            Offset = Vector2.Lerp(Offset, target, k);
-            Roll = Mathf.Lerp(Roll, (-.6f*yaw - .25f*side)*weight, k);
-        }
-    }
-
     [RequireComponent(typeof(CanvasRenderer))]
     internal sealed class ChronoReserveArc : MaskableGraphic
     {

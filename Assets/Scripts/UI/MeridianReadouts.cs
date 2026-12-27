@@ -29,12 +29,11 @@ namespace Overtime
         private int _folioRoom = -1, _folioHealth = -1;
         private MeridianRegistrar.Beat _folioBeat = (MeridianRegistrar.Beat)255;
         private Image _health,_supply,_remaining,_reload;
-        private RectTransform _folioDock, _shieldDock;
+        private RectTransform _shieldDock, _glass, _peripheral;
+        private Canvas _hudCanvas, _glassCanvas;
         private TMP_Text _shieldLabel;
         private ChronoReserveArc _reserveArc;
-        private HelmetInertia _helmet;
         private RunWalletReadout _wallet;
-        private Vector2 _conditionRest;
         private int _lastShield = -1, _lastCapacity = -1;
         private CanvasGroup _group,_share,_announce;
         private readonly RawImage[] _sigil = new RawImage[4];
@@ -54,6 +53,7 @@ namespace Overtime
             _director=director;
             _route=route;
             _canvas=display.transform;
+            _hudCanvas=display.GetComponent<Canvas>();
             _input=director.ControlledPlayer.GetComponent<PlaygroundInput>();
             _source=_canvas.Find("Combat Vitals/Health").GetComponent<TMP_Text>();
         }
@@ -109,15 +109,25 @@ namespace Overtime
             _group=root.gameObject.AddComponent<CanvasGroup>();
             _group.blocksRaycasts=false;
 
-            var folio = Dock(root,"Deck folio",Vector2.up,new Vector2(56,-53),374,56);
-            _folioDock = folio;
+            var viewmodel=_director.ControlledPlayer.WeaponView;
+            var view=viewmodel.VisorCamera;
+            _glass=Dock(view.transform,"Visor glass",Vector2.one*.5f,Vector2.zero,0,0);
+            _glassCanvas=_glass.gameObject.AddComponent<Canvas>();
+            _glassCanvas.renderMode=RenderMode.WorldSpace;
+            _glassCanvas.worldCamera=view;
+            _glassCanvas.sortingOrder=30;
+            _glassCanvas.additionalShaderChannels=_hudCanvas.additionalShaderChannels;
+            _peripheral=Dock(_glass,"Peripheral",Vector2.zero,Vector2.zero,0,0);
+            _peripheral.anchorMax=Vector2.one;
+
+            var folio = Dock(_peripheral,"Deck folio",Vector2.up,new Vector2(56,-53),374,56);
             _folio = Text(folio,"Current deck",0,28,366,31,20,s_white);
             _registrarHealth = Bar("Registrar record",folio,2,23,276,4,s_orange);
             _registrarHealth.enabled = false;
 
-            _hpRoot=Dock(root,"Condition",Vector2.zero,new Vector2(60,46),300,70);
+            _hpRoot=Dock(_peripheral,"Condition",Vector2.zero,new Vector2(60,46),300,70);
             _hp=Text(_hpRoot,"Life",0,10,140,60,51,s_white);
-            var reserve = Dock(root,"Chrono reserve",new Vector2(.5f,0),new Vector2(0,ChronoReserveArc.DockOffset),
+            var reserve = Dock(_peripheral,"Chrono reserve",new Vector2(.5f,0),new Vector2(0,ChronoReserveArc.DockOffset),
                 ChronoReserveArc.DockWidth,ChronoReserveArc.DockHeight);
             _reserveArc=reserve.gameObject.AddComponent<ChronoReserveArc>();
             _reserveArc.raycastTarget=false;
@@ -131,7 +141,7 @@ namespace Overtime
             _shieldLabel.alignment=TextAlignmentOptions.Right;
             _shieldDock.gameObject.SetActive(false);
 
-            _ammoRoot=Dock(root,"Magazine",Vector2.right,new Vector2(-60,46),279,80);
+            _ammoRoot=Dock(_peripheral,"Magazine",Vector2.right,new Vector2(-60,46),279,80);
             _ammo=Text(_ammoRoot,"Inventory",0,5,279,70,53,s_white);
             _ammo.alignment=TextAlignmentOptions.Right;
             _reload=Bar("Cycle",_ammoRoot,48,0,228,5,s_white);
@@ -168,22 +178,28 @@ namespace Overtime
             _warning.alignment=TextAlignmentOptions.Center;
             AtCentre(_warning.rectTransform,112);
             _remaining=Bar("Release",_warning.rectTransform,91,-4,216,4,s_orange);
-            _event=Text(root,"On issue",0,0,477,72,20,s_white);
+            _event=Text(_peripheral,"On issue",0,0,477,72,20,s_white);
             _event.alignment=TextAlignmentOptions.Right;
             _event.rectTransform.anchorMin=_event.rectTransform.anchorMax=Vector2.right;
             _event.rectTransform.pivot=Vector2.right;
             _event.rectTransform.anchoredPosition=new Vector2(-59,135);
             _announce=_event.gameObject.AddComponent<CanvasGroup>();
             _last=_route.Weapon?.Instance(_route.Weapon.ActiveSlot);
-            _wallet=new RunWalletReadout(root,_source,_letterpress);
+            _wallet=new RunWalletReadout(_peripheral,_source,_letterpress);
             SelectDisplay(ShiftSettings.EdgeHud);
+            foreach(var child in _glass.GetComponentsInChildren<Transform>(true))
+                child.gameObject.layer=viewmodel.VisorLayer;
         }
 
         internal void SelectDisplay(bool edge)
         {
             _edge=edge;
             _old=(TemporalMode)255;
-            _hpRoot.anchoredPosition=_conditionRest=edge ? new Vector2(56,47) : new Vector2(52,42);
+            _hpRoot.anchoredPosition=edge ? new Vector2(56,47) : new Vector2(52,42);
+            // The center dial is an aiming aid. Only its EDGE layout belongs on the moving glass.
+            _arcRoot.SetParent(edge ? _peripheral : _group.transform,false);
+            foreach(var child in _arcRoot.GetComponentsInChildren<Transform>(true))
+                child.gameObject.layer=edge ? _director.ControlledPlayer.WeaponView.VisorLayer : _canvas.gameObject.layer;
             _arcRoot.anchorMin=_arcRoot.anchorMax=edge ? new Vector2(.5f,0) : Vector2.one*.5f;
             _arcRoot.anchoredPosition=edge ? new Vector2(0,85) : Vector2.zero;
             _tiles.gameObject.SetActive(edge);
@@ -345,25 +361,41 @@ namespace Overtime
             bool steady=hidden || player.Suspended || _input==null || !_input.Focused || Time.timeScale==0f || player.ReducedMotion ||
                         camera.ReducedMotion || camera.IsRewinding || RunBuildHud.Inspecting;
             var viewmodel=player.WeaponView;
-            _helmet.Step(camera.LookDelta,viewmodel ? viewmodel.StridePhase : camera.BobPhase,
-                viewmodel ? viewmodel.StrideWeight : camera.MovementWeight,camera.Lateral,
-                _route.Weapon != null ? _route.Weapon.AimBlend : 0f,Time.unscaledDeltaTime,steady);
-            _wallet?.Tick(_route.Progression?.Build,_helmet.Offset,_helmet.Roll,steady,Time.unscaledTimeAsDouble);
-            var offset=_helmet.Offset;
-            var rotation=Quaternion.Euler(0,0,_helmet.Roll);
-            _hpRoot.anchoredPosition=_conditionRest+offset;
-            _ammoRoot.anchoredPosition=new Vector2(-60,46)+offset;
-            _folioDock.anchoredPosition=new Vector2(56,-53)+offset*.68f;
-            _reserveArc.rectTransform.anchoredPosition=new Vector2(0,ChronoReserveArc.DockOffset)+offset;
-            _event.rectTransform.anchoredPosition=new Vector2(-59,_edge ? 135 : 50)+offset;
-            // In the centered layout the time dial surrounds the sights. Keep it registered to aim.
-            if (_edge)
-            {
-                _arcRoot.anchoredPosition=new Vector2(0,85)+offset;
-                _mode.rectTransform.anchoredPosition=new Vector2(0,140)+offset;
-            }
-            _hpRoot.localRotation=_ammoRoot.localRotation=rotation;
-            _folioDock.localRotation=Quaternion.Euler(0,0,_helmet.Roll*.68f);
+            // A fullscreen scope masks world geometry. Put the same readouts above it, without a duplicate.
+            bool scoped=_route.Weapon != null && DeadlineScope.CoversReadout(_route.Weapon);
+            var parent=scoped ? _group.transform : _glass;
+            if(_peripheral.parent!=parent) _peripheral.SetParent(parent,false);
+            _glassCanvas.enabled=!hidden && !scoped && _hudCanvas.isActiveAndEnabled;
+            _wallet?.Tick(_route.Progression?.Build,steady,Time.unscaledTimeAsDouble);
+            if(!_glassCanvas.enabled) return;
+
+            var view=_glassCanvas.worldCamera;
+            var layout=((RectTransform)_canvas).rect.size;
+            if(layout.y<=0f) return;
+            float depth=view.nearClipPlane*2.7f;
+            float halfHeight=depth*Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f);
+            float unit=halfHeight*2f/layout.y;
+            // Keep the entire visor inside the frame even at full tilt. Text keeps its design scale.
+            _glass.sizeDelta=layout*.90f;
+            _glass.localScale=Vector3.one*unit;
+            var motion=steady ? Pose.identity : viewmodel.VisorMotion;
+            var pose=GlassPose(motion,view.aspect,_route.Weapon?.AimBlend ?? 0f);
+            _glass.SetLocalPositionAndRotation(new Vector3(pose.position.x*unit,pose.position.y*unit,depth),pose.rotation);
+        }
+
+        // Camera-space degrees; constrain wide-aspect perspective and keep type readable even during a swap.
+        internal static Pose GlassPose(Pose weapon,float aspect,float aim)
+        {
+            var p=weapon.position;
+            var e=weapon.rotation.eulerAngles;
+            float weight=Mathf.Lerp(1f,.42f,Mathf.Clamp01(aim));
+            float yawLimit=3.4f/Mathf.Max(1f,aspect/1.78f);
+            float pitch=Mathf.Clamp(Mathf.DeltaAngle(0f,e.x)*.55f-p.y*29f,-3.6f,3.6f);
+            float yaw=Mathf.Clamp(Mathf.DeltaAngle(0f,e.y)*.85f+p.x*28f,-yawLimit,yawLimit);
+            float rollLimit=2f/Mathf.Max(1f,aspect/1.78f);
+            float roll=Mathf.Clamp(Mathf.DeltaAngle(0f,e.z)*.42f,-rollLimit,rollLimit);
+            return new Pose(new Vector3(Mathf.Clamp(p.x*490f,-17f,17f),Mathf.Clamp(p.y*420f+p.z*60f,-17f,17f),0f)*weight,
+                Quaternion.Euler(pitch*weight,yaw*weight,roll*weight));
         }
 
         private void UpdateFolio()
@@ -438,6 +470,7 @@ namespace Overtime
         private void OnDestroy()
         {
             _wallet?.Unbind();
+            if(_glass) Destroy(_glass.gameObject);
             if(Active==this) Active=null;
             if(_letterpress!=null) Destroy(_letterpress);
         }

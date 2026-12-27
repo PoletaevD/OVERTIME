@@ -27,12 +27,12 @@ namespace Overtime.Tests
 
         [UnityTest] public IEnumerator ShieldAndChronoReadTrueModifiedValuesWithoutMovingClock()
         {
-            var arc=_hud.GetComponentInChildren<ChronoReserveArc>(true);
+            var arc=_player.GetComponentInChildren<ChronoReserveArc>(true);
             Assert.That(arc,Is.Not.Null);
             var live=arc.transform.parent;
             var shield=live.Find("Condition/Shield");
             Assert.That(shield.gameObject.activeSelf,Is.False);
-            var keys=(RectTransform)live.Find("Recordable time/Powers");
+            var keys=(RectTransform)_player.GetComponentInChildren<ShiftArc>(true).transform.Find("Powers");
             var rest=keys.anchoredPosition;
             Assert.True(_run.DebugGrant(_run.Build.CatalogDefinition(UpgradeId.RechargeShield)));
             Assert.True(_run.DebugGrant(_run.Build.CatalogDefinition(UpgradeId.EnergyCapacity)));
@@ -53,7 +53,7 @@ namespace Overtime.Tests
             display.SelectDisplay(true);
             try
             {
-                var arc = _hud.GetComponentInChildren<ChronoReserveArc>(true);
+                var arc = _player.GetComponentInChildren<ChronoReserveArc>(true);
                 var canvas = arc.canvas.rootCanvas;
                 var power = (RectTransform)arc.transform.parent.Find("Recordable time/Powers");
                 Assert.That(arc.material.shader.name, Is.EqualTo("Overtime/UI/Chrono Reserve"));

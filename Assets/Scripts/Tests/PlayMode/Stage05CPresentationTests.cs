@@ -264,7 +264,7 @@ namespace Overtime.Tests
         public IEnumerator EdgeAndDialTransferTheSameCountWithoutASecondReadout()
         {
             var hud = MeridianReadouts.Active;
-            var stock = _player.GetComponentInChildren<PlaygroundHud>().GetComponentsInChildren<TMP_Text>(true).Single(t => t.name == "Inventory");
+            var stock = _player.GetComponentsInChildren<TMP_Text>(true).Single(t => t.name == "Inventory");
             var visuals = _player.GetComponentInChildren<WeaponPresentation>();
             var digits = visuals.GetComponentsInChildren<TextMeshPro>(true).Single(label => label.name == "Ammunition");
             var gun = _route.Weapon;
@@ -458,7 +458,7 @@ namespace Overtime.Tests
             var visuals = _player.GetComponentInChildren<WeaponPresentation>();
             var camera = visuals.GetComponentInParent<Camera>();
             var roll = new WeaponLootRoll();
-            var stock = _player.GetComponentInChildren<PlaygroundHud>().GetComponentsInChildren<TMP_Text>(true).Single(t => t.name == "Inventory");
+            var stock = _player.GetComponentsInChildren<TMP_Text>(true).Single(t => t.name == "Inventory");
             MeridianReadouts.Active.SelectDisplay(false);
             var inspected = 0;
             foreach (WeaponId id in System.Enum.GetValues(typeof(WeaponId)))

@@ -101,8 +101,10 @@ namespace Overtime
         private Tween _gravityTween;
         private Tween _resetTween;
 
-        internal float StridePhase => _stridePhase;
-        internal float StrideWeight => _strideWeight;
+        // Only dynamic viewmodel motion: the calibrated ADS socket is an alignment, not an impulse.
+        internal Pose VisorMotion { get; private set; } = Pose.identity;
+        internal Camera VisorCamera => _viewCamera;
+        internal int VisorLayer => _muzzleFlash.gameObject.layer;
         internal uint ConfirmedShots => _confirmedShots;
         internal Transform ReloadDetachable
         {
@@ -493,6 +495,9 @@ namespace Overtime
                     Quaternion.Euler(rawRecoilAngles + visualAngles - serviceAngles));
                 PrepareVisualHandling(visualMovement, visualRecoil);
             }
+            var service = useVisualHandling ? _visualHandlingRecoil : ReadPose(_recoilPivot);
+            VisorMotion = new Pose(motionPosition + _swayPivot.localPosition + service.position,
+                motionRotation * _swayPivot.localRotation * service.rotation);
             CacheShotPose(aimTuning, calibrated ? aimedPose : 0f);
             SealGlyphFrame(item);
             // Simulation can run several ticks before the finished pose is applied here.

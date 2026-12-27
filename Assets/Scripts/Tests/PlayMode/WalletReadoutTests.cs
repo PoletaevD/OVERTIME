@@ -15,8 +15,8 @@ namespace Overtime.Tests
             yield return SceneManager.LoadSceneAsync("Security Route Stage 05B");yield return null;yield return null;
             var director=Object.FindAnyObjectByType<TemporalDirector>();
             var run=Object.FindAnyObjectByType<RunProgression>();var wallet=run.Build;
-            var player=director.ControlledPlayer;var canvas=player.GetComponentInChildren<PlaygroundHud>();
-            var readout=canvas.transform.Find("Live indicators/Wallet");
+            var player=director.ControlledPlayer;var view=player.WeaponView.GetComponentInParent<Camera>();
+            var readout=view.transform.Find("Visor glass/Peripheral/Wallet");
             Assert.That(readout,Is.Not.Null);
             var balance=readout.Find("Credits").GetComponent<TMP_Text>();
             var receipt=readout.Find("Received").GetComponent<TMP_Text>();
