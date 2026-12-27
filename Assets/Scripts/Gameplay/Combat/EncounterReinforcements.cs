@@ -185,7 +185,10 @@ namespace Overtime
                     }
                     else
                     {
-                        _state.Timer = BlockedRetry;
+                        // An empty room must not wait another full slow scan after the deadline.
+                        // Keep the per-tick search budget and still prove that every pose is blocked.
+                        _state.Timer = _state.BlockedTime >= UnreachableTimeout && !_state.PassHadClearance && LivingReleased() == 0
+                            ? 0f : BlockedRetry;
                     }
                     return;
                 }
