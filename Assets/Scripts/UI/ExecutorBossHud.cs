@@ -7,6 +7,7 @@ namespace Overtime
     internal sealed class ExecutorBossHud : MonoBehaviour
     {
         public SectorRoute Route;
+        public AuditorEncounter Auditor;
         public CanvasGroup Panel;
         public Image[] Segments;
         public Image[] PhaseMarkers;
@@ -28,13 +29,20 @@ namespace Overtime
                 .AddComponent<BossHealthArc>();
             _bar.raycastTarget = false;
             var rect = _bar.rectTransform;
-            rect.SetParent(Panel.transform.parent, false);
+            rect.SetParent(Panel != null ? Panel.transform.parent : transform, false);
             rect.anchorMin = rect.anchorMax = new Vector2(.5f, 1f);
             rect.pivot = new Vector2(.5f, 1f);
             rect.anchoredPosition = new Vector2(0f, -21f);
             rect.sizeDelta = new Vector2(628f, 49f);
 
-            _bossName = Instantiate(Protocol, rect);
+            if (Protocol != null) _bossName = Instantiate(Protocol, rect);
+            else
+            {
+                _bossName = new GameObject("Boss name", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+                _bossName.rectTransform.SetParent(rect, false);
+                _bossName.rectTransform.anchorMin = _bossName.rectTransform.anchorMax = new Vector2(.5f, 1f);
+                _bossName.font = TMP_Settings.defaultFontAsset;
+            }
             _bossName.name = "Boss name";
             _bossName.enabled = true;
             _bossName.alignment = TextAlignmentOptions.Center;
@@ -48,6 +56,7 @@ namespace Overtime
             _bossName.rectTransform.sizeDelta = new Vector2(570f, 32f);
 
             // Older authored scenes still contain the original boss card.
+            if (Panel == null) return;
             foreach (Transform child in Panel.transform)
                 if (child != HitMarker.transform) child.gameObject.SetActive(false);
         }
@@ -87,9 +96,12 @@ namespace Overtime
             var frame = boss != null ? boss.State : default;
             var visible = boss != null && frame.Started && !boss.VictoryReady;
             if (visible) PresentMeter(boss, "MERIDIAN EXECUTOR / EX-01", (int)frame.Phase, PhaseRatio(boss.Tuning, frame.Phase, frame.Health, boss.Health.Maximum, frame.PhaseEntryHealth));
+            else if (Auditor != null && Auditor.Health != null && Auditor.Health.Alive)
+                PresentMeter(Auditor, "THE AUDITOR", Auditor.State.Phase, Auditor.Fraction);
             else if (room != null && room.DeadAir is { Active: true, VictoryReady: false } air)
                 PresentMeter(air, "DEAD AIR", (int)air.Phase, air.PhaseHealth01);
             else PresentMeter(null, null, 0, 0f);
+            if (Panel == null) return;
             if (visible != _visible || Panel.gameObject.activeSelf != visible)
             {
                 _visible = visible;

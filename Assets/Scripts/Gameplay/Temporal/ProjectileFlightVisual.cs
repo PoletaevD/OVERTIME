@@ -9,7 +9,7 @@ namespace Overtime
         internal enum Form
         {
             Compliance, Pellet, Deadline, Directive, Sentinel, Drone, Blast, Slug, KnifeWave, ExecutorPulse, ExecutorLance,
-            MicroPulse, ReformCharge, CommandPulse, Disk, OvertimePulse, EchoPulse, EchoAnchor, ChronoBolt, Overstamp
+            MicroPulse, ReformCharge, CommandPulse, Disk, OvertimePulse, EchoPulse, EchoAnchor, ChronoBolt, Overstamp, AuditPearl
         }
 
         private static readonly int s_tint = Shader.PropertyToID("_Tint");
@@ -82,7 +82,7 @@ namespace Overtime
             _trace.enabled = false;
         }
 
-        internal void SetStyle(Form form, float radius, float referenceRadius, bool hot, WeaponPayload payload = WeaponPayload.None, float magneticBend = 0f, bool paperCut = false)
+        internal void SetStyle(Form form, float radius, float referenceRadius, bool hot, WeaponPayload payload = WeaponPayload.None, float magneticBend = 0f, bool paperCut = false, byte auditInk = 0)
         {
             _form = form;
             _magneticGuide = Mathf.Clamp01(magneticBend);
@@ -130,6 +130,7 @@ namespace Overtime
                     Form.Drone => (.157f, 1.65f, .44f),
                     Form.ExecutorPulse => (.202f, 2.12f, .57f),
                     Form.ExecutorLance => (.156f, 2.71f, .48f),
+                    Form.AuditPearl => (.086f, .34f, .49f),
                     Form.Overstamp => (.228f, 1.16f, .41f),
                     _ => (.169f, 1.92f, .46f)
                 };
@@ -140,6 +141,8 @@ namespace Overtime
 
             var color = _player ? PlayerInk(form) : form == Form.ExecutorLance
                 ? new Vector4(1f, .44f, .22f, 1f) : form == Form.Overstamp ? new Vector4(1.7f, .19f, .14f, 1f) : s_enemyColor;
+            if (form == Form.AuditPearl)
+                color = auditInk == 1 ? new Vector4(.012f,.63f,1.4f,1) : auditInk == 2 ? new Vector4(1.45f,.34f,.018f,1) : new Vector4(.91f,.025f,1.25f,1);
             // Colour carries allegiance/family; a small independent edge shows the status.
             // In particular, a status never makes a hostile shot look friendly.
             var accent = payload == WeaponPayload.None ? color : (Vector4)WeaponModCatalog.Color(payload);
@@ -161,7 +164,7 @@ namespace Overtime
             _paintMode = int.MinValue;
             Paint(0, _quiet);
 
-            _body.enabled = true;
+            _body.enabled = form != Form.AuditPearl;
             _halo.enabled = form is not (Form.KnifeWave or Form.EchoAnchor);
             _trace.enabled = false;
         }
@@ -203,7 +206,7 @@ namespace Overtime
         };
 
         // Shader IDs are stable for existing marks. No friendly signal can recolour hostiles.
-        internal static int Lens(Form form, bool player) => !player ? 7 : form switch
+        internal static int Lens(Form form, bool player) => form == Form.AuditPearl ? 16 : !player ? 7 : form switch
         {
             Form.MicroPulse => 2,
             Form.ReformCharge or Form.Blast => 3,
@@ -278,7 +281,7 @@ namespace Overtime
             var visiblePosition = _root.position;
             var depth = _player ? Vector3.Dot(visiblePosition - view.origin, view.direction) : float.PositiveInfinity;
             var visible = depth > (_courier ? .27f + _rear : .24f);
-            _body.enabled = visible;
+            _body.enabled = visible && _form != Form.AuditPearl;
             _halo.enabled = visible && _form is not (Form.KnifeWave or Form.EchoAnchor);
             var wake = rewind || slowMotion;
             var mode = rewind ? -1 : wake ? 1 : 0;
@@ -502,9 +505,9 @@ namespace Overtime
                 hideFlags = HideFlags.HideAndDontSave
             };
 
-            internal bool CanSculpt(Form form) => form is not (Form.KnifeWave or Form.Sentinel or Form.Drone or Form.ExecutorPulse or Form.ExecutorLance or Form.Overstamp);
+            internal bool CanSculpt(Form form) => form is not (Form.KnifeWave or Form.Sentinel or Form.Drone or Form.ExecutorPulse or Form.ExecutorLance or Form.Overstamp or Form.AuditPearl);
 
-            internal Mesh MeshFor(Form form, bool courier) => courier || (int)form >= Forms.Length ? _arc.Read(form) : Forms[(int)form];
+            internal Mesh MeshFor(Form form, bool courier) => form == Form.AuditPearl ? Forms[(int)Form.Blast] : courier || (int)form >= Forms.Length ? _arc.Read(form) : Forms[(int)form];
 
             internal void WarmCouriers()
             {

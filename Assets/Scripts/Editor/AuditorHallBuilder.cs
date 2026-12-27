@@ -11,7 +11,7 @@ using Object = UnityEngine.Object;
 
 namespace Overtime.Editor
 {
-    // A01 is deliberately a separate, playable art stage. No campaign or encounter wiring here.
+    // Standalone playable encounter: the campaign is deliberately not changed by this authoring recipe.
     public static class AuditorHallBuilder
     {
         public const string ScenePath = "Assets/Scenes/A01 - Audit Hall.unity";
@@ -92,6 +92,7 @@ namespace Overtime.Editor
                 var rig=player.GetComponent<GravityCamera>();var movement=player.GetComponentInChildren<PlaygroundHud>();
                 var hud=new PlaygroundHudBuilder(PlaygroundSceneBuilder.TMPAsset());var pulse=hud.BuildTemporal(movement,director,rig);
                 hud.BuildCombat(movement,director,player);chamber.BuildTemporalEffects(director,rig,pulse);
+                WireEncounter(scene, boss, director, movement);
                 if (!EditorSceneManager.SaveScene(scene,ScenePath)) throw new IOException("Could not save A01.");
                 var probe=PlaygroundSceneBuilder.Child("Inspection hall | localized reflection",room).gameObject.AddComponent<ReflectionProbe>();
                 probe.transform.position=new Vector3(0f,4.7f,0f); probe.size=new Vector3(33,14,32);
@@ -106,6 +107,60 @@ namespace Overtime.Editor
                 AssetDatabase.SaveAssets();
             }
             finally {SceneManager.SetActiveScene(original);EditorSceneManager.CloseScene(scene,true);}
+        }
+
+        // Upgrade the checked-in hall without re-baking its authored meshes or reflection probe.
+        public static void WireCurrentHall()
+        {
+            var scene = SceneManager.GetActiveScene();
+            if (EditorApplication.isPlayingOrWillChangePlaymode || scene.path != ScenePath || scene.isDirty)
+                throw new InvalidOperationException("Open the saved Audit Hall in Edit mode first.");
+            var model = scene.GetRootGameObjects().Single(r => r.name == "The Auditor V2");
+            if (model.TryGetComponent<AuditorEncounter>(out var existing))
+            {
+                if (GameObject.Find("Audit clearance sign")) return;
+                FinishExit(existing.ExitSeal);
+            }
+            else WireEncounter(scene, model, Object.FindFirstObjectByType<TemporalDirector>(), Object.FindFirstObjectByType<PlaygroundHud>());
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (!EditorSceneManager.SaveScene(scene)) throw new IOException("Could not save Audit Hall encounter.");
+        }
+
+        private static void WireEncounter(Scene scene, GameObject model, TemporalDirector director, PlaygroundHud movement)
+        {
+            var rifle = movement.GetComponentInParent<PlaygroundPlayer>().GetComponent<CombatWeapon>();
+            var loadout = new SerializedObject(rifle);
+            loadout.FindProperty("_campaignReserve").boolValue = true;
+            loadout.ApplyModifiedPropertiesWithoutUndo();
+            var health = model.AddComponent<CombatHealth>();
+            var data = new SerializedObject(health);
+            data.FindProperty("_maximum").intValue = 2850;
+            data.ApplyModifiedPropertiesWithoutUndo();
+            var boss = model.AddComponent<AuditorEncounter>();
+            var pool = PlaygroundSceneBuilder.Child("Audit pearl bank", director.transform).gameObject.AddComponent<TemporalProjectileEmitter>();
+            // Barrier is at the far vestibule, not inside the arena or the two accessible ramps.
+            var shutter = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            shutter.name = "Audit exit shutter"; shutter.transform.position = new Vector3(0, 5.67f, 15.7f);
+            shutter.transform.localScale = new Vector3(4.44f, 3.34f, .18f);
+            shutter.GetComponent<MeshRenderer>().sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(Art+"H01 Enamel navy.mat");
+            FinishExit(shutter.transform);
+            PlaygroundSceneBuilder.Wire(boss,"Director",director,"Pearls",pool,"ExitSeal",shutter.transform);
+            PlaygroundSceneBuilder.Wire(director,"_worldActors",new TemporalActor[]{boss,pool});
+            var hud = movement.GetComponentInParent<Canvas>().rootCanvas;
+            PlaygroundSceneBuilder.Wire(hud.gameObject.AddComponent<ExecutorBossHud>(),"Auditor",boss);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(boss);
+        }
+
+        // An ordinary diegetic sign inside the lift; the shutter physically hides it until the encounter is clear.
+        private static void FinishExit(Transform shutter)
+        {
+            shutter.position = new Vector3(0, 5.67f, 12.35f);
+            var sign = new GameObject("Audit clearance sign").transform;
+            sign.position = new Vector3(0, 5.80f, 15.97f);
+            var label = PlaygroundArt.Label(sign, "AUDIT CLEARED", new Vector3(0,.15f,0), .51f, new Color(.52f,1f,.88f));
+            var lift = PlaygroundArt.Label(sign, "EXIT  /  LIFT 02", new Vector3(0,-.31f,-.01f), .26f, new Color(.78f,.89f,.92f));
+            label.fontStyle = TMPro.FontStyles.Bold;
+            lift.characterSpacing = 7f;
         }
 
         private static void Wash(Transform root,Vector3 point,Vector3 target,Color color,float intensity,float range,float angle)

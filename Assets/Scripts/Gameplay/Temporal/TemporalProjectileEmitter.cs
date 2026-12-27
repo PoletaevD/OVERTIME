@@ -62,6 +62,24 @@ namespace Overtime
             }
         }
 
+        internal void ConfigureAuditPool(TemporalDirector director, int capacity)
+        {
+            _automatic = false;
+            _combatDirector = director;
+            _projectiles = new Transform[capacity];
+            for (int i = 0; i < capacity; i++)
+            {
+                var slot = new GameObject("Audit pearl " + i);
+                slot.transform.SetParent(transform, false);
+                slot.SetActive(false);
+                _projectiles[i] = slot.transform;
+            }
+        }
+
+        internal bool TryLaunchAudit(Vector3 origin, Vector3 direction, float speed, byte ink, Transform owner) =>
+            TryLaunch(new Projectile { Position = origin, Direction = direction, Speed = speed, Remaining = 3.65f,
+                Range = speed * 3.65f, Radius = .14f, Damage = 6, Owner = owner, Layers = _impactLayers, AuditInk = ink });
+
         internal int ActiveCount => _activeCount;
 
         // Shared audiovisual presentation only. Does not spawn a shot, spend
@@ -580,6 +598,7 @@ namespace Overtime
                 {
                     SecurityEnemy enemy when enemy.Health.Alive && enemy.EncounterReady => enemy.Body,
                     ExecutorBossController boss when boss.Health.Alive && boss.State.Started => boss.BlastHitbox(center),
+                    AuditorEncounter auditor when auditor.Health.Alive => NearestBlastSurface(auditor, center),
                     _ => null
                 };
                 if (body == null || actor is MeridianFracture || actor is not ICombatDamageable target || ReferenceEquals(target, excluded) || (actor is ExecutorBossController && targets.Contains(target.RewardId)))
@@ -1172,7 +1191,7 @@ namespace Overtime
         {
             var actor = collider.GetComponentInParent<ICombatDamageable>();
             var shield = collider.GetComponent<CombatShield>();
-            if (shield != null || actor is SecurityEnemy or ExecutorBossController or MeridianRegistrar or PracticeSeal or CombatTarget or ShieldGenerator)
+            if (shield != null || actor is SecurityEnemy or ExecutorBossController or AuditorEncounter or MeridianRegistrar or PracticeSeal or CombatTarget or ShieldGenerator)
             {
                 // Contact fuses resolve now, not at a stale position behind an advancing
                 // Enforcer 1 second later. Test cover before the shield can shatter.
@@ -1269,6 +1288,7 @@ namespace Overtime
                 {
                     SecurityEnemy enemy when enemy.Health.Alive && enemy.EncounterReady => enemy.Body,
                     ExecutorBossController boss when boss.Health.Alive && boss.State.Started => boss.BlastHitbox(center),
+                    AuditorEncounter auditor when auditor.Health.Alive => NearestBlastSurface(auditor, center),
                     MeridianRegistrar registrar when registrar.Health.Alive => NearestBlastSurface(registrar, center),
                     CombatTarget dummy when dummy.Health.Alive => NearestBlastSurface(dummy, center),
                     PracticeSeal practice => NearestBlastSurface(practice, center),
@@ -1604,7 +1624,7 @@ namespace Overtime
                     : projectile.Ballistics.Arc != ArcKind.None ? projectile.Radius : _radius;
                 var hot = projectile.Executor || projectile.Charged || projectile.Hypervelocity || projectile.Ballistics.Overload || form == ProjectileFlightVisual.Form.Blast;
                 visual.SetStyle(form, projectile.Radius, radius, hot, FlightInk(projectile), projectile.MagneticBend,
-                    paperCut: projectile.PiercingKnifeWave);
+                    paperCut: projectile.PiercingKnifeWave, auditInk: projectile.AuditInk);
             }
 
             if (refreshStyle || redirect || projectile.VisualJoinDistance > 0f)
@@ -1628,6 +1648,7 @@ namespace Overtime
         {
             if (!_playerPool)
             {
+                if (projectile.AuditInk != 0) return ProjectileFlightVisual.Form.AuditPearl;
                 if (projectile.Overstamp) return ProjectileFlightVisual.Form.Overstamp;
                 if (projectile.Executor) return projectile.ExecutorLance ? ProjectileFlightVisual.Form.ExecutorLance : ProjectileFlightVisual.Form.ExecutorPulse;
                 return projectile.GuardWeapon switch
@@ -1730,6 +1751,7 @@ namespace Overtime
             internal bool Executor;
             internal bool ExecutorLance;
             internal bool Overstamp;
+            internal byte AuditInk;
             internal WeaponId? GuardWeapon;
             internal bool Charged;
             internal bool Hypervelocity;

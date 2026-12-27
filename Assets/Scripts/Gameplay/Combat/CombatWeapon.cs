@@ -14,6 +14,7 @@ namespace Overtime
         internal const float ActionCycleLatch = 0.71f;
 
         [SerializeField] private WeaponDefinition _primary;
+        [SerializeField] private bool _campaignReserve; // Opt-in standalone encounters use a normal magazine and replenishable reserve.
         [SerializeField] private LayerMask _hitLayers = Physics.DefaultRaycastLayers;
         [SerializeField, Min(1)] private int _projectileCapacity = 48;
         [SerializeField, Min(0.05f)] private float _switchSeconds = 0.3f;
@@ -72,7 +73,7 @@ namespace Overtime
         internal int Magazine => _state.Magazine;
         // Instance loadouts belong to the shift. Legacy finite-stock playgrounds
         // still use their authored reserves and can explicitly test an empty weapon.
-        internal bool InfiniteReserve => _instanceLoadout;
+        internal bool InfiniteReserve => _instanceLoadout || _campaignReserve;
         internal int Reserve => ReserveFor(ActiveSlot);
         private int AvailableForReload(int slot) => InfiniteReserve ? Capacity(slot) : ReserveFor(slot);
         internal bool IsReloading => !IsCycling && _state.ReloadRemaining > 0d;

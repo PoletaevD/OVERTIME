@@ -40,7 +40,14 @@ namespace Overtime.Tests
                     Assert.That(hit.collider.name,Is.EqualTo("Gallery incline"));Assert.That(hit.point.y,Is.EqualTo(4*t).Within(.12f));
                 }
             }
-            Assert.That(Physics.Raycast(new Vector3(0,5.25f,10.8f),Vector3.forward,4),Is.False);
+            var entry = new Ray(new Vector3(0,5.25f,10.8f),Vector3.forward);
+            var boss = director.WorldActors.OfType<AuditorEncounter>().Single();
+            Assert.That(Physics.Raycast(entry,out var barrier,4),Is.True);
+            Assert.That(barrier.collider.transform,Is.EqualTo(boss.ExitSeal));
+            director.DamageTarget(boss,boss.Core,boss.Health.Maximum*2,out _);
+            for (int i=0;i<90;i++) director.Advance(TemporalTimeline.TickDuration,default);
+            Physics.SyncTransforms();
+            Assert.That(Physics.Raycast(entry,4),Is.False,"The walkable lift vestibule opens after victory.");
             Assert.That(Physics.Raycast(new Vector3(14,6,0),Vector3.right,out var pane,4),Is.True);
             Assert.That(pane.collider.name,Is.EqualTo("East structural glass"));
         }

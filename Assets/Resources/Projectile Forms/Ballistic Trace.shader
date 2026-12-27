@@ -81,6 +81,11 @@ Shader "MERIDIAN/Ballistic Trace"
                             minimum = lerp(29.0, 17.0, scatter) * compact;
                             maximum = max(minimum, screenHeight * lerp(.077, .042, scatter) * compact);
                         }
+                        if (abs(_FlightStyle.x - 16) < .25)
+                        {
+                            minimum = 10.0 * compact;
+                            maximum = max(minimum, screenHeight * .074);
+                        }
                         diameterPx = clamp(diameterPx * compact, minimum, maximum);
                     }
                     center.xy += (input.uv * 2 - 1) * diameterPx * center.w / _ScaledScreenParams.xy;
@@ -532,6 +537,22 @@ Shader "MERIDIAN/Ballistic Trace"
 
             half4 Frag(Varyings input) : SV_Target
             {
+                // The Auditor reads as fields of separate luminous pearls, not the chevrons on ordinary hostile fire.
+                if (abs(_FlightStyle.x - 16) < .25)
+                {
+                    #if defined(_PROJECTILE_HALO)
+                        float2 p = input.uv * 2 - 1;
+                        float r = length(p);
+                        half orb = 1 - smoothstep(.47, .60, r);
+                        half gleam = exp2(-18 * dot(p-float2(-.12,.13), p-float2(-.12,.13)));
+                        half glow = pow(saturate(1-r), 2);
+                        return half4(_Tint.rgb * (orb*.83 + glow*1.35) + half3(.88,.97,1)*gleam*orb,
+                                     saturate(orb + glow*.72));
+                    #else
+                        half thread = pow(saturate(1-abs(input.uv.y*2-1)),2) * input.fade;
+                        return half4(_Tint.rgb * thread * 1.22, thread*.70);
+                    #endif
+                }
                 if (_FlightStyle.y < .5 && abs(_FlightStyle.x - 7) < .25) return HostileMark(input);
                 #if defined(_PROJECTILE_HALO)
                     if (_FlightStyle.x > .5) return KeyedHalo(input);
