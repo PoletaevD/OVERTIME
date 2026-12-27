@@ -69,6 +69,7 @@ namespace Overtime
         {
             if(MeridianHall.IsForum(plan)){DressForum(plan,solids);return;}
             DressFirstFloor(plan);
+            DressOperationalFloor(plan,solids);
             if(plan.Program is { IsWing:true })IdentifyLargeWing(plan);
             DressCivicAtrium(plan);
             DressConservatoryServiceConduit(plan);
@@ -349,12 +350,12 @@ namespace Overtime
                     case 5 when key=="RecordsBank":
                         if(catalog.ContainsKey("ArchiveRackCrown") && (prop.Cell%plan.Columns+1)%3 != 0)
                             Set("ArchiveRackCrown",Vector3.zero,Vector3.one);
-                        int band=prop.Cell%plan.Columns*3+prop.Cell/plan.Columns;
-                        if(band%5 is 1 or 3){
-                            var opposite=band%5==1;
-                            var pos=at+rot*new Vector3(0,0,opposite?.389f:-.389f);
-                            Place("ArchiveFaceInfill",pos,yaw+(opposite?180f:0f),Vector3.one);
-                            volumeFinDetail++;
+                        // Removable furniture is returned before this stage. Reel faces stay on
+                        // the fixed rack, not in mid-air above a rewound or destroyed cart.
+                        if(catalog.ContainsKey("V04TapeDeck")){
+                            for(int side=-1;side<=1;side+=2)
+                                Place("V04TapeDeck",at+rot*new Vector3(0,1.30f,side*.389f),
+                                    yaw+(side==1?180f:0f),new Vector3(1.13f,.91f,.6f));
                         }else if(!Odd(prop.Cell))
                             Set("ArchiveRollingLadder",new Vector3(.90f,.003f,-.27f),new Vector3(.86f,.91f,.85f));
                         break;
@@ -660,6 +661,13 @@ namespace Overtime
 
         private bool FitoutOpaqueBoxes(string visual,Transform marker)
         {
+            if(visual=="V04RotaryConverter"){
+                BoundsBox(marker,new Vector3(0,.165f,0),new Vector3(3.54f,.33f,1.88f));
+                BoundsBox(marker,new Vector3(-1.22f,1.19f,0),new Vector3(.80f,1.30f,1.25f));
+                BoundsBox(marker,new Vector3(-.69f,1.19f,0),new Vector3(.43f,.78f,.76f));
+                BoundsBox(marker,new Vector3(.49f,1.19f,0),new Vector3(1.95f,1.48f,1.44f));
+                BoundsBox(marker,new Vector3(.51f,2.025f,0),new Vector3(.71f,.27f,.54f));return true;
+            }
             if(TransitStructureOpaqueBoxes(visual,marker))return true;
             if(ConservatoryServiceBoxes(visual,marker))return true;
             void B(float x,float y,float z,float w,float h,float d)=>BoundsBox(marker,new Vector3(x,y,z),new Vector3(w,h,d));

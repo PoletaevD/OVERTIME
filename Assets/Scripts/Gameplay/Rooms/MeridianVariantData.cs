@@ -58,13 +58,34 @@ namespace Overtime
                     (2,6,"dd"),(4,8,"k"),(1,8,"p"),(11,7,"p"),(15,7,"b"),(11,9,"p"),
                     (2,11,"DD"),(5,12,"kk"),(8,12,"b"),(1,13,"p"),(9,14,"dd")}),
                 new[]{4,6,0,5,6,0,4,11,1},new MeridianUpperAnchor(MeridianUpperKind.Bridge,13,3,13,9,13,2,13,10,2.8f),isWing:true),
-            V(2,4,"surveillance","Surveillance Centre",4,8,"##.....##/#.......#/........./..d...d../...d.d.../....d..../..w...w../.w.....w./........./#.......#/##.....##",new[] {3, 4, 0, 5, 4, 0}),
-            V(2,5,"tape-archive","Tape Archive",3,8,".........../.........../.f.f...f.f./.f.f...f.f./.........../...f.f.f.../...f.f.f.../.p...b...p./.........../...........",new[] {5, 5, 0}),
+            new MeridianRoomVariant(2,4,"surveillance","Incident Control Exchange",4,9,
+                Wings(17,15,new[]{(1,0,15,6),(0,4,7,7),(9,4,8,7),(0,10,16,5)},new[]{
+                    (2,3,"d...d"),(4,5,"d"),(4,2,"bb"),(11,2,"dd..d"),(11,3,"DD..D"),(11,4,"dd..d"),
+                    (3,7,"dd"),(3,9,"bb"),(0,6,"w"),(0,8,"w"),(11,6,"d...d"),(11,8,"d...d"),
+                    (10,9,"b....w"),(2,11,"www"),(7,11,"dd...ddd"),(2,12,"bb....bb...dd"),(15,10,"w")
+                }),null,new MeridianUpperAnchor(MeridianUpperKind.Bridge,13,5,13,9,13,4,13,10,2.6f),isWing:true),
+            new MeridianRoomVariant(2,5,"tape-archive","Magnetic Tape Archive",3,9,
+                Wings(17,17,new[]{(1,0,15,7),(0,5,7,8),(10,5,7,8),(0,11,16,6)},new[]{
+                    (2,2,"fff"),(8,2,"fff"),(13,2,"bb"),(2,4,"fff"),(8,4,"fff"),(13,4,"bb"),
+                    (2,6,"fff"),(11,6,"fff"),(1,8,"FFF"),(11,8,"FFF"),(1,10,"FFF"),(11,10,"FFF"),
+                    (2,12,"FFF"),(10,12,"FFF"),(2,14,"bb...fff...bb"),(5,7,"b"),(5,9,"b"),(15,7,"f"),
+                    (15,9,"f"),(7,11,"b")
+                }),null,new MeridianUpperAnchor(MeridianUpperKind.Bridge,5,13,13,13,4,13,14,13,2.65f),isWing:true),
             V(2,6,"server","Server Room",4,8,"........./........./.k.f...k./.k.f...k./.....f.../..f..f.../..f....k./.......k./....b..../........./.........",new[] {4, 4, 1, 4, 5, 1}),
             V(2,7,"lab","Validation Laboratory",5,8,"#.........#/.........../..tt...tt../..tk...tt../.........../....ttt..../....tkt..../.b.......b./.........../#.........#",new[] {2, 2, 0, 8, 2, 0}),
-            V(2,8,"power-hall","Power Hall",5,10,".........../.........../.k.......k./..kk...kk../..kk...kk../.........../...b...b.../..p.....p../.........../...........",null, new MeridianUpperAnchor(MeridianUpperKind.Bridge, 3, 5, 7, 5, 2, 5, 8, 5, 2.8f)),
+            new MeridianRoomVariant(2,8,"power-hall","Power Conversion Hall",5,10,
+                Wings(17,16,new[]{(1,0,15,6),(0,4,7,9),(10,4,7,8),(0,11,16,5)},new[]{
+                    (3,2,"kk"),(10,2,"kk..b"),(3,3,"k"),(3,4,"kk..k"),(10,4,"kk...k"),(2,6,"kk"),
+                    (2,8,"kk"),(2,10,"kk"),(11,6,"kk"),(11,8,"kk"),(11,10,"kk"),(0,7,"b"),
+                    (0,9,"b"),(15,7,"b"),(15,9,"b"),(3,12,"kk....bb...kk"),(3,13,"b..b....bb..b")
+                }),null,new MeridianUpperAnchor(MeridianUpperKind.Bridge,5,7,5,11,5,6,5,12,2.8f),isWing:true),
             V(2,9,"council","Executive Council",3,8,"##.......##/#.........#/.........../..p..t..p../....ttt..../....ttt..../.....t...../.p......b../.........../#.........#/##.......##",new[] {7, 4, 1, 7, 5, 1}),
-            V(2,10,"skybridge","Skybridge Concourse",4,9,"###.....###/###.....###/##..p....##/#.p.......#/.....#...../....###..../...#####.../....###..../.....#...../#.......p.#/##.......##/###.....###",null),
+            new MeridianRoomVariant(2,10,"skybridge","Skybridge Transfer Concourse",4,10,
+                Wings(15,17,new[]{(2,0,11,6),(0,4,5,9),(10,4,5,9),(1,11,13,6)},new[]{
+                    (3,2,"p.b...b.p"),(3,4,"p.b...b.p"),(0,6,"b..p"),(0,8,"b..p"),(0,10,"b..p"),(10,6,"p...b"),
+                    (10,8,"p...b"),(10,10,"p...b"),(2,12,"pp"),(10,12,"bb"),(2,14,"b..pp..pp.b"),(5,11,"b"),
+                    (9,11,"b")
+                }),null,new MeridianUpperAnchor(MeridianUpperKind.Bridge,3,13,11,13,2,13,12,13,2.7f),isWing:true),
             V(2,11,"receiving","Receiving Bay",5,10,"#.......#/........./......k../......k../....b..../....b..../.....k.../.....k.../....b..../........./.........",null, new MeridianUpperAnchor(MeridianUpperKind.Ramp, 2, 3, 2, 7, 2, 2, 2, 8, 2.6f)),
             V(2,12,"lift-core","Service Lift Core",5,8,".........../.........../..b.....b../....###..../....###..../....###..../....###..../..k.....k../.........../...........",new[] {3, 3, 0, 7, 6, 0}),
             V(2,13,"broadcast","Broadcast Booths",4,7,"........./........./..ww...b./..ww..w../......w../.ww.w..../.ww.w.p../........./.........",new[] {4, 5, 1, 4, 6, 1}),

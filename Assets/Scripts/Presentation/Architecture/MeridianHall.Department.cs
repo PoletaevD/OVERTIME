@@ -75,6 +75,11 @@ namespace Overtime
         {
             // Preserve the live programme/rare roll/geometry eligibility, not just its approximate rate.
             if(IsForum(plan))return VistaSide.Left;
+            if(plan.Program is { Deck:2 } annex){
+                if(annex.Number==10)return VistaSide.Both;
+                if(annex.Number==4)return VistaSide.Left;
+                if(annex.Number==3)return VistaSide.Right;
+            }
             if(!TryDepartmentVista(plan,out _,out _))return VistaSide.None;
             bool left=true,right=true;
             for(int row=0;row<plan.Rows;row++)
@@ -129,7 +134,7 @@ namespace Overtime
                     mesh.Box(center+outward*.017f+Vector3.forward*edge,
                         new Vector3(.137f,plan.Height,.124f),Graphite);
             }
-            var window=mesh.Bake(_surround,direction==1?"MERIDIAN / FIRST-DECK CITY VISTA / RIGHT":"MERIDIAN / FIRST-DECK CITY VISTA / LEFT",_material);
+            var window=mesh.Bake(_surround,plan.Program?.Deck==2?"MERIDIAN / OPERATIONS CITY VISTA / "+(direction==1?"RIGHT":"LEFT"):direction==1?"MERIDIAN / FIRST-DECK CITY VISTA / RIGHT":"MERIDIAN / FIRST-DECK CITY VISTA / LEFT",_material);
             var finish=new MaterialPropertyBlock();
             finish.SetFloat("_Directorate",1f);
             // World-looking layers use a shared exterior plane per side, not a series of per-bay decals.

@@ -17,6 +17,7 @@ namespace Overtime
             int x=prop.Cell%plan.Columns,z=prop.Cell/plan.Columns;
             if(x==3&&z==3)return "PowerHallPrimaryInductionBank";
             if(x==7&&z==4)return "PowerHallSwitchingDeck";
+            if((x==3 || x==11 || x==10) && catalog.ContainsKey("V04RotaryConverter"))return "V04RotaryConverter";
             return existing;
         }
 

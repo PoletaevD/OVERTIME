@@ -56,7 +56,22 @@ namespace Overtime
                             ushort excluded=(ushort)(~eligible|siblingVariants[deck]);
                             idx=landmark>=0 && siblingVariants[deck]==0?landmark:
                                 MeridianVariantCatalog.PickIndex(deck,seed,n.Id,depth,bags[deck],excluded);
-                        }else idx=MeridianVariantCatalog.PickIndex(deck,seed,n.Id,depth,bags[deck],siblingVariants[deck]);
+                        }else{
+                            // Order the operating departments, never the encounters. Side contracts
+                            // use a related programme; the fixed shaft, gates and boss are skipped above.
+                            int stop=depth-MeridianCampaign.SecurityLength;
+                            (int landmark,int pool)=stop switch {
+                                1=>(3,(1<<0)|(1<<1)|(1<<3)|(1<<8)|(1<<12)),
+                                2=>(5,(1<<5)|(1<<6)|(1<<12)|(1<<13)),
+                                3=>(4,(1<<2)|(1<<4)|(1<<10)|(1<<14)),
+                                4=>(7,(1<<5)|(1<<7)|(1<<11)|(1<<13)),
+                                6=>(9,(1<<2)|(1<<9)|(1<<10)|(1<<15)),
+                                _=>(-1,ushort.MaxValue)
+                            };
+                            idx=landmark>=0 && siblingVariants[deck]==0?landmark:
+                                stop==6 && siblingVariants[deck]!=0 && (siblingVariants[deck]&(1<<2))==0?2:
+                                MeridianVariantCatalog.PickIndex(deck,seed,n.Id,depth,bags[deck],(ushort)(~pool|siblingVariants[deck]));
+                        }
                         if(idx>=0){
                             if(bags[deck]==ushort.MaxValue)bags[deck]=0;
                             ushort flag=(ushort)(1<<idx);bags[deck]|=flag;siblingVariants[deck]|=flag;

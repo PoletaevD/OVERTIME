@@ -59,6 +59,7 @@ namespace Overtime
             var obj=new GameObject("MERIDIAN / OFFICE INTERIORS");obj.transform.SetParent(frame,false);
             var art=obj.AddComponent<MeridianOfficeInterior>();art.annex=night;
             art.material=new Material(finish){name="Meridian office / "+(night?"after hours":"day shift")};
+            if(night)art.material.EnableKeyword("_MERIDIAN_COLD"); // Includes fixed intake, shaft and checksum architecture; boss arenas never call Begin.
             art.material.SetFloat("_RoomMood",night?1:0);return art;
         }
         internal void Place(string key,Vector3 at,float yaw,Vector3 scale)

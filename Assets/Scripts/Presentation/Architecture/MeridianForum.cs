@@ -15,13 +15,18 @@ namespace Overtime
                 var face=new Vector3(plan.X(10),4.3f,DepartmentPlan.Pitch*11+.19f);
                 Place("ForumWayfinding",face,180f,new Vector3(1.6f,1.3f,1));
                 Sign(face+Vector3.forward*.22f,180f,"<size=230%>05   /   THEATRE</size>\n<size=85%>MERIDIAN    LEARNING    SERVICES</size>",8.5f);
-            }else if(plan.Program is {Deck:2,Number:3}){
+            }else if(plan.Program is {Deck:2}){
+                // Fascia follows either bridge axis (Dispatch is longitudinal; Archive transverse).
                 var u=plan.Program.Upper;int cell=u.StartZ*plan.Columns+u.StartX;
-                float z0=plan.Z(cell)+.68f,z1=plan.Z(u.EndZ*plan.Columns+u.EndX)-.68f;
-                int n=Mathf.CeilToInt((z1-z0)/4f);float bay=(z1-z0)/n;
+                var begin=new Vector3(plan.X(cell),u.Height,plan.Z(cell));
+                int end=u.EndZ*plan.Columns+u.EndX;
+                var axis=new Vector3(plan.X(end)-begin.x,0,plan.Z(end)-begin.z);
+                float span=axis.magnitude-1.36f;axis.Normalize();
+                var sideAxis=Vector3.Cross(Vector3.up,axis);
+                int n=Mathf.CeilToInt(span/4f);float bay=span/n;
                 for(int i=0;i<n;i++)foreach(int side in new[]{-1,1})
-                    Place("ForumGalleryFascia",new Vector3(plan.X(cell)+side*.84f,u.Height,z0+(i+.5f)*bay),
-                        side<0?90f:-90f,new Vector3(bay/4f,.70f,.45f));
+                    Place("ForumGalleryFascia",begin+axis*(.68f+(i+.5f)*bay)+sideAxis*(side*.84f),
+                        Quaternion.LookRotation(-side*sideAxis).eulerAngles.y,new Vector3(bay/4f,.70f,.45f));
             }
         }
 

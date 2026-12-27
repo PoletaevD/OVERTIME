@@ -24,8 +24,8 @@ namespace Overtime
                 _optionalBankPicked=true;
                 return true;
             }
-            // Lightweight seating throughout the first deck is furniture, never a permanent support.
-            bool movableSeat=key=="WaitBench" && plan.Program?.Deck==1;
+            // Loose seating and the wheeled operations carts are furniture, never permanent support.
+            bool movableSeat=key=="WaitBench" && plan.Program!=null || key=="DispatchCart" && plan.Program?.Deck==2;
             if ((_optionalSmallPropPicked && !movableSeat) || key!="DispatchCart" && key!="WaitBench") return false;
             if (visual is "CanteenTrayReturn" or "CafeteriaBoothSeat")
             {

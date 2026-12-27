@@ -198,13 +198,13 @@ namespace Overtime.Tests
         [UnityTest] public IEnumerator Operations01()=>Run(2,0,1,82741);
         [UnityTest] public IEnumerator Operations02()=>Run(2,1,2,99173);
         [UnityTest] public IEnumerator Operations03()=>Run(2,2,3,82741);
-        [UnityTest] public IEnumerator Operations04()=>Run(2,3,4,99173);
-        [UnityTest] public IEnumerator Operations05()=>Run(2,4,5,82741);
+        [UnityTest,Category("MeridianOperationsFloor")] public IEnumerator Operations04()=>Run(2,3,4,99173);
+        [UnityTest,Category("MeridianOperationsFloor")] public IEnumerator Operations05()=>Run(2,4,5,82741);
         [UnityTest] public IEnumerator Operations06()=>Run(2,5,6,99173);
         [UnityTest] public IEnumerator Operations07()=>Run(2,6,7,82741);
-        [UnityTest] public IEnumerator Operations08()=>Run(2,7,8,99173);
+        [UnityTest,Category("MeridianOperationsFloor")] public IEnumerator Operations08()=>Run(2,7,8,99173);
         [UnityTest] public IEnumerator Operations09()=>Run(2,8,9,82741);
-        [UnityTest] public IEnumerator Operations10()=>Run(2,9,10,99173);
+        [UnityTest,Category("MeridianOperationsFloor")] public IEnumerator Operations10()=>Run(2,9,10,99173);
         [UnityTest] public IEnumerator Operations11()=>Run(2,10,11,82741);
         [UnityTest] public IEnumerator Operations12()=>Run(2,11,12,99173);
         [UnityTest] public IEnumerator Operations13()=>Run(2,12,13,82741);

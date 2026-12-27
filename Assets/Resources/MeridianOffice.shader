@@ -137,6 +137,13 @@ half4 frag(O i):SV_Target {
  }
  #if defined(_MERIDIAN_COLD)
  if(k!=10 && k!=11 && k!=12)srgb+=swatch(k)*(.12+.10*saturate(n.y));
+ // Operations has daylight-white practicals and blue indicators, not amber furniture lighting.
+ if(_RoomMood>.5 && k!=10 && k!=11 && k!=12){
+   float y=dot(srgb,float3(.2126,.7152,.0722));
+   srgb=lerp(srgb,y*float3(.95,.99,1.055),k==27||k==8?.12:.56);
+   if(k==6)srgb=float3(1.13,1.18,1.22);
+   if(k==18)srgb=float3(.49,.72,.95);
+ }
  #endif
  #if defined(_MERIDIAN_FORUM)
  // A daylight fill from the continuous west facade, plus the same analytic speculars and occlusion.
