@@ -137,6 +137,10 @@ Shader "OVERTIME/Meridian Structure"
                 c += half3(.16,.19,.20)*railEdge*.62;
                 c += half3(.43,.32,.22)*exp(-abs(deck.y-1.22)*1.7)*.076;
                 float reflection = pow(1-saturate(abs(view.x)),3);
+                if(_SideVista.w>.5){
+                    half luminance=dot(c,half3(.2126,.7152,.0722));
+                    c=lerp(c,luminance*half3(.77,.94,1.12)+half3(.065,.092,.13),.92);
+                }
                 return c * (1.04-reflection*.42) + half3(.061,.098,.103)*reflection;
             }
 

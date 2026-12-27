@@ -69,6 +69,13 @@ namespace Overtime.Tests
                     Assert.That(art.CoverBoxes,Is.GreaterThanOrEqualTo(p.Props.Count),label+" physical fixtures");
                     Assert.That(art.Modules("FloorTile"),Is.GreaterThanOrEqualTo(p.CoreCount),label);
                     Assert.That(art.Modules("WindowBay")>0&&art.Modules("Louver")>0,Is.True,label+" office materials");
+                    if(deck==1 && idx==0){
+                        Assert.That(p.CoreCount,Is.GreaterThanOrEqualTo(145),"Reception must have a real return wing");
+                        Assert.That(p.Floor.Any(cell=>!cell),Is.True,"Not a rectangular box");
+                        Assert.That(p.VerticalStations.Count,Is.GreaterThanOrEqualTo(4),"Traversable upper gallery");
+                        Assert.That(art.Modules("ForumPortalPier"),Is.GreaterThan(1),"Imported kit used on the live shell");
+                        Assert.That(art.Modules("ForumWayfinding"),Is.EqualTo(1),"One identity wall");
+                    }
                     Vector3 C(int c)=>basis.TransformPoint(new Vector3(p.X(c),0,p.Z(c)));
                     foreach(float z in new[]{.72f,p.Length-.72f}){
                         var pos=basis.TransformPoint(new Vector3(0,0,z));var dir=z<2?-basis.forward:basis.forward;
@@ -123,6 +130,15 @@ namespace Overtime.Tests
                                 Assert.That(Physics.CheckCapsule(at+basis.up*.66f,at+basis.up*1.60f,.30f,1,QueryTriggerInteraction.Ignore),Is.False,label+" no upper headroom");
                             }
                         }
+                    }
+                    if(deck==1 && idx==0){
+                        var player=director.ControlledPlayer;
+                        var heading=-basis.right;
+                        player.PlaceAt(basis.TransformPoint(new Vector3(-p.Width*.5f+1.15f,.89f,6f)),Quaternion.LookRotation(heading,basis.up));
+                        Physics.SyncTransforms();
+                        for(int tick=0;tick<150 && Vector3.Dot(player.Motor.Up,basis.right)<.9f;tick++)
+                            player.Motor.Step(Vector2.up,heading,true,1f/90f);
+                        Assert.That(Vector3.Dot(player.Motor.Up,basis.right),Is.GreaterThan(.9f),"Live gravity can attach to the panorama");
                     }
                     Debug.Log("[Office32] "+label+" / "+def.Id+" / physical lower alternates / furniture="+p.Props.Count+" clear spawn seats="+dep.AlternateSockets.Count+" upper="+upper.Length);
                 } finally{Obj.Destroy(room.gameObject);}

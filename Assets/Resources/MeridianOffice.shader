@@ -7,10 +7,11 @@ HLSLPROGRAM
 #pragma vertex vert
 #pragma fragment frag
 #pragma multi_compile_local_fragment _ _MERIDIAN_DOOR_GLINT
+#pragma multi_compile_local_fragment _ _MERIDIAN_FORUM
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 #include "MeridianOfficeDoorSpec.hlsl"
-float4 _TaskLights[8];float _TaskCount;
+float4 _TaskLights[8];float _TaskCount,_ForumHalfWidth;
 float4x4 _OfficeToLocal; float4 _OfficeLights[32]; float4 _Sconces[8];float _SconceCount;float _OfficeCount,_WindowCount,_FootprintCount;float4 _OfficeWindows[28],_WindowSizes[28],_Footprint[20]; float _RoomMood;
 struct V{float4 p:POSITION;float3 n:NORMAL;float2 uv:TEXCOORD0;};
 struct O{float4 pos:SV_POSITION;float3 ws:TEXCOORD0;float3 n:TEXCOORD1;float2 uv:TEXCOORD2;};
@@ -20,6 +21,17 @@ float noise2(float2 p){float2 i=floor(p),f=frac(p);f=f*f*(3-2*f);return lerp(ler
 float chips(float2 p){float2 f=frac(p)-.5;float v=hash21(floor(p));return (1-smoothstep(.04,.25,abs(f.x)*1.3+abs(f.y)))*v;}
 float groove(float2 p,float width){float2 e=min(frac(p),1-frac(p));float2 a=max(fwidth(p),.0002);float2 dist=smoothstep(width-a*.5,width+a*.5,e);return min(dist.x,dist.y);}
 float3 swatch(int k){
+#if defined(_MERIDIAN_FORUM)
+ if(k==0||k==22||k==28) return float3(.84,.855,.88); // enamel wall cassette
+ if(k==4||k==25||k==26) return float3(.80,.82,.84);
+ if(k==3) return float3(.205,.221,.245); // polished graphite aggregate
+ if(k==27||k==8) return float3(.13,.31,.51);
+ if(k==29||k==21) return float3(.105,.14,.19);
+ if(k==7||k==9||k==14||k==23) return float3(.18,.22,.27);
+ if(k==24) return float3(.14,.225,.33); // wool seating
+ if(k==5||k==16) return float3(.43,.48,.53);
+ if(k==13||k==15||k==20) return float3(.67,.70,.74);
+#endif
 if(k==23)return float3(.60,.44,.33);if(k==24)return float3(.52,.405,.345);if(k==25)return float3(.66,.62,.56);if(k==26)return float3(.85,.82,.75);
 if(k==0||k==22)return float3(.33,.344,.355);if(k==21)return float3(.125,.133,.137);if(k==1)return float3(.17,.18,.18);if(k==2)return float3(.115,.12,.125);if(k==3)return float3(.19,.20,.205);if(k==4)return float3(.43,.415,.385);if(k==5)return float3(.32,.30,.275);if(k==6)return float3(.99,.88,.72);if(k==7)return float3(.50,.37,.24);if(k==8)return float3(.56,.39,.255);if(k==9)return float3(.25,.215,.18);if(k==10)return float3(.31,.38,.17);if(k==11)return float3(.17,.235,.12);if(k==12)return float3(.24,.30,.145);if(k==13)return float3(.49,.48,.43);if(k==14)return float3(.335,.256,.195);if(k==15)return float3(.61,.55,.47);if(k==16)return float3(.48,.47,.47);if(k==18)return float3(.99,.70,.42);if(k==20)return float3(.75,.70,.61);return float3(.205,.21,.205);}
 half4 frag(O i):SV_Target {
@@ -113,6 +125,25 @@ half4 frag(O i):SV_Target {
    srgb+=float3(.12,.12,.064)*(central*.8+ribs*.21)*sin(3.14159*t);
    srgb+=float3(.12,.13,.085)*pow(saturate(1-abs(dot(v,n))),3);
  }
+ #if defined(_MERIDIAN_FORUM)
+ // A daylight fill from the continuous west facade, plus the same analytic speculars and occlusion.
+ if(k!=10 && k!=11 && k!=12){
+   float y=dot(srgb,float3(.2126,.7152,.0722));
+   srgb=lerp(srgb,y*float3(.965,.99,1.04),k==27||k==8?.16:.72);
+   float day=.17+.20*(1-saturate((P.x+_ForumHalfWidth)/max(1.,2.*_ForumHalfWidth)));
+   srgb+=swatch(k)*day*(.73+.27*saturate(n.y));
+   if(k==3 && refl.x<-.008 && n.y>.65){
+     float t=(-_ForumHalfWidth-P.x)/refl.x; float2 pane=P.zy+t*refl.zy;
+     float height=smoothstep(-.4,.4,pane.y)*(1-smoothstep(7.5,8.5,pane.y));
+     float2 phase=abs(frac(pane/float2(4.,3.55)+.5)-.5);
+     float glazing=smoothstep(.008,.045,phase.x)*smoothstep(.007,.048,phase.y);
+     float fres=pow(1-saturate(dot(v,n)),2);
+     srgb+=float3(.12,.17,.22)*height*glazing*(.38+.75*fres)/(1+t*.022);
+   }
+   if(k==6)srgb=float3(1.16,1.19,1.22);
+   if(k==18)srgb=float3(.54,.75,.98);
+ }
+ #endif
  if(k==21)srgb+=.064*pow(1-saturate(dot(n,v)),2)+.055*wallRefl;
  #if defined(_MERIDIAN_DOOR_GLINT)
  // Compute contribution against the stock in output lighting's units.

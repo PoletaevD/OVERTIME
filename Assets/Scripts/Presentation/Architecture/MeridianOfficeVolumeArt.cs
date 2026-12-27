@@ -67,6 +67,7 @@ namespace Overtime
         // upper paths, reserve sockets, boss chambers or old authored layouts.
         internal void ProgrammeArchitecture(DepartmentPlan plan, Transform solids)
         {
+            if(MeridianHall.IsForum(plan)){DressForum(plan,solids);return;}
             DressCivicAtrium(plan);
             DressConservatoryServiceConduit(plan);
             if (plan.Program is not { } style || !catalog.ContainsKey("CeilingHangers")) return;

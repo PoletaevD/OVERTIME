@@ -1009,6 +1009,17 @@ namespace Overtime
             return true;
         }
 
+        internal bool DebugTravelForum()
+        {
+            if(!CanDebugTravel() || _campaign==null || Orientation!=null || _director.Mode!=TemporalMode.Normal) return false;
+            var shell=System.Array.Find(_library,room=>room!=null && room.Id=="cargo");
+            if(shell==null) return false;
+            var node=new RouteNode(41002,RoomIndex+1,shell,0,RoomReward.None,1);
+            node.Interior=new DepartmentRecipe(MeridianVariantCatalog.Get(1,0),82741);
+            BeginTransfer(node,RoomIndex);
+            return true;
+        }
+
         internal bool DebugTravelCrossfire()
         {
             if (!CanDebugTravel() || _campaign == null || Orientation != null || _director.Mode != TemporalMode.Normal)

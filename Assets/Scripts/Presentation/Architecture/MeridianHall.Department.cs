@@ -55,6 +55,8 @@ namespace Overtime
         }
 
         // Walking in through the entrance faces local +Z, even when the route rotates the room.
+        internal static bool IsForum(DepartmentPlan plan) => plan.Program is { Deck:1, Number:1 };
+
         internal enum VistaSide { None=0, Left=1, Right=2, Both=3 }
 
         internal static int DepartmentVistaOuterCell(DepartmentPlan plan,int row,int direction)
@@ -72,6 +74,7 @@ namespace Overtime
         internal static VistaSide DepartmentVistaSides(DepartmentPlan plan)
         {
             // Preserve the live programme/rare roll/geometry eligibility, not just its approximate rate.
+            if(IsForum(plan))return VistaSide.Left;
             if(!TryDepartmentVista(plan,out _,out _))return VistaSide.None;
             bool left=true,right=true;
             for(int row=0;row<plan.Rows;row++)
@@ -130,7 +133,7 @@ namespace Overtime
             var finish=new MaterialPropertyBlock();
             finish.SetFloat("_Directorate",1f);
             // World-looking layers use a shared exterior plane per side, not a series of per-bay decals.
-            finish.SetVector("_SideVista",new Vector4(side,plan.Width*.5f+.24f,side<0?47.3f:0f,0f));
+            finish.SetVector("_SideVista",new Vector4(side,plan.Width*.5f+.24f,side<0?47.3f:0f,IsForum(plan)?1f:0f));
             window.SetPropertyBlock(finish);
         }
 
