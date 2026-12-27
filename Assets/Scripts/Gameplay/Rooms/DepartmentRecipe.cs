@@ -33,10 +33,30 @@ namespace Overtime
                 int siblings=0;ushort[] siblingVariants=new ushort[3];
                 foreach(var n in route.At(depth))
                 {
+                    // The encounter definition still owns weapons, enemy composition and rewards;
+                    // only its interior is swapped. The separate orientation copy is not part of this route.
+                    if(depth==0 && n.Deck==1 && n.Room.Id=="checkpoint"){
+                        n.Interior=new DepartmentRecipe(MeridianVariantCatalog.Get(1,0),RoomRandom.Mix(seed,n.Id,257));
+                        continue;
+                    }
                     if(n.Deck<1 || (n.Deck==1 && n.Room.Category is RoomCategory.Entry or RoomCategory.Containment or RoomCategory.Executor)
                         || n.Room.Id is "atrium" or "annex-negative" or "annex-intake" or "annex-registrar" or "annex-spool" or "annex-seal" || n.Room.Id==DeadAirArena.RoomId)continue;
                     if(ProgrammePoolLive && !n.Room.IsQuiet && n.Room.Prefab.Encounter.Boss==null){
-                        int deck=n.Deck;int idx=MeridianVariantCatalog.PickIndex(deck,seed,n.Id,depth,bags[deck],siblingVariants[deck]);
+                        int deck=n.Deck;int idx;
+                        if(deck==1){
+                            // Campaign depth, not visit order. Choices across the same branch remain distinct;
+                            // exhaust only the current department group before repeating an interior.
+                            const ushort offices=(1<<1)|(1<<2)|(1<<8)|(1<<9)|(1<<10)|(1<<12);
+                            const ushort dining=(1<<5)|(1<<6);
+                            const ushort assembly=(1<<1)|(1<<4)|(1<<11)|(1<<15);
+                            ushort eligible=depth<=3?offices:depth<=5?dining:assembly;
+                            // One branch leads to the floor's major space; other doors still draw a different
+                            // office, coffee commons or gathering place. No change to the chosen encounter.
+                            int landmark=depth==1?1:depth==4?5:depth==6?4:-1;
+                            ushort excluded=(ushort)(~eligible|siblingVariants[deck]);
+                            idx=landmark>=0 && siblingVariants[deck]==0?landmark:
+                                MeridianVariantCatalog.PickIndex(deck,seed,n.Id,depth,bags[deck],excluded);
+                        }else idx=MeridianVariantCatalog.PickIndex(deck,seed,n.Id,depth,bags[deck],siblingVariants[deck]);
                         if(idx>=0){
                             if(bags[deck]==ushort.MaxValue)bags[deck]=0;
                             ushort flag=(ushort)(1<<idx);bags[deck]|=flag;siblingVariants[deck]|=flag;

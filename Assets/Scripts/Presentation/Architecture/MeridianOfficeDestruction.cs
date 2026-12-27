@@ -14,7 +14,7 @@ namespace Overtime
         {
             // Preserve newer art: a branded workstation, window rail or fitted wall is
             // never replaced by its old generic stand-in just to make it break.
-            if (visual!=key && visual!="CanteenTrayReturn") return false;
+            if (visual!=key && visual!="CanteenTrayReturn" && visual!="CafeteriaBoothSeat") return false;
             if (_optionalBankPicked==false && key=="RecordsBank")
             {
                 var a=BankHalf(marker,-.805f,"left");
@@ -24,10 +24,10 @@ namespace Overtime
                 _optionalBankPicked=true;
                 return true;
             }
-            // In the forum the light visitor benches are movable furnishings, not structural cover.
-            bool forumSeat=key=="WaitBench" && MeridianHall.IsForum(plan);
-            if ((_optionalSmallPropPicked && !forumSeat) || key!="DispatchCart" && key!="WaitBench") return false;
-            if (visual=="CanteenTrayReturn")
+            // Lightweight seating throughout the first deck is furniture, never a permanent support.
+            bool movableSeat=key=="WaitBench" && plan.Program?.Deck==1;
+            if ((_optionalSmallPropPicked && !movableSeat) || key!="DispatchCart" && key!="WaitBench") return false;
+            if (visual is "CanteenTrayReturn" or "CafeteriaBoothSeat")
             {
                 if (!FitoutOpaqueBoxes(visual,marker)) return false;
                 var skin=SeparatePropDraw(marker,visual,Vector3.zero,Vector3.one);

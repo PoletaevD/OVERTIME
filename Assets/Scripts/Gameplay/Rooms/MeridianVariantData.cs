@@ -8,7 +8,15 @@ namespace Overtime
         {
             V(1,1,"reception","Main Reception",0,8,".........####/.........####/.pb.d..k.####/.Bw.d..K.####/.bp.f..b.####/.Bb.Wb.p.####/...p...p.TT../...bBp..wF.p./..p........../....BP.W.PB../...bp..bb.bb./............./.............",new[] {7,2,1,7,3,1,9,6,0,10,6,0},
                 new MeridianUpperAnchor(MeridianUpperKind.Gallery,4,8,10,8,3,8,11,8,2.7f)),
-            V(1,2,"open-office","Open Office",0,6,"........./........./.dd...d../......d../..d.f..../..d.f.dd./....f..../.b......#/........#/.........",new[] {2, 3, 1, 6, 6, 1}),
+            // Long north/south project studios meet at a transverse pin-up corridor.
+            new MeridianRoomVariant(1,2,"open-office","Project Studios",0,7.5f,
+                Wings(17,17,new[]{(1,0,15,6),(1,4,6,9),(10,4,7,9),(0,11,17,6)},new[]{
+                    (3,2,"dd...f...dd"),(3,4,"DD.......DD"),(1,6,"f"),(4,6,"dd"),
+                    (11,6,"dd"),(15,6,"f"),(2,8,"dd"),(11,8,"dd"),(15,8,"p"),
+                    (4,10,"ff"),(12,10,"ff"),(0,12,"p"),(10,12,"dd..p"),
+                    (2,14,"bb...p...bb"),(2,3,"bb"),(13,3,"ww"),(2,7,"p"),(14,7,"b"),
+                    (2,9,"ff"),(13,9,"ff"),(3,13,"dd"),(11,13,"dd"),(4,14,"dd"),(13,14,"dd")}),new[]{5,6,1,5,7,1,11,12,0,12,12,0},
+                new MeridianUpperAnchor(MeridianUpperKind.Bridge,2,12,7,12,1,12,8,12,2.4f),isWing:true),
             V(1,3,"hr-wing","Human Resources Wing",1,6,"#.........#/.........../..b..w..f../.....w...../..#..w..b../..#.....b../.....w...../..d..w..d../.........../#.........#",new[] {4, 3, 1, 4, 4, 1, 5, 6, 1, 5, 7, 1}),
             V(1,4,"checkpoint","Security Checkpoint",2,6,"......./......./.w...w./...k.../...k.../.b...b./...w.../......./.......",new[] {2, 3, 1, 3, 5, 1}),
             // Foyer and lecture hall open onto the same west promenade. The back of the stage
@@ -19,8 +27,18 @@ namespace Overtime
                     (1,6,"p"),(4,6,"b"),(1,8,"p"),(4,8,"b"),(1,10,"p"),
                     (3,12,"bbb..bbb"),(3,14,"bbb..bbb"),(11,14,"k"),
                     (2,15,"p"),(11,15,"t")}),new[]{5,6,1,5,7,1},isWing:true),
-            V(1,6,"cafeteria","Staff Cafeteria",0,6,".........../.........../.ddb...t.../.d.....t.../.d..t....k./.ddTt....k./.........k./..B..B..B../.........../...........",new[] {1, 6, 0}),
-            V(1,7,"break-room","Break Room",0,6,"###....../###....../###.d..p./....D..../.b..D..../.b....t../..p...t../........./.........",null),
+            // Entrance and dining court turn around the solid kitchen/service core.
+            new MeridianRoomVariant(1,6,"cafeteria","Staff Dining Hall",0,8,
+                Wings(17,17,new[]{(2,0,15,7),(0,3,7,10),(0,11,15,6)},new[]{
+                    (3,2,"pp"),(10,2,"ddddd"),(10,3,"d...k"),(10,4,"dd..d"),
+                    (2,5,"t.t"),(11,5,"b..k"),(1,7,"t.t"),(1,9,"t.t"),
+                    (2,11,"p"),(6,11,"bbb"),(2,13,"t.t...t.t"),
+                    (2,14,"t.t...t.t"),(12,13,"kk"),(7,2,"b"),(8,3,"b"),(8,5,"b"),
+                    (1,6,"b"),(3,8,"b"),(1,10,"b"),(6,12,"bb"),(12,12,"t"),(11,14,"bb")}),new[]{11,2,0,12,2,0,5,7,1,5,8,1},
+                new MeridianUpperAnchor(MeridianUpperKind.Gallery,5,5,5,10,5,4,5,11,2.45f),isWing:true),
+            V(1,7,"break-room","Staff Coffee Commons",0,6.5f,
+                "###........../###........../###.d..p..d../###.d....dd../..p...###.d../..b...###..../..b...###..../..b.......T../..p.T..t..T../....T..t..p../............./.............",
+                new[]{4,4,1,4,5,1}),
             V(1,8,"medical","Occupational Health",1,6,"##.....##/##.....##/##b...b##/....k..../..w...w../..w.w.w../....w..../........./.........",new[] {2, 4, 0, 6, 4, 0}),
             V(1,9,"print-shop","Print and Copy",2,7,"........./........./..k...K../..k...K../........./.b.K.k.b./...K.k.../........./..p...p../........./.........",null),
             V(1,10,"mailroom","Mail Sorting",2,6,"......./......./.ff..../....k../..TT.../..TT.../.b...b./..w..../......./.......",new[] {1, 6, 0, 5, 6, 0}),

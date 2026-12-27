@@ -24,6 +24,9 @@ namespace Overtime
             var key = annex ? new Color(.64f,.83f,1f) : new Color(1f,.85f,.67f);
             var fill = annex ? new Color(.65f,.91f,.97f) : new Color(.73f,.87f,1f);
             var accent = lounge ? new Color(1f,.82f,.62f) : annex ? new Color(1f,.65f,.44f) : new Color(1f,.56f,.40f);
+            if(node.Interior?.Program?.Deck==1){
+                key=new Color(.90f,.94f,1f);fill=new Color(.70f,.82f,.97f);accent=new Color(.58f,.78f,.98f);
+            }
             var night = room.GetComponent<AnnexNightLighting>();
             var mood = night != null ? night.Mood : 0f;
             // Keep a near-neutral working key on the combat lane. Only the peripheral wash goes blue.

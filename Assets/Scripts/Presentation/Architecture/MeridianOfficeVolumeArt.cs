@@ -68,6 +68,7 @@ namespace Overtime
         internal void ProgrammeArchitecture(DepartmentPlan plan, Transform solids)
         {
             if(MeridianHall.IsForum(plan)){DressForum(plan,solids);return;}
+            DressFirstFloor(plan);
             if(plan.Program is { IsWing:true })IdentifyLargeWing(plan);
             DressCivicAtrium(plan);
             DressConservatoryServiceConduit(plan);

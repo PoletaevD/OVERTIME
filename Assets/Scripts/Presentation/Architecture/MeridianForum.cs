@@ -25,6 +25,42 @@ namespace Overtime
             }
         }
 
+        // A shared porcelain/ink finish on every first-floor programme. All art is
+        // attached to the solid shell, leaving the full skyline, floor and route collars alone.
+        private void DressFirstFloor(DepartmentPlan plan)
+        {
+            var v=plan.Program;
+            if(v?.Deck!=1 || v.Number==1)return;
+            material.EnableKeyword("_MERIDIAN_COLD");
+            if(!catalog.ContainsKey("ForumRibbon"))RegisterOptionalOfficeLibrary(Resources.Load<GameObject>("MeridianForumKit"));
+            if(!catalog.ContainsKey("V03ProjectPinboard"))RegisterOptionalOfficeLibrary(Resources.Load<GameObject>("MeridianFloorOneKit"));
+            if(!catalog.ContainsKey("ForumRibbon") || !catalog.ContainsKey("V03ProjectPinboard"))return;
+
+            var windows=MeridianHall.DepartmentVistaSides(plan);
+            bool dining=v.Number is 6 or 7;
+            bool meeting=v.Number is 5 or 12 or 13;
+            string panel=dining?"V03CanteenMenu":meeting?"V03ConferenceScreen":"V03ProjectPinboard";
+            Vector3 best=default;float bestAngle=0,bestScore=float.NegativeInfinity;
+            for(int z=2; z<plan.Rows-2;z++)for(int x=0;x<plan.Columns;x++){
+                int cell=z*plan.Columns+x;if(!plan.Inside(cell))continue;
+                for(int d=0;d<4;d++){
+                    if(plan.Inside(plan.Neighbor(cell,d))||MeridianHall.IsDepartmentVistaWall(plan,windows,cell,d))continue;
+                    var outward=DepartmentRoom.Direction(d);
+                    var edge=new Vector3(plan.X(cell),0,plan.Z(cell))+outward*2;
+                    float yaw=d*90f;
+                    Place("ForumRibbon",edge+Vector3.up*plan.Height,yaw,Vector3.one);
+                    // Select a real inward-facing wall close to its function, rather than a free-floating sign.
+                    float score=(d==0?4f:d==2?-2f:0f)-Mathf.Abs(z-plan.Rows*(meeting?.70f:.34f))*.34f;
+                    char tag=v.PropAt(x,z);
+                    if(dining && (tag=='d'||tag=='k') || meeting && tag=='b' || !dining&&!meeting && tag=='d')score+=4;
+                    if(score<=bestScore)continue;
+                    bestScore=score;best=edge-outward*.22f+Vector3.up*(meeting?3.28f:2.72f);bestAngle=yaw;
+                }
+            }
+            if(float.IsNegativeInfinity(bestScore))return;
+            Place(panel,best,bestAngle,meeting?new Vector3(1.10f,1.20f,1):Vector3.one);
+        }
+
         private void DressForum(DepartmentPlan plan, Transform solids)
         {
             material.EnableKeyword("_MERIDIAN_FORUM");

@@ -63,6 +63,53 @@ namespace Overtime.Tests
                 yield return Photo("dispatch-balcony",new Vector3(20f,3.7f,30f),new Vector3(.04f,-.14f,-1));
             }
         }
+        [UnityTest] public IEnumerator FloorOnePhysicalWorkfloor()=>Run(1,1,2,82741);
+        [UnityTest] public IEnumerator FloorOnePhysicalCanteen()=>Run(1,5,6,99173);
+        [UnityTest] public IEnumerator FloorOnePhysicalCommons()=>Run(1,6,7,82741);
+        [UnityTest] public IEnumerator FloorOneRouteSequence()
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);yield return null;
+            var route=Obj.FindAnyObjectByType<SectorRoute>();var n=route.Plan.At(0)[0];
+            Assert.That(n.Room.Id,Is.EqualTo("checkpoint"));
+            Assert.That(n.Interior?.Program?.Number,Is.EqualTo(1),"Start in the actual reception forum");
+            Assert.That(n.AllowsEnemyShields,Is.False);
+            Assert.That(n.Room.Variants[n.Variant].Markers.Length,Is.InRange(3,4));
+            for(int d=1;d<=6;d++) foreach(var node in route.Plan.At(d)){
+                if(node.Interior?.Program==null) continue; // Authored gates / quiet encounters are not swapped.
+                int number=node.Interior.Program.Number;
+                Assert.That(d<=3?new[]{2,3,9,10,11,13}.Contains(number):
+                    d<=5?new[]{6,7}.Contains(number):new[]{2,5,12,16}.Contains(number),Is.True,node.Title+" at "+d);
+            }
+        }
+        [UnityTest] public IEnumerator FloorOneLiveGroups()
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);yield return null;
+            var route=Obj.FindAnyObjectByType<SectorRoute>();var director=Obj.FindAnyObjectByType<TemporalDirector>();
+            var player=director.ControlledPlayer;player.enabled=false;director.ExecutorTestInvulnerable=true;
+            foreach(var index in new[]{0,1,5,6,4}){
+                if(index!=0) Assert.That(route.DebugTravelProgramme(1,index,82741),Is.True);
+                float limit=Time.realtimeSinceStartup+30f;
+                while(route.Transferring&&Time.realtimeSinceStartup<limit){director.Advance(.05d,default);yield return null;}
+                var room=route.ActiveRoom;var p=room.GetComponent<DepartmentRoom>().Plan;
+                Assert.That(p.Program.Number,Is.EqualTo(index+1));
+                var art=room.GetComponentInChildren<MeridianOfficeInterior>();
+                string key=index switch {0=>"ForumConciergeRaft",1=>"V03ProjectPinboard",4=>"V03ConferenceScreen",_=>"V03CanteenMenu"};
+                Assert.That(art.Modules(key),Is.Positive,p.Program.Title+" missing imported identity");
+                if(!System.IO.File.Exists("Temp/FloorOneCapture.flag")) continue;
+                // Walkable first-person camera positions; HUD, lighting and in-world enemies remain visible.
+                Vector3 where=index switch {1=>new Vector3(-3,.89f,8),5=>new Vector3(-3,.89f,9),
+                    6=>new Vector3(-3,.89f,7),4=>new Vector3(-2,.89f,64.5f),_=>new Vector3(-3,.89f,5)};
+                Vector3 look=index switch {1=>new Vector3(-.43f,.04f,1),5=>new Vector3(.65f,.06f,1),
+                    6=>new Vector3(.31f,.035f,1),4=>new Vector3(.36f,.06f,-1),_=>new Vector3(.2f,.055f,1)};
+                player.PlaceAt(room.transform.TransformPoint(where),Quaternion.LookRotation(room.transform.TransformDirection(look),room.transform.up));
+                Physics.SyncTransforms();
+                for(int i=0;i<5;i++){director.Advance(.015d,default);yield return null;}
+                yield return new WaitForEndOfFrame();var pic=ScreenCapture.CaptureScreenshotAsTexture();
+                try{System.IO.Directory.CreateDirectory("Builds/Forum-QA/V03");
+                    System.IO.File.WriteAllBytes("Builds/Forum-QA/V03/"+p.Program.Id+".png",pic.EncodeToPNG());}
+                finally{Obj.Destroy(pic);}
+            }
+        }
         [UnityTest] public IEnumerator Admin01()=>Run(1,0,1,82741);
         [UnityTest] public IEnumerator Admin01ForumVisitorFurnitureBreaksAndRewinds()
         {
@@ -165,7 +212,7 @@ namespace Overtime.Tests
                     Assert.That(art.Modules("FloorTile"),Is.GreaterThanOrEqualTo(p.CoreCount),label);
                     Assert.That(art.Modules("WindowBay")>0&&art.Modules("Louver")>0,Is.True,label+" office materials");
                     if(v.IsWing){
-                        Assert.That(art.Modules(deck==1?"ForumWayfinding":"ForumGalleryFascia"),Is.GreaterThan(0),label+" wing landmark");
+                        Assert.That(art.Modules(deck==2?"ForumGalleryFascia":idx==4?"ForumWayfinding":idx==1?"V03ProjectPinboard":"V03CanteenMenu"),Is.GreaterThan(0),label+" wing landmark");
                         // The re-entrant face is actual structure, not an impassable prop or a visual-only plane.
                         int mid=v.Columns/2;int row=Enumerable.Range(2,v.Rows-4).First(z=>!v.FloorAt(mid,z));
                         var face=basis.TransformPoint(new Vector3(p.X(mid),2f,row*DepartmentPlan.Pitch-1.6f));
