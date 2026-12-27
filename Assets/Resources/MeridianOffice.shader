@@ -82,6 +82,16 @@ half4 frag(O i):SV_Target {
  }
  if(k==0||k==22){c+=fine*(chips(uv*84)-.10)*.056;c+=float3(.26,.25,.23)*min(1,wallRefl);c*=1-.15*exp(-max(0,P.y)*3);}
  if(k==3){float tile=groove(uv/.98,.002);c*=lerp(.57,1,tile);c+= (.43+.57*fine)*(chips(uv*78)+.6*chips(uv*43)-.14)*.23;
+ #if defined(_MERIDIAN_FORUM)
+   // Inlaid stone fields, flush to the main slab: a continuous public aisle changes
+   // direction at the stepped wing. Anti-alias metal edging instead of adding decals.
+   float2 approach=abs(P.xz-float2(0,13))-float2(2.35,13);
+   float2 crossAisle=abs(P.xz-float2(4,24))-float2(12,2.1);
+   float path=min(max(approach.x,approach.y),max(crossAisle.x,crossAisle.y));
+   float aa=clamp(fwidth(path),.012,.12);
+   c+=float3(.091,.106,.125)*(1-smoothstep(-aa,aa,path));
+   c+=float3(.18,.20,.21)*(1-smoothstep(.04-aa,.04+aa,abs(path)));
+ #endif
    float fres=pow(1-saturate(dot(v,n)),2);float3 fixtures=float3(1.02,.92,.78)*min(floorRefl,1.15)*(.42+.68*fres);c+=fixtures;c+=.035*fres;
  #if defined(_MERIDIAN_DOOR_GLINT)
    primarySource+=fixtures;

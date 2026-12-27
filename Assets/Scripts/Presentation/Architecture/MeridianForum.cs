@@ -36,13 +36,23 @@ namespace Overtime
                 }
             }
 
-            // The two service positions read as one concierge island, not two desks stranded in a hall.
-            var island=new Vector3(plan.X(4),3.12f,12f);
-            Place("ForumConciergeRaft",island,0,Vector3.one);
-            foreach(float x in new[]{-2.45f,2.45f})
-                foreach(float z in new[]{-3.18f,3.18f})
-                    Place("PendantWire",island+new Vector3(x,.16f,z),0,new Vector3(2f,plan.Height-island.y-.16f,2f));
-            Sign(island+new Vector3(0,-.01f,-4.125f),0,"<color=#E4EDF6><size=120%>01    /    RECEPTION</size></color>",6f);
+            // The canopies lower the perceived ceiling only over the islands. The main public
+            // lane, gallery ramps and view along the glazed wall stay at full height.
+            void Canopy(Vector3 at, float width, float depth, string label)
+            {
+                Place("ForumConciergeRaft",at,0,new Vector3(width/6.8f,1,depth/8.2f));
+                foreach(int sx in new[]{-1,1})
+                    foreach(int sz in new[]{-1,1})
+                        Place("PendantWire",at+new Vector3(sx*width*.36f,.16f,sz*depth*.39f),0,
+                            new Vector3(2f,plan.Height-at.y-.16f,2f));
+                var soffit=Group(solids,"Suspended island canopy",at,Quaternion.identity);
+                BoundsBox(soffit,new Vector3(0,-.055f,0),new Vector3(width-.35f,.48f,depth-.35f));
+                Sign(at+new Vector3(0,-.01f,-depth*.5f-.028f),0,
+                    "<color=#E4EDF6><size=120%>"+label+"</size></color>",width-.5f);
+            }
+            Canopy(new Vector3(plan.X(4),3.12f,12f),6.8f,8.2f,"01    /    RECEPTION");
+            Canopy(new Vector3(plan.X(7),3.76f,12f),4.3f,7.65f,"VISITOR CHECK");
+            Canopy(new Vector3((plan.X(9)+plan.X(10))*.5f,3.55f,26f),8.35f,4.0f,"BUSINESS LOUNGE");
 
             var upper=plan.Program.Upper;
             float left=plan.X(upper.StartX)+.68f, right=plan.X(upper.EndX)-.68f;
@@ -59,6 +69,18 @@ namespace Overtime
             {
                 int cell=p.Cell;
                 if(plan.Program.PropAt(cell%plan.Columns,cell/plan.Columns)!='p')continue;
+                // Two glazed-hall colonnades frame the cross aisle. Their plinths occupy
+                // existing planter sockets; nothing narrows an authored walk or spawn cell.
+                int row=cell/plan.Columns;
+                if(row==6 || row==9)
+                {
+                    var foot=new Vector3(plan.X(cell),0,plan.Z(cell));
+                    var column=Group(solids,"Forum colonnade",foot,Quaternion.identity);
+                    Fit("ForumPortalPier",foot+Vector3.up*(plan.Height*.5f),0,new Vector3(1.0f,plan.Height,.82f));
+                    BoundsBox(column,Vector3.up*(plan.Height*.5f),new Vector3(.94f,plan.Height,.77f));
+                    Fit("ForumGalleryFascia",foot+Vector3.up*3.48f+Vector3.back*.425f,0,new Vector3(1.05f,.28f,.10f));
+                    continue;
+                }
                 Place("ForumPalm",new Vector3(plan.X(cell),.58f,plan.Z(cell)),cell%4*90,Vector3.one*1.44f);
             }
 

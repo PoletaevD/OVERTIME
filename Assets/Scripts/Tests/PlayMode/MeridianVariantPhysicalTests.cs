@@ -13,6 +13,50 @@ namespace Overtime.Tests
     public sealed class MeridianVariantPhysicalTests
     {
         [UnityTest] public IEnumerator Admin01()=>Run(1,0,1,82741);
+        [UnityTest] public IEnumerator Admin01ForumVisitorFurnitureBreaksAndRewinds()
+        {
+            yield return SceneManager.LoadSceneAsync(MeridianShell.RunScene);
+            yield return null;
+            var route=Obj.FindAnyObjectByType<SectorRoute>();
+            var director=Obj.FindAnyObjectByType<TemporalDirector>();
+            var player=director.ControlledPlayer;
+            player.enabled=false;
+            director.ExecutorTestInvulnerable=true;
+            Assert.That(route.DebugTravelForum(),Is.True);
+            float limit=Time.realtimeSinceStartup+15f;
+            while(route.Transferring && Time.realtimeSinceStartup<limit){director.Advance(.05d,default);yield return null;}
+            Assert.That(route.Transferring,Is.False);
+            var room=route.ActiveRoom;
+            Assert.That(room.GetComponent<DepartmentRoom>().Plan.Program.Id,Is.EqualTo("office-1-reception"));
+            var benches=room.GetComponentsInChildren<TemporalBreakable>().Where(x=>x.OptionalProp && x.name.EndsWith("WaitBench")).ToArray();
+            Assert.That(benches.Length,Is.GreaterThanOrEqualTo(5));
+            var part=benches[0].Parts[0];var chair=part.Receivers[0];
+            var fracture=room.GetComponentInChildren<TemporalDestructionRoom>();
+            for(int i=0;i<30;i++)director.Advance(.02d,default);
+            fracture.Capture(2);
+            Assert.That(TemporalDestructionRoom.Impact(director,chair,chair.bounds.center,Vector3.up,Vector3.down,100),Is.True);
+            Assert.That(chair.enabled || part.Visuals[0].enabled,Is.False);
+            fracture.Restore(2);
+            fracture.Present(director.WorldTimeline,TemporalMode.Normal,false);
+            Assert.That(chair.enabled && part.Visuals[0].enabled,Is.True);
+
+            if(!System.IO.File.Exists("Temp/ForumCapture.flag"))yield break;
+            var dir="Builds/Forum-QA/V01b";
+            System.IO.Directory.CreateDirectory(dir);
+            IEnumerator Photo(string title,Vector3 where,Vector3 heading)
+            {
+                player.PlaceAt(room.transform.TransformPoint(where),Quaternion.LookRotation(room.transform.TransformDirection(heading),room.transform.up));
+                Physics.SyncTransforms();
+                for(int i=0;i<5;i++){director.Advance(.015d,default);yield return null;}
+                yield return new WaitForEndOfFrame();
+                var shot=ScreenCapture.CaptureScreenshotAsTexture();
+                try{System.IO.File.WriteAllBytes(dir+"/forum-"+title+".png",shot.EncodeToPNG());}
+                finally{Obj.Destroy(shot);}
+            }
+            yield return Photo("entry",new Vector3(0,.91f,2),new Vector3(-.25f,0,1));
+            yield return Photo("gallery",new Vector3(7,3.62f,34),new Vector3(-.49f,-.08f,-1));
+            yield return Photo("lounge",new Vector3(19,.91f,43),new Vector3(-.47f,0,-1));
+        }
         [UnityTest] public IEnumerator Admin02()=>Run(1,1,2,99173);
         [UnityTest] public IEnumerator Admin03()=>Run(1,2,3,82741);
         [UnityTest] public IEnumerator Admin04()=>Run(1,3,4,99173);
@@ -74,6 +118,10 @@ namespace Overtime.Tests
                         Assert.That(p.Floor.Any(cell=>!cell),Is.True,"Not a rectangular box");
                         Assert.That(p.VerticalStations.Count,Is.GreaterThanOrEqualTo(4),"Traversable upper gallery");
                         Assert.That(art.Modules("ForumPortalPier"),Is.GreaterThan(1),"Imported kit used on the live shell");
+                        Assert.That(art.Modules("SecurityBooth"),Is.GreaterThanOrEqualTo(2),"Staffed check-in, not empty hall");
+                        Assert.That(art.Modules("PairedDesks"),Is.GreaterThanOrEqualTo(2),"Work island has opposing seated stations");
+                        Assert.That(art.Modules("WaitBench"),Is.GreaterThanOrEqualTo(5),"Several waiting groups");
+                        Assert.That(art.Modules("ForumConciergeRaft"),Is.GreaterThanOrEqualTo(3),"Legible subspaces from eye height");
                         Assert.That(art.Modules("ForumWayfinding"),Is.EqualTo(1),"One identity wall");
                     }
                     Vector3 C(int c)=>basis.TransformPoint(new Vector3(p.X(c),0,p.Z(c)));

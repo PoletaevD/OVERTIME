@@ -24,7 +24,9 @@ namespace Overtime
                 _optionalBankPicked=true;
                 return true;
             }
-            if (_optionalSmallPropPicked || key!="DispatchCart" && key!="WaitBench") return false;
+            // In the forum the light visitor benches are movable furnishings, not structural cover.
+            bool forumSeat=key=="WaitBench" && MeridianHall.IsForum(plan);
+            if ((_optionalSmallPropPicked && !forumSeat) || key!="DispatchCart" && key!="WaitBench") return false;
             if (visual=="CanteenTrayReturn")
             {
                 if (!FitoutOpaqueBoxes(visual,marker)) return false;

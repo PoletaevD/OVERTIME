@@ -10,7 +10,8 @@ namespace Overtime
         {
             if(tag=='p')return "GardenIsland";
             if(v.Deck==1)switch(v.Number){
-                case 1:return tag=='d'?"ReceptionCounter":"WaitBench";
+                case 1:return tag switch { 'd'=>"ReceptionCounter", 'k'=>"SecurityBooth", 't'=>"PairedDesks",
+                    'w'=>"RadioTreated", 'f'=>"RecordsBank", _=>"WaitBench" };
                 case 2:return tag=='d'?"PairedDesks":tag=='f'?"PersonnelFile":"Credenza";
                 case 3:return tag=='d'?"PairedDesks":tag=='f'?"PersonnelFile":tag=='w'?"RadioTreated":"Credenza";
                 case 4:return tag=='k'?"SecurityBooth":tag=='w'?"RadioTreated":"WaitBench";
