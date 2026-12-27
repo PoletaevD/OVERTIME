@@ -146,12 +146,18 @@ namespace Overtime
             bool reader = node.Deck == 2 && node.Room.Id is not ("annex-spool" or "annex-vault" or "annex-dispatch");
             bool ward = node.Deck == 2 && node.Room.Id is not ("annex-index" or "annex-cold" or "annex-negative");
             WallCrawlerRoster.TryPick(node,seed,_markers,crawler,transform,reader,ward,out var crawlerSlot,out var crawlerPose);
+            // Every authored Enforcer room also contains an ordinary ground Guard asset.
+            var guard = node.Deck == 1 ? Array.Find(_markers, s => s?.Enemy != null && s.Enemy.Kind == SecurityEnemyKind.Guard)?.Enemy : null;
             for (var index = 0; index < markers.Length; index++)
             {
                 var markerIndex = markers[index];
                 var marker = _markers[markerIndex];
                 var isCrawlerSlot = index == crawlerSlot;
-                var enemy = Instantiate(isCrawlerSlot ? crawler : marker.Enemy,
+                var template = isCrawlerSlot ? crawler : marker.Enemy;
+                bool alternate = template.Kind == SecurityEnemyKind.Enforcer && node.Deck > 0 &&
+                    FieldOrders.AlternateEnforcer(seed, node.Id, node.Variant, index);
+                if (alternate && node.Deck == 1 && guard != null) template = guard;
+                var enemy = Instantiate(template,
                     isCrawlerSlot ? crawlerPose.position : marker.Point.position,
                     isCrawlerSlot ? crawlerPose.rotation : marker.Point.rotation, transform);
                 // Keep the original marker IDs; extra slots use the remaining two-digit target mask space.
@@ -160,6 +166,8 @@ namespace Overtime
                 var rewardId = node.Id * 10000 + node.Variant * 100 + rewardSlot + 1;
                 enemy.BindEncounter(director, pool, rewardId, isCrawlerSlot ? Array.Empty<Transform>() : marker.Patrol,
                     isCrawlerSlot ? Vector3.zero : marker.FlightHalfExtents, seed);
+                if (alternate && node.Deck >= 2)
+                    enemy.GetComponent<ComplianceEnforcerRig>().EquipLauncher();
                 if (isCrawlerSlot && marker.Warning != null && marker.Warning.transform != marker.Point)
                     marker.Warning.transform.position += crawlerPose.position - marker.Point.position;
                 if (reader && enemy.Kind == SecurityEnemyKind.Auditor)

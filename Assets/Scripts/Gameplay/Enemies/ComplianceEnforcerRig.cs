@@ -56,6 +56,21 @@ namespace Overtime
 
         internal WeaponDefinition Weapon => _weapon;
 
+        internal void EquipLauncher()
+        {
+            if (_weapon.Id == WeaponId.Restructuring) return;
+            _weapon = Resources.Load<WeaponDefinition>("ARC Armory/ARC-06 Restructuring");
+            foreach (var renderer in _shotgun.GetComponentsInChildren<Renderer>(true))
+                renderer.enabled = false;
+            // Keep the authored rig, grip and shield port. Seat the existing ARC-06 shell on its muzzle.
+            var shell = FieldMesh.Child(_shotgun, "ARC-06 shield launcher");
+            shell.localScale = Vector3.one * .72f;
+            shell.localPosition = _shotgun.InverseTransformPoint(_muzzle.position) - Vector3.forward * (.72f * .72f);
+            var ink = new MaterialPropertyBlock();
+            ArcFieldArt.Tint(ink, WeaponId.Restructuring, WeaponPayload.None);
+            foreach (var section in FieldMesh.Read("Arc06")) FieldMesh.Draw(shell, section, ink);
+        }
+
         private void Awake()
         {
             _shieldRest = _shield.localPosition;
@@ -94,7 +109,7 @@ namespace Overtime
         internal void PlayShot(uint shot, bool reducedMotion)
         {
             _flash ??= new MuzzleFlashVfx(transform, gameObject.layer, "Enforcer Shotgun Flash", hostile: true);
-            _flash.Play(_muzzle, shot, reducedMotion, WeaponId.Termination);
+            _flash.Play(_muzzle, shot, reducedMotion, Weapon.Id);
         }
 
         internal Ray Muzzle(in SecurityEnemy.AiState state)

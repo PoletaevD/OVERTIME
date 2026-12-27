@@ -205,7 +205,7 @@ namespace Overtime
                 // Only world ticks reach this branch. Direction and speed live in the captured
                 // projectile: resuming from a rewind continues the same arc without a second clock.
                 var dt = Mathf.Min(flightStep, projectile.Remaining);
-                if (arc == ArcKind.Fuse && !projectile.Settled)
+                if ((arc == ArcKind.Fuse || projectile.GuardWeapon == WeaponId.Restructuring) && !projectile.Settled)
                 {
                     var velocity = projectile.Direction * projectile.Speed + Physics.gravity * (ArcProfile.FuseGravityScale * dt);
                     projectile.Speed = velocity.magnitude;
@@ -248,6 +248,8 @@ namespace Overtime
                         Detonate(ref projectile);
                     }
                 }
+                if (projectile.GuardWeapon == WeaponId.Restructuring && !projectile.Hit && !projectile.Active)
+                    BurstEnforcerCharge(projectile, projectile.Position, false);
                 if (!projectile.Active)
                 {
                     _activeCount--;
@@ -1062,6 +1064,11 @@ namespace Overtime
                     }
                 }
             }
+            else if (projectile.GuardWeapon == WeaponId.Restructuring)
+            {
+                BurstEnforcerCharge(projectile, point + normal * .06f, collider == capsule);
+                return false;
+            }
             else if (collider == capsule)
             {
                 _combatDirector.DamagePlayer(Mathf.RoundToInt(projectile.Damage), projectile.Position - projectile.Direction);
@@ -1086,6 +1093,17 @@ namespace Overtime
                 surface: directTarget == null || directTarget is MeridianFracture ? CombatImpactSurface.At(collider) : ImpactSurface.Unknown,
                 surfaceOnly: directTarget is MeridianFracture));
             return pierced || reflected;
+        }
+
+        private void BurstEnforcerCharge(in Projectile projectile, Vector3 center, bool direct)
+        {
+            const float radius = SecurityEnemy.ReturnToSenderRadius;
+            _combatDirector.PlayerProjectiles?.ShowRestructuringBurst(center, Vector3.up, radius);
+            if (!_combatDirector.CanDamagePlayer || _combatDirector.PlayerCapsule == null) return;
+            var target = _combatDirector.PlayerCapsule.ClosestPoint(center);
+            if (direct || SecurityEnemy.SenderHasBlastLine(center, target, projectile.Layers))
+                _combatDirector.DamagePlayer(Mathf.Max(1, Mathf.RoundToInt(projectile.Damage *
+                    (direct ? 1f : Mathf.Lerp(1f, .35f, Vector3.Distance(center, target) / radius)))), center);
         }
 
         private void RegisterResidue(in Projectile projectile, Collider receiver, Vector3 contact, Vector3 normal, Vector3 incoming,
@@ -1614,6 +1632,7 @@ namespace Overtime
                 if (projectile.Executor) return projectile.ExecutorLance ? ProjectileFlightVisual.Form.ExecutorLance : ProjectileFlightVisual.Form.ExecutorPulse;
                 return projectile.GuardWeapon switch
                 {
+                    WeaponId.Restructuring => ProjectileFlightVisual.Form.ReformCharge,
                     WeaponId.Compliance => ProjectileFlightVisual.Form.Compliance,
                     WeaponId.Directive => ProjectileFlightVisual.Form.Directive,
                     WeaponId.Termination => ProjectileFlightVisual.Form.Pellet,

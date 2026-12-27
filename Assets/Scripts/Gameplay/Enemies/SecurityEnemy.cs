@@ -764,7 +764,7 @@ namespace Overtime
             if (_state.State != SecurityEnemyState.Aiming)
             {
                 _state.State = SecurityEnemyState.Aiming;
-                _state.PhaseRemaining = _reactionSeconds;
+                _state.PhaseRemaining = _enforcer.Weapon.Id == WeaponId.Restructuring ? Mathf.Max(.52f, _reactionSeconds) : _reactionSeconds;
             }
 
             muzzle = _enforcer.Muzzle(_state);

@@ -16,6 +16,13 @@ namespace Overtime
             return (int)(Mix(basis ^ 0x68e31da4u) % (uint)eligibleCount);
         }
 
+        // An independent draw per wave seat: reconstructing the same room never rerolls the kit.
+        internal static bool AlternateEnforcer(int seed, int node, int variant, int slot)
+        {
+            uint key = unchecked((uint)seed ^ (uint)node * 0x9E3779B9u ^ (uint)variant * 0x85EBCA6Bu ^ (uint)slot * 0x27D4EB2Du);
+            return (Mix(key ^ 0xED149352u) & 1u) != 0;
+        }
+
         internal static int PickCommander(int seed, int node, int deck, int eligible)
         {
             if (deck < 1 || eligible == 0) return -1;
