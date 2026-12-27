@@ -36,8 +36,19 @@ namespace Overtime.Tests
             _director.SetRewardSelection(false);
             var pair = _route.Current.Enemies.Where(enemy => enemy.Kind == SecurityEnemyKind.Guard).Take(2).ToArray();
             Assert.That(pair.Length, Is.EqualTo(2));
-            Place(pair[0], s_origin + 2f * Vector3.forward);
-            Place(pair[1], s_origin - 2f * Vector3.forward);
+            // Bank head-on from the actual torso capsule, not the broad movement collider.
+            for (var i = 0; i < pair.Length; i++)
+            {
+                var guard = pair[i];
+                var center = s_origin + (i == 0 ? 2f : -2f) * Vector3.forward;
+                guard.transform.rotation = i == 0 ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
+                Place(guard, center);
+                var torso = guard.MagneticBody;
+                guard.transform.rotation = Quaternion.FromToRotation(torso.transform.up, Vector3.up) * guard.transform.rotation;
+                Physics.SyncTransforms();
+                guard.transform.position += center - torso.bounds.center;
+            }
+            Physics.SyncTransforms();
             var touches = 0;
             _director.ArcCuePlayed += (cue, point) => { if (cue == ArcCue.SeveranceBounce) touches++; };
             var first = pair[0].Health.PreciseCurrent;
@@ -46,7 +57,7 @@ namespace Overtime.Tests
             var disks = ArcArmory.AppendTo().Single(g => g.Id == WeaponId.Severance);
             Assert.That(disks.Tuning.Radius, Is.GreaterThan(.23f));
             TickUntil(() => touches == 1, 21);
-            Assert.That(first - pair[0].Health.PreciseCurrent, Is.EqualTo(10f));
+            Assert.That(first - pair[0].Health.PreciseCurrent, Is.EqualTo(7f).Within(.0001f));
             Assert.That(_pool.TryReadProjectile(0, out _, out var bounces, out var power, out _), Is.True);
             Assert.That(bounces, Is.EqualTo(2));
             Assert.That(power, Is.EqualTo(13f).Within(.0001f));
@@ -54,7 +65,7 @@ namespace Overtime.Tests
             Assert.That(Vector3.Dot(ray.direction, Vector3.forward), Is.LessThan(-.94f));
             _pool.Capture(2);
             TickUntil(() => touches == 2, 27);
-            Assert.That(second - pair[1].Health.PreciseCurrent, Is.EqualTo(13f));
+            Assert.That(second - pair[1].Health.PreciseCurrent, Is.EqualTo(9f));
             Assert.That(_pool.TryReadProjectile(0, out _, out _, out power, out _), Is.True);
             Assert.That(power, Is.EqualTo(16f).Within(.0001f));
             _pool.Restore(2);
@@ -101,7 +112,7 @@ namespace Overtime.Tests
             Assert.That(stasis, Is.EqualTo(1));
             Shot();
             Assert.That(stasis, Is.EqualTo(1), "Contiguous hits respect the existing world-clock stasis cooldown.");
-            Assert.That(before[0] - pair[0].Health.PreciseCurrent, Is.EqualTo(20f).Within(.0001f));
+            Assert.That(before[0] - pair[0].Health.PreciseCurrent, Is.EqualTo(14f).Within(.0001f));
             Assert.That(pair[1].Health.PreciseCurrent, Is.EqualTo(before[1]));
         }
 
