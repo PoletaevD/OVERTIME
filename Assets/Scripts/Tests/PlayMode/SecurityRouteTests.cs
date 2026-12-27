@@ -774,7 +774,7 @@ namespace Overtime.Tests
                 Assert.That(nearby, Is.Empty, $"{room.Title} / {variant.Title} / marker {variant.Markers[index]} at {center}");
                 if (enemy.Kind != SecurityEnemyKind.Drone)
                 {
-                    Assert.That(Physics.Raycast(center, Vector3.down, body.size.y * 0.5f + 0.2f, 1, QueryTriggerInteraction.Ignore), Is.True, $"{room.Title} / {variant.Title} / unsupported marker {variant.Markers[index]}");
+                    Assert.That(SupportsSpawn(enemy, center, body), Is.True, $"{room.Title} / {variant.Title} / unsupported marker {variant.Markers[index]}");
                 }
             }
         }
@@ -878,6 +878,15 @@ namespace Overtime.Tests
             {
                 _director.Advance(TemporalTimeline.TickDuration, frame);
             }
+        }
+
+        private static bool SupportsSpawn(SecurityEnemy enemy, Vector3 center, BoxCollider body)
+        {
+            var normal = enemy.transform.up;
+            if (enemy.DeploymentBase is { } mount)
+                return Physics.Raycast(mount.position + normal * .08f, -normal, out var hit, .16f, enemy.GeometryMask, QueryTriggerInteraction.Ignore)
+                    && Vector3.Dot(hit.normal, normal) > .95f;
+            return Physics.Raycast(center, -normal, body.size.y * .5f + .2f, 1, QueryTriggerInteraction.Ignore);
         }
     }
 }

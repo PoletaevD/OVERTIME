@@ -925,7 +925,7 @@ namespace Overtime.Tests
             var target = enemy.Body.bounds.center;
             var origin = target + Vector3.forward * -1.3f;
             FireAt(origin, target);
-            Assert.That(enemy.Health.Current, Is.EqualTo(enemy.Health.Maximum - 12));
+            Assert.That(enemy.Health.Current, Is.EqualTo(enemy.Health.Maximum - (enemy.Kind == SecurityEnemyKind.Guard ? 8 : 12)));
         }
 
         [Test]

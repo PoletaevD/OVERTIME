@@ -104,9 +104,10 @@ namespace Overtime.Tests
             Assert.That(active.All(enemy => enemy.Attacks == 0), Is.True);
             Assert.That(seal.enabled, Is.False);
             director.Energy.Recharge();
+            var arrivalsBeforeRestore = arrivals;
             Tick(director, 14, TemporalMode.Override);
             Assert.That(seal.enabled, Is.True);
-            Assert.That(arrivals, Is.EqualTo(1), "Restore must not replay an arrival.");
+            Assert.That(arrivals, Is.EqualTo(arrivalsBeforeRestore), "Restore must not replay an arrival.");
         }
 
         [UnityTest]

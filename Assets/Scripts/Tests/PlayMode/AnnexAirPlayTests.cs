@@ -736,6 +736,7 @@ namespace Overtime.Tests
             var probe = _room.TransformPoint(1.22f, 1.65f, 5.86f);
             Assert.That(Physics.Raycast(probe, -_room.up, out var floor, 2.2f, reader.GeometryMask, QueryTriggerInteraction.Ignore), Is.True);
             var fixedBase = reader.GetComponent<SecurityEnemyPresentation>().FixedBase;
+            reader.transform.rotation = Quaternion.FromToRotation(reader.transform.up, floor.normal) * reader.transform.rotation;
             reader.transform.position += floor.point - fixedBase.position;
             Physics.SyncTransforms();
             var center = reader.Body.bounds.center;

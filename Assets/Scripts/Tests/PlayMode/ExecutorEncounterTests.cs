@@ -1064,7 +1064,8 @@ namespace Overtime.Tests
             Stand(surface == 2 ? 2 : surface == 0 ? 1 : 0, 7);
             Assert.That(_boss.InLockedPurgeZone(_boss.State), Is.False);
             _director.ExecutorTestInvulnerable = false;
-            Advance(_boss.Tuning.PurgeBlast + .22f);
+            // An invulnerable burst contact still consumes the surface contact cooldown.
+            Advance(Mathf.Max(_boss.Tuning.PurgeBlast + .22f, _boss.Tuning.PurgeContactInterval + .08f));
             Assert.That(_boss.PurgePhase(_boss.State), Is.EqualTo(SurfaceHeatPhase.Hot));
             Assert.That(_boss.State.PurgeDamageTicks, Is.Zero, "A nearby safe support is never broadly charged.");
             if (surface == 2) Assert.That(_boss.State.PurgeFacet, Is.EqualTo(6));

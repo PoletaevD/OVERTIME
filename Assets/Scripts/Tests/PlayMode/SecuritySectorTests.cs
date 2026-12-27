@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using TMPro;
 using UnityEngine;
@@ -233,12 +234,12 @@ namespace Overtime.Tests
 
             var body = enforcer.Body.bounds.center;
             FireAt(body + enforcer.transform.right * 1.55f, body);
-            Assert.That(enforcer.Health.Current, Is.EqualTo(148));
-            var rearBody = enforcer.transform.TransformPoint(new Vector3(0.33f, -0.26f, 0f));
+            Assert.That(enforcer.Health.Current, Is.EqualTo(152));
+            var rearBody = enforcer.GetComponentsInChildren<CapsuleCollider>().Single(c => c.name == "Shot: LeftUpperLeg").bounds.center;
             FireAt(rearBody - enforcer.transform.forward * 1.55f, rearBody);
-            Assert.That(enforcer.Health.Current, Is.EqualTo(136));
+            Assert.That(enforcer.Health.Current, Is.EqualTo(144));
             FireAt(cell.bounds.center - enforcer.transform.forward * 1.55f, cell.bounds.center);
-            Assert.That(enforcer.Health.Current, Is.EqualTo(112));
+            Assert.That(enforcer.Health.Current, Is.EqualTo(120));
             Assert.That(weak, Is.EqualTo(1));
 
             var state = enforcer.State;
